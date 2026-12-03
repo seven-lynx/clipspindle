@@ -2,9 +2,9 @@
 // The command line: one thin adapter over `src/`, and nothing else.
 //
 // Every verb reads and writes its project through the engine - `init` maps its flags onto
-// `initProject`, `validate` onto `validate`, `status` onto `status` - so this file stays short on
-// purpose. The engine is the product, a future GUI is a second caller of it, and neither one is a
-// second pipeline.
+// `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status` - so
+// this file stays short on purpose. The engine is the product, a future GUI is a second caller of it,
+// and neither one is a second pipeline.
 //
 // Exit codes: 0 the verb did its work, 1 it refused for a reason a person can fix (a target that
 // already holds files, a template that is not there, a directory that is not a project, a project
@@ -12,6 +12,7 @@
 // because a script has to tell "the project says no" from "you typed it wrong".
 
 import { InitError, TEMPLATES, initProject } from '../src/init.js';
+import { PlanError, planProject } from '../src/planner.js';
 import { ProjectError } from '../src/project.js';
 import { render, status } from '../src/status.js';
 import { validate } from '../src/validate.js';
@@ -22,13 +23,15 @@ class UsageError extends Error {}
 const USAGE = `Usage: clipspindle <command> [options]
 
 Commands:
-  init <name>         Create a project directory: ${'project.yaml'}, brief.md and the media directories.
+  init <name>         Create a project directory: project.yaml, brief.md and the media directories.
+  plan [dir]          Draft storyboard.yaml from the brief in brief.md. Defaults to this directory.
   validate [dir]      Report what stands between a project and a run. Defaults to this directory.
   status [dir]        Name the project, the setting that won in each layer, and each scene's asset.
 
 Options:
   --template <name>   init: start from a template rather than a blank project. Templates: ${Object.keys(TEMPLATES).join(', ')}
-  --json              status: print the report as data rather than as text.
+  --overwrite         plan: replace a storyboard that is already there.
+  --json              status, plan: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -121,6 +124,50 @@ const COMMANDS = {
       return 0;
     },
   },
+  plan: {
+    summary: 'Draft storyboard.yaml from the brief in brief.md.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'plan', ['json', 'overwrite']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('plan takes at most one directory: the project to plan');
+      }
+
+      const planned = planProject({
+        dir: positionals[0] ?? process.cwd(),
+        overwrite: flags.overwrite === true,
+      });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(planned, null, 2)}\n`);
+        return 0;
+      }
+
+      // The scenes are the report: one line each, in the order they will play, so a person can see
+      // what the brief became before opening the file. The closing line says what to do next in
+      // words that stay true - the storyboard is text, and nothing has been generated yet.
+      const width = planned.scenes.reduce((widest, scene) => Math.max(widest, scene.id.length), 0);
+      const count = planned.scenes.length;
+
+      process.stdout.write(
+        [
+          `${planned.overwritten ? 'Replanned' : 'Planned'} ${count} ${count === 1 ? 'scene' : 'scenes'} in ${planned.path}`,
+          ...planned.scenes.map(
+            (scene) =>
+              `  ${scene.id.padEnd(width)}  ${String(scene.duration_seconds).padStart(2)}s  ` +
+              `${scene.visual.type}  ${scene.visual.status}`,
+          ),
+          '',
+          `${planned.relative} is text: edit it before anything is generated.`,
+          '',
+        ].join('\n'),
+      );
+      return 0;
+    },
+  },
   validate: {
     summary: 'Report what stands between a project and a run.',
     run(argv) {
@@ -188,7 +235,7 @@ function main(argv) {
       process.stderr.write(`clipspindle: ${error.message}\n\n${USAGE}\n`);
       return 2;
     }
-    if (error instanceof InitError || error instanceof ProjectError) {
+    if (error instanceof InitError || error instanceof PlanError || error instanceof ProjectError) {
       process.stderr.write(`clipspindle: ${error.message}\n`);
       return 1;
     }
