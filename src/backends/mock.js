@@ -125,7 +125,7 @@ function readTask(task) {
   if (typeof id !== 'string' || !ID.test(id)) {
     throw new BackendError(
       id === undefined
-        ? 'a scene needs an id - the placeholder takes its file name from the scene, and a number takes a new one when a scene is reordered'
+        ? 'a scene needs an id - the placeholder is named after it, and a number moves when a scene does'
         : `${show(id)} is not an id a file can be named after; "scene-01" is`,
     );
   }
@@ -133,7 +133,8 @@ function readTask(task) {
   const type = scene?.visual?.type;
   if (!Object.hasOwn(MOCK_TYPES, type ?? '')) {
     throw new BackendError(
-      `${id}: a mock makes ${Object.keys(MOCK_TYPES).join(' and ')}, not ${show(type)} - the rest of the visual types are footage, drawing or a deliberate blank`,
+      `${id}: a mock makes ${Object.keys(MOCK_TYPES).join(' and ')}, not ${show(type)} - ` +
+        'the other visual types are footage, drawing or a deliberate blank',
     );
   }
 

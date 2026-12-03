@@ -249,7 +249,11 @@ test('the placeholder records the scene, the model and the settings it was given
   const versioned = createMockBackend({ dir: project(t), software: '1.2.3' });
   await versioned.load();
   const stamped = await versioned.run({ scene: IMAGE, settings: SETTINGS });
-  assert.match(readFileSync(stamped.absolute, 'utf8'), /^mock backend, version 1\.2\.3$/m, 'a version it was given is what it writes');
+  assert.match(
+    readFileSync(stamped.absolute, 'utf8'),
+    /^mock backend, version 1\.2\.3$/m,
+    'a version it was given is what it writes',
+  );
 });
 
 test('an estimate says what the run will write, and asks for no memory it does not use', async (t) => {
