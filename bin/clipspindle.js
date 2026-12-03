@@ -2,15 +2,18 @@
 // The command line: one thin adapter over `src/`, and nothing else.
 //
 // Every verb reads and writes its project through the engine - `init` maps its flags onto
-// `initProject` and prints what came back - so this file stays short on purpose. The engine is the
-// product, a future GUI is a second caller of it, and neither one is a second pipeline.
+// `initProject`, `validate` onto `validate`, and each prints what came back - so this file stays
+// short on purpose. The engine is the product, a future GUI is a second caller of it, and neither
+// one is a second pipeline.
 //
 // Exit codes: 0 the verb did its work, 1 it refused for a reason a person can fix (a target that
-// already holds files, a template that is not there), 2 the command line itself did not make
-// sense. The three are kept apart because a script has to tell "the project says no" from "you
-// typed it wrong".
+// already holds files, a template that is not there, a directory that is not a project, a project
+// with faults in it), 2 the command line itself did not make sense. The three are kept apart
+// because a script has to tell "the project says no" from "you typed it wrong".
 
 import { InitError, TEMPLATES, initProject } from '../src/init.js';
+import { ProjectError } from '../src/project.js';
+import { validate } from '../src/validate.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
 class UsageError extends Error {}
@@ -19,9 +22,10 @@ const USAGE = `Usage: clipspindle <command> [options]
 
 Commands:
   init <name>         Create a project directory: ${'project.yaml'}, brief.md and the media directories.
+  validate [dir]      Report what stands between a project and a run. Defaults to this directory.
 
-Options for init:
-  --template <name>   Start from a template rather than a blank project. Templates: ${Object.keys(TEMPLATES).join(', ')}
+Options:
+  --template <name>   init: start from a template rather than a blank project. Templates: ${Object.keys(TEMPLATES).join(', ')}
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -31,9 +35,10 @@ Exit codes: 0 done, 1 refused, 2 usage.`;
  *
  * A flag takes the next argument as its value unless it carries one with `=`, and a flag the verb
  * does not take is a usage error rather than a value passed on - a typo that silently becomes the
- * default is the expensive kind.
+ * default is the expensive kind. The refusal names the verb, because a caller that mistyped a flag
+ * needs to be told which command it does not belong to.
  */
-function parseFlags(argv, takes) {
+function parseFlags(argv, takes, verb) {
   const flags = {};
   const positionals = [];
 
@@ -51,7 +56,11 @@ function parseFlags(argv, takes) {
     const [rawKey, inline] = arg.slice(2).split('=');
     const key = rawKey.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
     if (!takes.includes(key)) {
-      throw new UsageError(`no --${rawKey} here; init takes ${takes.map((name) => `--${name}`).join(', ')}`);
+      throw new UsageError(
+        takes.length === 0
+          ? `${verb} takes no options; --${rawKey} is not one`
+          : `no --${rawKey} here; ${verb} takes ${takes.map((name) => `--${name}`).join(', ')}`,
+      );
     }
 
     if (inline !== undefined) {
@@ -73,7 +82,7 @@ const COMMANDS = {
   init: {
     summary: 'Create a project directory: project.yaml, brief.md and the media directories.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, ['template']);
+      const { flags, positionals } = parseFlags(argv, ['template'], 'init');
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -100,6 +109,29 @@ const COMMANDS = {
       return 0;
     },
   },
+  validate: {
+    summary: 'Report what stands between a project and a run.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'validate');
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('validate takes at most one directory: the project to check');
+      }
+
+      // The report is data, so the two lines below are the whole of the presentation: one message per
+      // finding, in the order `validateProject` fixed, and the sentence that closes it. A clean
+      // project prints only that sentence, which is what one line means here.
+      const report = validate(positionals[0] ?? process.cwd());
+
+      process.stdout.write(
+        [...report.findings.map((finding) => finding.message), `${report.name}: ${report.summary}`, ''].join('\n'),
+      );
+      return report.ok ? 0 : 1;
+    },
+  },
 };
 
 /** Run one command line, returning the exit code rather than throwing at the caller. */
@@ -123,7 +155,7 @@ function main(argv) {
       process.stderr.write(`clipspindle: ${error.message}\n\n${USAGE}\n`);
       return 2;
     }
-    if (error instanceof InitError) {
+    if (error instanceof InitError || error instanceof ProjectError) {
       process.stderr.write(`clipspindle: ${error.message}\n`);
       return 1;
     }
