@@ -33,7 +33,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative as relativeTo, resolve } from 'node:path';
 
-import { BackendError, CancelledError, assertBackend } from './index.js';
+import { BackendError, CancelledError, SCENE_ID, assertBackend } from './index.js';
 
 /** The name `inspect` reports, and the word the placeholder opens with. */
 export const BACKEND_NAME = 'mock';
@@ -56,15 +56,6 @@ export const MOCK_TYPES = Object.freeze({ generated_video: 'mp4', generated_imag
  * two runs, and the tick after the last one is also the last chance a cancel has to stop the write.
  */
 export const PROGRESS_TICKS = Object.freeze([0, 0.5, 1]);
-
-/**
- * A scene id as this backend uses it: a file name.
- *
- * The bare word the YAML subset writes an unquoted key as, for the same reason - an id that needed
- * quoting is one a path, a shell or a URL would each spell differently. A numeric id is refused as
- * well: numbers move when a scene is reordered, which is why a scene carries an id.
- */
-const ID = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 
 /** A value as a line shows it: a string quoted, anything else as itself, nothing as a word. */
 function show(value) {
@@ -122,7 +113,7 @@ function readTask(task) {
   const scene = task?.scene;
   const id = scene?.id;
 
-  if (typeof id !== 'string' || !ID.test(id)) {
+  if (typeof id !== 'string' || !SCENE_ID.test(id)) {
     throw new BackendError(
       id === undefined
         ? 'a scene needs an id - the placeholder is named after it, and a number moves when a scene does'

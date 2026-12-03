@@ -1,0 +1,435 @@
+// The local backend: a model on this machine, run by the program that owns it.
+//
+// `local` is the name `project.yaml` gives a job that never leaves the machine - `generation.
+// video_backend` in `docs/formats.md`. It answers the same seven calls as the mock (`./index.js`);
+// what differs is where the answer comes from. The mock invents a placeholder, and this backend asks
+// a program the caller points at to write a real asset, then reports what that program did.
+//
+// Four decisions hold the module together:
+//
+//   presence is a fact       `inspect` answers whether the model file and the program that runs it
+//                            are on this machine now, and names the one that is missing. A machine
+//                            without a model is a state to report rather than an exception: nothing
+//                            the person who asked was doing broke.
+//   a program, not a library a model arrives as weights plus something that can run them - a
+//                            ComfyUI driver, a script, a wrapper around a local server. The contract
+//                            is one JSON task file in `argv`, `{"fraction": n}` lines on stdout, and
+//                            the asset at the path the task names. The paragraph above is that
+//                            contract, and nothing outside `src/backends/` names a model.
+//   a refusal, not a trace   a missing model, a program that will not start, a non-zero exit and an
+//                            exit that wrote nothing are each a `BackendError` carrying the reason -
+//                            including the program's own last line. A caller reports that; it never
+//                            has to catch a stack trace coming out of a failed spawn.
+//   nothing partial is kept  a stopped or failed run removes an output it started, because a file
+//                            half the length of its scene is the one a resumed job mistakes for work
+//                            already done. An asset from an earlier run is left where it is, so the
+//                            thing a regeneration is compared against survives the attempt.
+//
+// The module reads no flag and no `process.argv`: the caller names the project directory, the model
+// and the program. `project.yaml` has no field for a model or a runtime yet, so that debt is
+// recorded here - the same way `ASPECT_RATIOS` records the one `docs/formats.md` has not taken on.
+
+import { spawn } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter as pathDelimiter, dirname, join, relative as relativeTo, resolve } from 'node:path';
+
+import { BackendError, CancelledError, SCENE_ID, assertBackend } from './index.js';
+
+/** The name `inspect` reports, and the word `project.yaml` names this backend with. */
+export const BACKEND_NAME = 'local';
+
+/** Where a generated asset lands, at the path `docs/formats.md` gives `generated_video`. */
+export const GENERATED_DIRECTORY = 'assets/generated';
+
+/**
+ * What a local model makes, and the extension each one is written with.
+ *
+ * The same two types the mock stands in for, for the same reason: the rest of `VISUAL_TYPES` is
+ * footage, drawing or deliberate emptiness, which no model produces.
+ */
+export const LOCAL_TYPES = Object.freeze({ generated_video: 'mp4', generated_image: 'png' });
+
+/** The one file a run hands the program: the task, as JSON. */
+export const TASK_FILE = 'task.json';
+
+/**
+ * The extensions a bare command may carry on this platform: `python` is `python.exe` here.
+ *
+ * Read once, from the environment, because it is a fact about the platform rather than about a run.
+ */
+const EXTENSIONS =
+  process.platform === 'win32'
+    ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter((part) => part !== '')
+    : [''];
+
+/** A value as a message shows it: a string quoted, anything else as itself, nothing as a word. */
+function show(value) {
+  if (value === undefined) return 'nothing';
+  return typeof value === 'string' ? JSON.stringify(value) : String(value);
+}
+
+/** Whether a path is a file that is really there. */
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The path a command names, or null when this machine has no such program.
+ *
+ * A command carrying a separator is a path, and is taken as written: a file that is not there is
+ * what `inspect` reports, not a name to go looking for elsewhere. A bare command is looked for on
+ * `PATH` in the variable's order, with the extensions this platform appends to a name - which is
+ * what `spawn` would do, except that a caller has to be able to ask "is it there" without starting
+ * anything.
+ */
+function findCommand(command) {
+  if (command.includes('/') || command.includes('\\')) {
+    const path = resolve(command);
+    return isFile(path) ? path : null;
+  }
+
+  for (const entry of (process.env.PATH ?? '').split(pathDelimiter)) {
+    if (entry === '') continue;
+    for (const extension of EXTENSIONS) {
+      const path = join(entry, `${command}${extension}`);
+      if (isFile(path)) return path;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * The scene and the settings a run was given, or the refusal that says which one is missing.
+ *
+ * Checked before anything is spawned, and checked by `estimate` too, so an estimate and the run it
+ * estimates are never describing two different tasks.
+ */
+function readTask(task) {
+  const scene = task?.scene;
+  const id = scene?.id;
+
+  if (typeof id !== 'string' || !SCENE_ID.test(id)) {
+    throw new BackendError(
+      id === undefined
+        ? 'a scene needs an id - the asset is named after it, and a number moves when a scene does'
+        : `${show(id)} is not an id a file can be named after; "scene-01" is`,
+    );
+  }
+
+  const type = scene?.visual?.type;
+  if (!Object.hasOwn(LOCAL_TYPES, type ?? '')) {
+    throw new BackendError(
+      `${id}: a local backend makes ${Object.keys(LOCAL_TYPES).join(' and ')}, not ${show(type)} - ` +
+        'a screen recording, footage or a title card is placed by the assembler rather than generated',
+    );
+  }
+
+  const settings = task?.settings;
+  if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) {
+    throw new BackendError(
+      `${id}: a run needs the settings it is recording, as an object - the asset's record is the settings it was given`,
+    );
+  }
+
+  return { id, type, settings };
+}
+
+/** The error a stop leaves behind: the program was stopped, and no partial asset was kept. */
+function stopped(id, fraction) {
+  return new CancelledError(
+    `cancelled: ${id} at ${Math.round(fraction * 100)}% - the program was stopped and no partial asset was kept`,
+  );
+}
+
+/**
+ * The task a program is handed, as one JSON object.
+ *
+ * A file rather than stdin, because every local generator is a different program - a script, a
+ * shell over a CLI, a wrapper around a server - and a path in `argv` is the one way to hand one a
+ * structured task with no shell, no quoting rule and no encoding to get wrong. `output` is absolute
+ * so the program can write it from any directory, and `path` is the project's own spelling of the
+ * same file, so a line of its log names something a person can find.
+ */
+function taskPayload({ id, type, settings, output, path, model }) {
+  return { backend: BACKEND_NAME, model, scene: id, type, output, path, settings };
+}
+
+/**
+ * A local backend aimed at the model in `model`, run by the program in `runtime`.
+ *
+ * `dir` is the project directory and it is required, for the reason `createMockBackend` requires
+ * its own: the engine resolves nothing against a working directory of its own, and a backend that
+ * guessed where a project is would be a second pipeline.
+ *
+ * `model` is `{ name, file }` and `runtime` is `{ command, args }`. Neither one is required in the
+ * sense of throwing: a machine that has not been set up yet is what `inspect` exists to describe, so
+ * a missing model or program is reported as missing and a call that needs one is refused with the
+ * reason. `memory_mb` is what a profile has declared this model needs, and 0 means nothing has.
+ */
+export function createLocalBackend({ dir, runtime, model, software = 'unspecified', memory_mb = 0 } = {}) {
+  if (typeof dir !== 'string' || dir === '') {
+    throw new TypeError('createLocalBackend needs dir: the project directory its asset is written into');
+  }
+
+  const root = resolve(dir);
+  const name = typeof model?.name === 'string' && model.name !== '' ? model.name : 'local-video-1';
+  const weights = typeof model?.file === 'string' && model.file !== '' ? resolve(model.file) : null;
+  const program = typeof runtime?.command === 'string' && runtime.command !== '' ? runtime.command : null;
+  const programArgs = Array.isArray(runtime?.args) ? runtime.args.map(String) : [];
+
+  let loaded = false;
+  let inFlight = null;
+  let stopping = false;
+  let running = null;
+  let last = { scene: null, fraction: 0 };
+
+  /** A path as the project records it: relative to the project, spelled with `/`. */
+  const projectPath = (absolute) => relativeTo(root, absolute).replaceAll('\\', '/');
+
+  /**
+   * What this machine is missing, in the order a run would touch it: the model, then the program.
+   *
+   * Asked afresh by every call rather than remembered: a model downloaded while the project was open
+   * is present, and an answer from an hour ago would refuse a job that can run now.
+   */
+  function missing() {
+    const absent = [];
+    if (weights === null || !isFile(weights)) absent.push('model');
+    if (program === null || findCommand(program) === null) absent.push('runtime');
+    return absent;
+  }
+
+  /** Why the machine cannot run the job, as the clause a message ends with. */
+  function why(absent) {
+    const said = [];
+
+    if (absent.includes('model')) {
+      said.push(weights === null ? 'no model file was named' : `the model ${show(weights)} is not a file`);
+    }
+    if (absent.includes('runtime')) {
+      said.push(
+        program === null ? 'no runtime command was named' : `no program ${show(program)} is on this machine`,
+      );
+    }
+
+    return said.join(', and ');
+  }
+
+  /** The refusal a call gets when this machine cannot run the job at all. */
+  function refuseUnavailable(id, verb) {
+    const absent = missing();
+    if (absent.length === 0) return;
+
+    const doing = id === null ? `cannot ${verb}` : `${id} cannot ${verb}`;
+    throw new BackendError(
+      `${BACKEND_NAME}: ${doing} - ${why(absent)} - a local job needs its model and the program that runs it`,
+    );
+  }
+
+  async function inspect() {
+    const absent = missing();
+
+    return {
+      backend: BACKEND_NAME,
+      model: name,
+      software,
+      available: absent.length === 0,
+      missing: absent,
+      reason: absent.length === 0 ? null : why(absent),
+    };
+  }
+
+  async function estimate(task) {
+    const { id, type } = readTask(task);
+    refuseUnavailable(id, 'estimate');
+
+    const seconds = task?.scene?.duration_seconds;
+
+    return {
+      scene: id,
+      type,
+      duration_seconds: typeof seconds === 'number' && Number.isFinite(seconds) ? seconds : null,
+      memory_mb,
+    };
+  }
+
+  async function load() {
+    refuseUnavailable(null, 'load');
+    loaded = true;
+    return { backend: BACKEND_NAME, model: name, loaded };
+  }
+
+  async function unload() {
+    loaded = false;
+    return { backend: BACKEND_NAME, model: name, loaded };
+  }
+
+  async function progress() {
+    return { scene: last.scene, fraction: last.fraction };
+  }
+
+  async function cancel() {
+    if (running === null) return { cancelled: false };
+    stopping = true;
+    running.kill();
+    return { cancelled: true };
+  }
+
+  /**
+   * Run the program once, and settle when it exits.
+   *
+   * Progress arrives as JSON lines on stdout; every other line, from either stream, is kept as the
+   * program's own words, so a non-zero exit can be quoted rather than reported as a number nobody can
+   * act on. The streams are read as text because a generator writes sentences, and a fraction has to
+   * survive the encoding that carried it.
+   */
+  function spawnProgram(path, taskFile, { id, onProgress }) {
+    return new Promise((settle, refuse) => {
+      let said = '';
+      let buffer = '';
+
+      /** The last handful of lines the program printed: what a refusal quotes. */
+      const keep = (line) => {
+        said = `${said}\n${line}`.split('\n').filter((part) => part !== '').slice(-5).join('\n');
+      };
+
+      const read = (line) => {
+        const text = line.trim();
+        if (text === '') return;
+
+        let tick = null;
+        try {
+          tick = JSON.parse(text);
+        } catch {
+          tick = null; // a program may print a banner; only a fraction is progress
+        }
+
+        const fraction = tick?.fraction;
+        if (typeof fraction !== 'number' || !Number.isFinite(fraction)) {
+          keep(text);
+          return;
+        }
+
+        last = { scene: id, fraction: Math.min(1, Math.max(0, fraction)) };
+        if (typeof onProgress === 'function') onProgress(last);
+      };
+
+      const started = spawn(path, [...programArgs, taskFile], {
+        cwd: root,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
+      running = started;
+
+      started.stdout.setEncoding('utf8');
+      started.stdout.on('data', (chunk) => {
+        buffer += chunk;
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+        for (const line of lines) read(line);
+      });
+
+      started.stderr.setEncoding('utf8');
+      started.stderr.on('data', (chunk) => keep(chunk.trim()));
+
+      started.on('error', (error) => {
+        refuse(new BackendError(`${id}: the program would not start - ${error.message}`, error));
+      });
+
+      started.on('close', (code) => {
+        if (buffer.trim() !== '') read(buffer);
+
+        if (stopping) {
+          refuse(stopped(id, last.fraction));
+          return;
+        }
+
+        if (code !== 0) {
+          const words = said === '' ? 'it said nothing' : said;
+          refuse(new BackendError(`${id}: the program exited ${code} - ${words}`));
+          return;
+        }
+
+        settle();
+      });
+    });
+  }
+
+  async function run(task, { onProgress } = {}) {
+    // The machine is reported before the lifecycle: a project on a machine with no model is refused
+    // for the thing a person can fix, and "run before load" is what a caller who has one to load
+    // gets. The scene is named from the task as written, so a refusal says which scene it could not
+    // run before the task is checked field by field.
+    refuseUnavailable(typeof task?.scene?.id === 'string' ? task.scene.id : null, 'run');
+
+    if (!loaded) {
+      throw new BackendError(
+        'run before load - a model-backed job loads first, and unloading after it is the other half of the same decision',
+      );
+    }
+
+    const { id, type, settings } = readTask(task);
+    if (inFlight !== null) {
+      throw new BackendError(
+        `${inFlight} is already running - one task at a time, which is what the low-memory profile promises`,
+      );
+    }
+
+    const absolute = join(root, GENERATED_DIRECTORY, `${id}.${LOCAL_TYPES[type]}`);
+    const existedBefore = isFile(absolute);
+    const work = mkdtempSync(join(tmpdir(), 'clipspindle-local-'));
+    const taskFile = join(work, TASK_FILE);
+    const payload = taskPayload({
+      id,
+      type,
+      settings,
+      output: absolute,
+      path: projectPath(absolute),
+      model: name,
+    });
+
+    writeFileSync(taskFile, `${JSON.stringify(payload, null, 2)}\n`);
+
+    inFlight = id;
+    last = { scene: id, fraction: 0 };
+
+    try {
+      mkdirSync(dirname(absolute), { recursive: true });
+      await spawnProgram(findCommand(program), taskFile, { id, onProgress });
+
+      if (!isFile(absolute)) {
+        throw new BackendError(
+          `${id}: the program exited 0 but wrote no file at ${show(projectPath(absolute))} - ` +
+            'a run that made nothing is not a finished scene',
+        );
+      }
+
+      return {
+        scene: id,
+        type,
+        path: projectPath(absolute),
+        absolute,
+        bytes: statSync(absolute).size,
+        settings,
+      };
+    } catch (error) {
+      // An output this run started goes with it. An asset from an earlier run stays, because that is
+      // what the next attempt is compared against.
+      if (!existedBefore) rmSync(absolute, { force: true });
+      throw error;
+    } finally {
+      inFlight = null;
+      stopping = false;
+      running = null;
+      rmSync(work, { recursive: true, force: true });
+    }
+  }
+
+  return assertBackend({ inspect, estimate, load, run, progress, cancel, unload });
+}

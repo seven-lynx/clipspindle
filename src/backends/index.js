@@ -40,6 +40,20 @@ export const BACKEND_METHODS = Object.freeze([
   'unload',
 ]);
 
+/**
+ * A scene id as a backend uses it: a file name.
+ *
+ * The bare word the YAML subset writes an unquoted key as, for the same reason - an id that needed
+ * quoting is one a path, a shell or a URL would each spell differently. A numeric id is refused as
+ * well: numbers move when a scene is reordered, which is why a scene carries an id.
+ *
+ * Here rather than inside one backend, because every backend names a file after the scene it fills,
+ * and an id that climbs out of the project with `..` has to be refused once rather than once per
+ * backend. The pattern carries no `g` or `y` flag, so one shared copy keeps no position between
+ * calls.
+ */
+export const SCENE_ID = /^[A-Za-z_][A-Za-z0-9_-]*$/;
+
 /** A backend could not do the work it was asked for, and says why. */
 export class BackendError extends Error {
   constructor(message, cause) {
