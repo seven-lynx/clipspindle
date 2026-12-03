@@ -1,0 +1,295 @@
+// The project loader, and the report it makes of what it read.
+//
+// Every fixture here is built from the three worked examples in `docs/formats.md`, written into a
+// temporary directory - the same corpus `test/formats.test.js` and `test/yaml.test.js` answer to,
+// so no second copy of the format is written into the suite. Each test then moves one thing in
+// that corpus and asserts the one finding it earns.
+
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+
+import {
+  ASPECT_RATIOS,
+  PROJECT_FILE,
+  ProjectError,
+  readProject,
+  validateProject,
+} from '../src/project.js';
+import { parse, toValue } from '../src/yaml.js';
+
+const read = (rel) =>
+  readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+const doc = read('docs/formats.md');
+const examples = () => [...doc.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
+const [PROJECT, STORYBOARD, ROUGH_CUT] = examples();
+
+/** Every media path the worked examples name, so a fixture can leave one out. */
+const MEDIA = [
+  'assets/source/feature-demo.mp4',
+  'assets/audio/narration.wav',
+  'assets/audio/bed-music.wav',
+];
+
+/** Write one file, making the directories above it. */
+function put(dir, rel, text) {
+  const path = join(dir, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
+/**
+ * A temporary project: the worked examples with the given overrides, and media really on disk.
+ * `null` for a file leaves it out of the project entirely.
+ */
+function fixture(t, { project = PROJECT, storyboard = STORYBOARD, roughCut = ROUGH_CUT, media = MEDIA } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-project-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  if (project !== null) put(dir, PROJECT_FILE, project);
+  if (storyboard !== null) put(dir, 'storyboard.yaml', storyboard);
+  if (roughCut !== null) put(dir, 'edit/rough-cut.yaml', roughCut);
+  for (const rel of media) put(dir, rel, '');
+
+  return dir;
+}
+
+/** The codes a project's findings carry, in the order they were reported. */
+const codes = (dir) => validateProject(readProject(dir)).map((finding) => finding.code);
+
+
+test('the three files arrive as the data they hold', (t) => {
+  const loaded = readProject(fixture(t));
+
+  assert.deepEqual(loaded.project, toValue(parse(PROJECT)));
+  assert.deepEqual(loaded.storyboard, toValue(parse(STORYBOARD)));
+  assert.deepEqual(loaded.roughCut, toValue(parse(ROUGH_CUT)));
+  assert.equal(loaded.project.schema_version, 1);
+  assert.match(loaded.dir, /clipspindle-project-/);
+});
+
+test('the loaded data is the file, with no field added to it', (t) => {
+  const loaded = readProject(fixture(t));
+  const [, scene] = loaded.storyboard.scenes;
+
+  assert.deepEqual(Object.keys(loaded).sort(), ['dir', 'media', 'project', 'roughCut', 'storyboard']);
+  assert.deepEqual(Object.keys(scene).sort(), [
+    'duration_seconds',
+    'id',
+    'narration',
+    'purpose',
+    'visual',
+  ]);
+  assert.deepEqual(Object.keys(scene.visual).sort(), ['source', 'status', 'type']);
+});
+
+test('every media path is resolved against the project directory', (t) => {
+  const loaded = readProject(fixture(t));
+
+  assert.deepEqual(
+    loaded.media.map((entry) => [entry.file, entry.scene, entry.field, entry.relative]),
+    [
+      ['storyboard.yaml', 'scene-02', 'visual.source', 'assets/source/feature-demo.mp4'],
+      ['edit/rough-cut.yaml', null, 'audio.narration', 'assets/audio/narration.wav'],
+      ['edit/rough-cut.yaml', null, 'audio.music', 'assets/audio/bed-music.wav'],
+    ],
+  );
+
+  for (const entry of loaded.media) {
+    assert.equal(entry.absolute, join(loaded.dir, entry.relative));
+    assert.equal(entry.outside, false);
+  }
+});
+
+test('a scene that carries no media names none', (t) => {
+  const loaded = readProject(fixture(t));
+
+  assert.deepEqual(
+    loaded.media.filter((entry) => entry.file === 'storyboard.yaml').map((entry) => entry.scene),
+    ['scene-02'],
+    'the placeholder and the planned scene contribute no path',
+  );
+});
+
+test('a project with no storyboard yet still loads', (t) => {
+  const loaded = readProject(fixture(t, { storyboard: null }));
+
+  assert.equal(loaded.storyboard, null);
+  assert.deepEqual(loaded.media.map((entry) => entry.field), ['audio.narration', 'audio.music']);
+});
+
+test('a project with no rough cut loads, and names no edit decisions', (t) => {
+  const loaded = readProject(fixture(t, { roughCut: null }));
+
+  assert.equal(loaded.roughCut, null);
+  assert.deepEqual(loaded.media.map((entry) => entry.field), ['visual.source']);
+});
+
+test('a directory with no project.yaml is not a project, and the error says where it looked', (t) => {
+  const dir = fixture(t, { project: null });
+
+  assert.throws(
+    () => readProject(dir),
+    (error) => {
+      assert.ok(error instanceof ProjectError, 'a refusal is an error, not a finding');
+      assert.match(error.message, /project\.yaml/);
+      assert.ok(error.message.includes(dir), 'the message names the directory it looked in');
+      return true;
+    },
+  );
+});
+
+test('a file the subset refuses keeps the file name and the line', (t) => {
+  const dir = fixture(t, { storyboard: `${STORYBOARD}extra: {a: 1}\n` });
+
+  assert.throws(
+    () => readProject(dir),
+    (error) => {
+      assert.ok(error instanceof ProjectError);
+      assert.match(error.message, /storyboard\.yaml/);
+      assert.equal(typeof error.line, 'number');
+      return true;
+    },
+  );
+});
+
+test('the worked examples, with their media present, have nothing to report', (t) => {
+  assert.deepEqual(validateProject(readProject(fixture(t))), []);
+});
+
+test('a named file that is not there is one finding, with its path and its scene', (t) => {
+  const dir = fixture(t, {
+    media: MEDIA.filter((rel) => rel !== 'assets/source/feature-demo.mp4'),
+  });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.code), ['asset-missing']);
+  assert.equal(findings[0].scene, 'scene-02');
+  assert.equal(findings[0].path, 'assets/source/feature-demo.mp4');
+  assert.match(findings[0].message, /scene-02/);
+  assert.match(findings[0].message, /feature-demo\.mp4/);
+});
+
+test('a visual type outside the closed list is reported, and the project still loads', (t) => {
+  const dir = fixture(t, {
+    storyboard: STORYBOARD.replace('type: screen_recording', 'type: generated_audio'),
+  });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.code), ['visual-type-unknown']);
+  assert.equal(findings[0].scene, 'scene-02');
+  assert.equal(findings[0].type, 'generated_audio');
+  assert.match(findings[0].message, /generated_audio/);
+});
+
+test('a scene with no visual at all is the same finding, with nothing to name', (t) => {
+  const dir = fixture(t, {
+    storyboard: STORYBOARD.replace(
+      / {4}visual:\n {6}type: screen_recording\n {6}source: "assets\/source\/feature-demo\.mp4"\n {6}status: ready\n/,
+      '',
+    ),
+  });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.code), ['visual-type-unknown']);
+  assert.equal(findings[0].scene, 'scene-02');
+  assert.equal(findings[0].type, null);
+  assert.match(findings[0].message, /has no visual/);
+});
+
+test('a duration that is not a positive number is reported for that scene', (t) => {
+  const zero = fixture(t, {
+    storyboard: STORYBOARD.replace('duration_seconds: 5', 'duration_seconds: 0'),
+  });
+  const negative = fixture(t, {
+    storyboard: STORYBOARD.replace('duration_seconds: 5', 'duration_seconds: -2'),
+  });
+
+  assert.deepEqual(codes(zero), ['duration-invalid']);
+  assert.deepEqual(codes(negative), ['duration-invalid']);
+  assert.equal(validateProject(readProject(zero))[0].scene, 'scene-01');
+});
+
+test('an aspect ratio the assembler cannot fill is reported with the list it may use', (t) => {
+  const dir = fixture(t, {
+    project: PROJECT.replace('aspect_ratio: "9:16"', 'aspect_ratio: "3:2"'),
+  });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.code), ['aspect-ratio-unsupported']);
+  assert.equal(findings[0].ratio, '3:2');
+  assert.ok(ASPECT_RATIOS.every((ratio) => findings[0].message.includes(ratio)));
+});
+
+test('a project with four faults reports all four, in file order, without refusing to load', (t) => {
+  const dir = fixture(t, {
+    project: PROJECT.replace('aspect_ratio: "9:16"', 'aspect_ratio: "3:2"'),
+    storyboard: STORYBOARD.replace('type: screen_recording', 'type: generated_audio').replace(
+      'duration_seconds: 5',
+      'duration_seconds: 0',
+    ),
+    media: MEDIA.filter((rel) => rel !== 'assets/source/feature-demo.mp4'),
+  });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.code), [
+    'aspect-ratio-unsupported',
+    'duration-invalid',
+    'visual-type-unknown',
+    'asset-missing',
+  ]);
+  assert.deepEqual(findings.map((finding) => finding.scene ?? null), [null, 'scene-01', 'scene-02', 'scene-02']);
+  for (const finding of findings) assert.match(finding.message, /project\.yaml|storyboard\.yaml/);
+});
+
+test('a reference that climbs out of the project is reported, not resolved and trusted', (t) => {
+  const dir = fixture(t, {
+    storyboard: STORYBOARD.replace('assets/source/feature-demo.mp4', '../outside.mp4'),
+  });
+
+  const loaded = readProject(dir);
+  const findings = validateProject(loaded);
+
+  assert.deepEqual(findings.map((finding) => finding.code), ['asset-outside-project']);
+  assert.equal(findings[0].path, '../outside.mp4');
+  assert.equal(loaded.media[0].outside, true);
+  assert.equal(loaded.media[0].absolute, join(dir, '..', 'outside.mp4'));
+});
+
+test('an absolute reference is outside the project too', (t) => {
+  const absolute = join(tmpdir(), 'clipspindle-elsewhere.mp4');
+  const dir = fixture(t, {
+    storyboard: STORYBOARD.replace('assets/source/feature-demo.mp4', absolute.replace(/\\/g, '/')),
+  });
+
+  assert.deepEqual(codes(dir), ['asset-outside-project']);
+});
+
+test('a missing audio file is reported against the rough cut, with no scene to blame', (t) => {
+  const dir = fixture(t, {
+    media: MEDIA.filter((rel) => rel !== 'assets/audio/bed-music.wav'),
+  });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.code), ['asset-missing']);
+  assert.equal(findings[0].file, 'edit/rough-cut.yaml');
+  assert.equal(findings[0].scene, null);
+  assert.equal(findings[0].path, 'assets/audio/bed-music.wav');
+  assert.match(findings[0].message, /audio\.music/);
+});
+
+test('the report is findings, not a status: a caller gets every one of them', (t) => {
+  const dir = fixture(t, { project: PROJECT.replace('aspect_ratio: "9:16"', 'aspect_ratio: "9:32"') });
+
+  assert.equal(Array.isArray(validateProject(readProject(dir))), true);
+  assert.equal(validateProject({ project: {}, storyboard: null, roughCut: null, media: [] }).length, 1);
+});

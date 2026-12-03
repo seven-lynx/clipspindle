@@ -1,0 +1,256 @@
+// A project is a directory: `project.yaml`, an optional `storyboard.yaml`, an optional
+// `edit/rough-cut.yaml`, and the media those files name by project-relative path.
+//
+// Two halves, and the difference between them is the whole point of this module:
+//
+//   readProject     the files a person wrote, as the plain data they hold, plus every media
+//                   reference resolved against the project directory. A file that cannot be read
+//                   or that the YAML subset refuses is a `ProjectError` naming the file - the
+//                   reader cannot hand a caller half a project and let it guess at the rest.
+//   validateProject what is wrong with what was read: findings returned as data, in file order,
+//                   never a throw. `validate` has to report three faults at once, and "the
+//                   duration is zero" is not an exceptional condition - it is the answer.
+//
+// Media is never copied into a structured file, so every path here is project-relative and the
+// project survives being moved. A reference that is absolute, or that climbs out with `..`, is
+// marked `outside` rather than resolved into something outside the project and trusted.
+//
+// This module reads no file of its own choosing and no flag. `src/` is the engine, the CLI is one
+// caller of it, and a future GUI is a second caller rather than a second pipeline.
+
+import { readFileSync, statSync } from 'node:fs';
+import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
+
+import { VISUAL_TYPES } from './formats.js';
+import { YamlError, parse, toValue } from './yaml.js';
+
+/** The three files a project is made of, at the paths `docs/formats.md` gives them. */
+export const PROJECT_FILE = 'project.yaml';
+export const STORYBOARD_FILE = 'storyboard.yaml';
+export const ROUGH_CUT_FILE = 'edit/rough-cut.yaml';
+
+/**
+ * The ratios an export may ask for.
+ *
+ * The list is closed for the same reason `VISUAL_TYPES` is: the assembler either knows how to fill
+ * a frame this shape or it does not. `docs/formats.md` names no list, and this step owns no doc, so
+ * the list lives here until a doc step gives it a section to answer to - the same debt the YAML
+ * subset header records.
+ */
+export const ASPECT_RATIOS = Object.freeze(['16:9', '9:16', '1:1', '4:5', '4:3', '3:4']);
+
+/**
+ * A directory that is not a usable project, or a file the reader cannot hand back.
+ *
+ * A YAML refusal keeps its `line`, so a person is still told which line to fix, and carries the
+ * original error as `cause`.
+ */
+export class ProjectError extends Error {
+  constructor(message, cause) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = 'ProjectError';
+    if (cause && typeof cause.line === 'number') this.line = cause.line;
+  }
+}
+
+/**
+ * Read one project file as plain data, or `undefined` when it is not there.
+ *
+ * Absent is the caller's decision: `project.yaml` is required and a missing one is an error, while
+ * a project halfway through planning has no storyboard yet and that is a state to report, not one
+ * to refuse.
+ */
+function readTree(dir, file) {
+  let text;
+  try {
+    text = readFileSync(join(dir, file), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined;
+    throw new ProjectError(`${file}: ${error.message}`, error);
+  }
+
+  try {
+    return toValue(parse(text));
+  } catch (error) {
+    if (error instanceof YamlError) throw new ProjectError(`${file}: ${error.message}`, error);
+    throw error;
+  }
+}
+
+/** The name a finding uses for a scene: its stable id, or its position when it has none. */
+function sceneLabel(scene, index) {
+  return typeof scene?.id === 'string' && scene.id !== '' ? scene.id : `scenes[${index}]`;
+}
+
+/** One media reference, resolved against the project directory and marked if it leaves it. */
+function mediaEntry(dir, file, scene, field, reference) {
+  const absolute = resolve(dir, reference);
+  const back = relativeTo(dir, absolute);
+  return {
+    file,
+    scene,
+    field,
+    relative: reference,
+    absolute,
+    outside: back.startsWith('..') || isAbsolute(back),
+  };
+}
+
+/**
+ * Every media path the project names, in the order the files name it.
+ *
+ * A scene with no `source` contributes nothing: a `placeholder` and a `title_card` carry no media,
+ * and a `generated_video` that is still `planned` has not been given a path yet. `brand_assets` is
+ * a directory rather than a file and is left to the step that resolves it.
+ */
+function collectMedia(dir, storyboard, roughCut) {
+  const media = [];
+  const scenes = Array.isArray(storyboard?.scenes) ? storyboard.scenes : [];
+
+  scenes.forEach((scene, index) => {
+    const source = scene?.visual?.source;
+    if (typeof source === 'string' && source !== '') {
+      media.push(mediaEntry(dir, STORYBOARD_FILE, sceneLabel(scene, index), 'visual.source', source));
+    }
+  });
+
+  for (const field of ['narration', 'music']) {
+    const reference = roughCut?.audio?.[field];
+    if (typeof reference === 'string' && reference !== '') {
+      media.push(mediaEntry(dir, ROUGH_CUT_FILE, null, `audio.${field}`, reference));
+    }
+  }
+
+  return media;
+}
+
+/**
+ * Load the project in `dir`.
+ *
+ * Returns `{ dir, project, storyboard, roughCut, media }`: `dir` absolute, the three files as the
+ * data they hold with nothing added, and `media` holding each reference as written, the path it
+ * resolves to, and whether it left the project. Nothing in the returned data is rewritten, so a
+ * storyboard can be read, changed and written back without carrying fields that were never in it.
+ */
+export function readProject(dir) {
+  const root = resolve(dir);
+  const project = readTree(root, PROJECT_FILE);
+  if (project === undefined) throw new ProjectError(`${root}: no ${PROJECT_FILE}`);
+
+  const storyboard = readTree(root, STORYBOARD_FILE);
+  const roughCut = readTree(root, ROUGH_CUT_FILE);
+
+  return {
+    dir: root,
+    project,
+    storyboard: storyboard ?? null,
+    roughCut: roughCut ?? null,
+    media: collectMedia(root, storyboard, roughCut),
+  };
+}
+
+/** Whether a resolved path is a file that is really there. */
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** A value as a message shows it: a string quoted, anything else as itself. */
+function show(value) {
+  return typeof value === 'string' ? `"${value}"` : String(value);
+}
+
+/**
+ * What stands between this project and a successful run, as a list of findings.
+ *
+ * Findings, not an exception, for the reason the header gives: one run reports all of them. Each
+ * carries a stable `code`, the file and scene it concerns where there is one, the value at fault,
+ * and a `message` a caller prints verbatim - paths included, so a person is told where to look.
+ *
+ * Order is fixed, so a change in the project moves one line of output rather than shuffling the
+ * report: the project's own settings first, then each scene in storyboard order (its visual, then
+ * its duration), then every media path in the order the files name it.
+ *
+ * Takes what `readProject` returned. It reads nothing of its own and changes nothing it was handed.
+ */
+export function validateProject(loaded) {
+  const findings = [];
+  const { project, storyboard, media } = loaded;
+  const scenes = Array.isArray(storyboard?.scenes) ? storyboard.scenes : [];
+
+  const ratio = project?.output?.aspect_ratio;
+  if (!ASPECT_RATIOS.includes(ratio)) {
+    findings.push({
+      code: 'aspect-ratio-unsupported',
+      file: PROJECT_FILE,
+      field: 'output.aspect_ratio',
+      ratio: ratio ?? null,
+      message:
+        ratio === undefined
+          ? `${PROJECT_FILE}: output.aspect_ratio is missing - an export needs one of ${ASPECT_RATIOS.join(', ')}`
+          : `${PROJECT_FILE}: output.aspect_ratio ${show(ratio)} is not one of ${ASPECT_RATIOS.join(', ')}`,
+    });
+  }
+
+  scenes.forEach((scene, index) => {
+    const label = sceneLabel(scene, index);
+    const visual = scene?.visual;
+    const type = visual?.type;
+
+    if (!VISUAL_TYPES.includes(type)) {
+      findings.push({
+        code: 'visual-type-unknown',
+        file: STORYBOARD_FILE,
+        scene: label,
+        type: type ?? null,
+        message: visual
+          ? `${STORYBOARD_FILE}: ${label} visual.type ${show(type)} is not a visual type`
+          : `${STORYBOARD_FILE}: ${label} has no visual`,
+      });
+    }
+
+    const duration = scene?.duration_seconds;
+    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+      findings.push({
+        code: 'duration-invalid',
+        file: STORYBOARD_FILE,
+        scene: label,
+        duration: duration ?? null,
+        message:
+          duration === undefined
+            ? `${STORYBOARD_FILE}: ${label} has no duration_seconds`
+            : `${STORYBOARD_FILE}: ${label} duration_seconds ${show(duration)} is not a positive number of seconds`,
+      });
+    }
+  });
+
+  for (const entry of media ?? []) {
+    const where = entry.scene === null ? entry.field : `${entry.scene} ${entry.field}`;
+
+    if (entry.outside) {
+      findings.push({
+        code: 'asset-outside-project',
+        file: entry.file,
+        scene: entry.scene,
+        path: entry.relative,
+        message: `${entry.file}: ${where} ${show(entry.relative)} leaves the project - media is named by project-relative path`,
+      });
+      continue;
+    }
+
+    if (!isFile(entry.absolute)) {
+      findings.push({
+        code: 'asset-missing',
+        file: entry.file,
+        scene: entry.scene,
+        path: entry.relative,
+        message: `${entry.file}: ${where} ${show(entry.relative)} is not a file`,
+      });
+    }
+  }
+
+  return findings;
+}
