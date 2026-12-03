@@ -4,6 +4,9 @@
   "private": true,
   "description": "ClipSpindle",
   "type": "module",
+  "bin": {
+    "clipspindle": "bin/clipspindle.js"
+  },
   "scripts": {
     "test": "node --test"
   },
