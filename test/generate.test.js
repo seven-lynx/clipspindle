@@ -1,0 +1,524 @@
+// Filling a scene: from a backend (`src/generate.js`), or from a file the user already has
+// (`src/import.js`). One file, because the two are one promise - a scene ends `ready` naming a
+// project-relative path, and every other byte of `storyboard.yaml` stays where the author put it.
+//
+// The fixtures are projects `init` wrote and `plan` planned, the way `test/planner.test.js` builds
+// them, so the scenes a run fills are the ones the tool really makes: two a model can make and a
+// closing `title_card`. The backends are the mock and a staged one answering the same seven calls,
+// because a machine with no model, a scene that fails and a run that is cancelled are states a real
+// backend reaches only on hardware nobody runs a test on.
+
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { BACKEND_METHODS, BackendError, CancelledError } from '../src/backends/index.js';
+import { LOCAL_TYPES } from '../src/backends/local.js';
+import { MOCK_TYPES, createMockBackend } from '../src/backends/mock.js';
+import {
+  GENERATED_TYPES,
+  GenerationError,
+  WORK_STATES,
+  generateProject,
+  selectScenes,
+  settingsFor,
+} from '../src/generate.js';
+import { IMPORT_TYPES, ImportError, SOURCE_DIRECTORY, importScene } from '../src/import.js';
+import { initProject } from '../src/init.js';
+import { planProject } from '../src/planner.js';
+import { readProject, validateProject } from '../src/project.js';
+import { updateScene } from '../src/storyboard.js';
+
+/** A temporary directory, removed when the test ends. */
+function workspace(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-generate-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** The three beats the brief below holds, in the order the file writes them. */
+const BEATS = [
+  'Meet a clearer way to organize your work.',
+  'Find the details you need, right when you need them.',
+  'Try it today.',
+];
+
+/** A brief a person filled in: the skeleton `init` writes, with the section the planner reads. */
+const BRIEF = ['# Spring feature launch', '', '## What this is', '', BEATS.join(' '), ''].join('\n');
+
+/**
+ * A project `init` wrote and `plan` planned: `scene-01` and `scene-02` are `generated_video`, and
+ * `scene-03` is the closing `title_card` - the scene a run must pass over rather than fail on.
+ */
+function planned(t) {
+  const dir = initProject({ name: 'spring-launch', cwd: workspace(t), template: 'product-ad' }).dir;
+  writeFileSync(join(dir, 'brief.md'), BRIEF);
+  planProject({ dir });
+  return dir;
+}
+
+/** `storyboard.yaml` as text, with the one line ending this project's own files are written with. */
+const storyboardText = (dir) => readFileSync(join(dir, 'storyboard.yaml'), 'utf8').replace(/\r\n/g, '\n');
+
+/** One scene's block as text: from its `- id:` line to the line before the next scene. */
+function block(text, id) {
+  const found = text.split(/(?=^ {2}- id: )/m).find((part) => part.startsWith(`  - id: ${id}\n`));
+  assert.ok(found !== undefined, `the storyboard holds ${id}`);
+  return found;
+}
+
+/** One scene as the storyboard data records it, by id. */
+function scene(dir, id) {
+  const { storyboard } = readProject(dir);
+  const found = storyboard.scenes.find((each) => each.id === id);
+  assert.ok(found !== undefined, `the storyboard holds ${id}`);
+  return found;
+}
+
+/** A backend that logs the calls a run makes, wrapped around one that really answers them. */
+function recorded(backend) {
+  const calls = [];
+  const proxy = {};
+
+  for (const method of BACKEND_METHODS) {
+    proxy[method] = async (...args) => {
+      calls.push(method);
+      return backend[method](...args);
+    };
+  }
+
+  return { backend: proxy, calls };
+}
+
+/**
+ * A backend a test stages: the seven calls, a machine that says whether it is there, and a `run`
+ * that does what the test wrote - reject to stage a failure, or answer the asset to stage a success.
+ */
+function staged({ available = true, reason = null, run = null } = {}) {
+  const calls = [];
+  const log = (name) => calls.push(name);
+
+  const answered = (task) => ({
+    scene: task.scene.id,
+    type: task.scene.visual.type,
+    path: `assets/generated/${task.scene.id}.mp4`,
+    bytes: 0,
+    settings: task.settings,
+  });
+
+  const backend = {
+    async inspect() {
+      log('inspect');
+      return { backend: 'staged', model: 'staged-1', software: 'test', available, reason };
+    },
+    async estimate() {
+      log('estimate');
+      return { memory_mb: 0 };
+    },
+    async load() {
+      log('load');
+      return { loaded: true };
+    },
+    async unload() {
+      log('unload');
+      return { loaded: false };
+    },
+    async progress() {
+      log('progress');
+      return { fraction: 0 };
+    },
+    async cancel() {
+      log('cancel');
+      return { cancelled: true };
+    },
+    async run(task) {
+      log(`run ${task.scene.id}`);
+      return run === null ? answered(task) : run(task);
+    },
+  };
+
+  return { backend, calls };
+}
+
+test('the types a run fills are the two a model makes, and the work states are the doc\'s', () => {
+  assert.deepEqual(GENERATED_TYPES, ['generated_video', 'generated_image']);
+  assert.deepEqual(Object.keys(MOCK_TYPES), GENERATED_TYPES, 'the mock makes the same two');
+  assert.deepEqual(Object.keys(LOCAL_TYPES), GENERATED_TYPES, 'and so does the local backend');
+  assert.deepEqual(WORK_STATES, ['planned', 'stale'], 'the states a generate run treats as work');
+});
+
+test('a scene the run cannot fill is skipped with its reason, not failed', () => {
+  const storyboard = {
+    scenes: [
+      { id: 'scene-01', visual: { type: 'generated_video', status: 'planned' } },
+      { id: 'scene-02', visual: { type: 'generated_video', status: 'ready' } },
+      { id: 'scene-03', visual: { type: 'title_card', status: 'planned' } },
+      { visual: { type: 'generated_image', status: 'planned' } },
+      { id: 'scene-05', visual: { type: 'generated_image', status: 'stale' } },
+    ],
+  };
+
+  const { work, skipped } = selectScenes({ storyboard });
+
+  assert.deepEqual(work.map((each) => each.id), ['scene-01', 'scene-05'], 'planned and stale are the work');
+  assert.deepEqual(skipped.map((each) => each.id), ['scene-02', 'scene-03', 'scenes[3]']);
+  assert.match(skipped[0].reason, /"ready"/, 'a finished scene is named, so a rerun is one flag away');
+  assert.match(skipped[1].reason, /title_card/, 'the closing card is placed, not generated');
+  assert.match(skipped[2].reason, /no id an asset can be named after/, 'and a scene with no id cannot be a file');
+});
+
+test('a planned scene is filled, and the asset lands where the scene says it is', async (t) => {
+  const dir = planned(t);
+  const { backend, calls } = recorded(createMockBackend({ dir }));
+
+  const report = await generateProject({ dir, backend });
+
+  assert.deepEqual(
+    report.scenes.map((each) => [each.id, each.status]),
+    [
+      ['scene-01', 'ready'],
+      ['scene-02', 'ready'],
+    ],
+    'the two scenes a model makes, in storyboard order',
+  );
+  assert.equal(report.cancelled, false);
+  assert.equal(report.unloaded, true, 'the default project unloads after the job');
+  assert.deepEqual(report.skipped.map((each) => each.id), ['scene-03']);
+  assert.match(report.skipped[0].reason, /title_card/);
+
+  for (const id of ['scene-01', 'scene-02']) {
+    const { visual } = scene(dir, id);
+    assert.equal(visual.status, 'ready');
+    assert.equal(visual.source, `assets/generated/${id}.mp4`);
+    assert.ok(existsSync(join(dir, visual.source)), `${id}'s asset is on disk`);
+  }
+
+  assert.deepEqual(validateProject(readProject(dir)), [], 'every path the storyboard names is a file');
+  assert.deepEqual(
+    calls,
+    ['inspect', 'load', 'run', 'run', 'unload'],
+    'one load, one run per scene, one unload',
+  );
+});
+
+test('a run limited to one scene leaves every other scene where the author put it', async (t) => {
+  const dir = planned(t);
+  const before = storyboardText(dir);
+  const { backend } = recorded(createMockBackend({ dir }));
+
+  const report = await generateProject({ dir, backend, ids: ['scene-01'] });
+
+  const after = storyboardText(dir);
+  for (const id of ['scene-02', 'scene-03']) {
+    assert.equal(block(after, id), block(before, id), `${id} is byte for byte what it was`);
+  }
+  assert.notEqual(block(after, 'scene-01'), block(before, 'scene-01'), 'the scene that ran did change');
+  assert.deepEqual(report.scenes.map((each) => each.id), ['scene-01']);
+});
+
+test('ready is not work, stale is, and a named scene runs in whatever state it is in', async (t) => {
+  const dir = planned(t);
+  const backend = createMockBackend({ dir });
+  await generateProject({ dir, backend });
+
+  const quiet = await generateProject({ dir, backend });
+  assert.deepEqual(quiet.scenes, [], 'a project with nothing to do runs nothing');
+  assert.deepEqual(quiet.skipped.map((each) => each.id), ['scene-01', 'scene-02', 'scene-03']);
+  assert.match(quiet.skipped[0].reason, /"ready"/);
+
+  updateScene(dir, 'scene-01', { 'visual.status': 'stale' });
+  const stale = await generateProject({ dir, backend });
+  assert.deepEqual(stale.scenes.map((each) => [each.id, each.status]), [['scene-01', 'ready']], 'stale is work');
+
+  updateScene(dir, 'scene-02', { 'visual.status': 'failed' });
+  const named = await generateProject({ dir, backend, ids: ['scene-02'] });
+  assert.deepEqual(
+    named.scenes.map((each) => [each.id, each.status]),
+    [['scene-02', 'ready']],
+    'a failed scene is retried on its own',
+  );
+  assert.equal(scene(dir, 'scene-01').visual.status, 'ready', 'and its neighbour is untouched');
+});
+
+test('a backend that cannot run refuses the whole run before a scene moves', async (t) => {
+  const dir = planned(t);
+  const before = storyboardText(dir);
+  const { backend, calls } = staged({ available: false, reason: 'the model "/models/v1.gguf" is not a file' });
+
+  await assert.rejects(
+    () => generateProject({ dir, backend }),
+    (error) => {
+      assert.ok(error instanceof GenerationError, 'a refusal, not a crash');
+      assert.match(error.message, /^staged cannot run here: the model/);
+      assert.match(error.message, /2 scenes are still as you left them/);
+      return true;
+    },
+  );
+
+  assert.equal(storyboardText(dir), before, 'no scene was queued, generated or failed');
+  assert.deepEqual(calls, ['inspect'], 'the machine was asked, and nothing was loaded');
+});
+
+test('a scene the backend refuses is failed, and the run fills the one after it', async (t) => {
+  const dir = planned(t);
+  const { backend } = staged({
+    run: (task) => {
+      if (task.scene.id === 'scene-01') throw new BackendError('scene-01: the program exited 3 - out of memory');
+      return {
+        scene: task.scene.id,
+        type: task.scene.visual.type,
+        path: `assets/generated/${task.scene.id}.mp4`,
+        bytes: 0,
+        settings: task.settings,
+      };
+    },
+  });
+
+  const report = await generateProject({ dir, backend });
+
+  assert.deepEqual(
+    report.scenes.map((each) => [each.id, each.status]),
+    [
+      ['scene-01', 'failed'],
+      ['scene-02', 'ready'],
+    ],
+    'one bad scene does not take the batch with it',
+  );
+  assert.match(report.scenes[0].reason, /out of memory/, 'the backend\'s own words reach the caller');
+  assert.equal(scene(dir, 'scene-01').visual.status, 'failed');
+  assert.equal(scene(dir, 'scene-01').visual.source, undefined, 'a failed scene names no asset');
+  assert.equal(scene(dir, 'scene-02').visual.source, 'assets/generated/scene-02.mp4', 'the run carried on');
+});
+
+test('a cancel puts every scene back where it was, and stops the run', async (t) => {
+  const dir = planned(t);
+  updateScene(dir, 'scene-01', { 'visual.status': 'stale' });
+  const before = storyboardText(dir);
+  const { backend } = staged({
+    run: (task) => {
+      throw new CancelledError(`cancelled: ${task.scene.id} at 50% - nothing was written`);
+    },
+  });
+
+  const report = await generateProject({ dir, backend });
+
+  assert.equal(report.cancelled, true);
+  assert.deepEqual(
+    report.scenes.map((each) => [each.id, each.status]),
+    [['scene-01', 'stale']],
+    'a cancel is not a failure: nothing ran, so the scene is back in the state it was found in',
+  );
+  assert.match(report.skipped.find((each) => each.id === 'scene-02').reason, /cancelled before this scene/);
+  assert.equal(storyboardText(dir), before, 'and the file is what it was');
+});
+
+test('the model is unloaded after the run unless the project asks to keep it', async (t) => {
+  const dir = planned(t);
+  const first = recorded(createMockBackend({ dir }));
+  await generateProject({ dir, backend: first.backend, ids: ['scene-01'] });
+  assert.equal(first.calls.at(-1), 'unload');
+
+  const path = join(dir, 'project.yaml');
+  const text = readFileSync(path, 'utf8');
+  writeFileSync(path, text.replace('unload_model_after_job: true', 'unload_model_after_job: false'));
+
+  const kept = recorded(createMockBackend({ dir }));
+  const report = await generateProject({ dir, backend: kept.backend, ids: ['scene-02'] });
+
+  assert.equal(kept.calls.includes('unload'), false, 'keeping a model warm is a decision, not a mistake');
+  assert.equal(report.unloaded, false);
+});
+
+test('a backend is handed the scene and the settings the project asked for', async (t) => {
+  const dir = planned(t);
+  const seen = [];
+  const { backend } = staged({
+    run: (task) => {
+      seen.push(task);
+      return {
+        scene: task.scene.id,
+        type: task.scene.visual.type,
+        path: `assets/generated/${task.scene.id}.mp4`,
+        bytes: 0,
+        settings: task.settings,
+      };
+    },
+  });
+
+  await generateProject({ dir, backend, ids: ['scene-01'] });
+
+  const { project } = readProject(dir);
+  const [{ scene: asked, settings }] = seen;
+
+  assert.equal(asked.id, 'scene-01', 'the scene itself, so a backend reads its prompt and duration');
+  assert.deepEqual(
+    settings,
+    {
+      prompt: scene(dir, 'scene-01').visual.prompt,
+      duration_seconds: scene(dir, 'scene-01').duration_seconds,
+      resolution: project.output.resolution,
+      aspect_ratio: project.output.aspect_ratio,
+      fps: project.output.fps,
+      profile: project.generation.profile,
+    },
+    'the scene\'s own settings, then the output the project settles for every scene',
+  );
+
+  assert.deepEqual(
+    settingsFor(null, { id: 'scene-01' }),
+    { prompt: null, duration_seconds: null, resolution: null, aspect_ratio: null, fps: null, profile: null },
+    'a project that states nothing records nothing - no invented default',
+  );
+});
+
+test('an unknown scene, a project with no storyboard and a broken backend each refuse', async (t) => {
+  const dir = planned(t);
+  const before = storyboardText(dir);
+  const { backend } = recorded(createMockBackend({ dir }));
+
+  await assert.rejects(
+    () => generateProject({ dir, backend, ids: ['scene-09'] }),
+    (error) => {
+      assert.ok(error instanceof GenerationError);
+      assert.match(error.message, /no scene "scene-09"/);
+      assert.match(error.message, /scene-01, scene-02, scene-03/, 'the ids the file does hold are named');
+      return true;
+    },
+  );
+
+  const planning = initProject({ name: 'spring-launch', cwd: workspace(t) }).dir;
+  await assert.rejects(
+    () => generateProject({ dir: planning, backend }),
+    (error) => {
+      assert.ok(error instanceof GenerationError);
+      assert.match(error.message, /storyboard\.yaml is not there/);
+      return true;
+    },
+  );
+
+  await assert.rejects(
+    () => generateProject({ dir, backend: { run: async () => null } }),
+    TypeError,
+    'a backend missing a call is a bug, not a refusal',
+  );
+
+  assert.equal(storyboardText(dir), before, 'a run that refused wrote nothing');
+});
+
+test('the types an import may name are the ones the doc places under assets/source/', () => {
+  assert.deepEqual(Object.keys(IMPORT_TYPES), ['source_video', 'screen_recording']);
+  for (const extensions of Object.values(IMPORT_TYPES)) {
+    assert.ok(Object.isFrozen(extensions), 'a caller cannot add a container the assembler has not met');
+  }
+  assert.equal(SOURCE_DIRECTORY, 'assets/source');
+});
+
+test('a file the user has is copied inside the project, and the scene points at the copy', (t) => {
+  const dir = planned(t);
+  const outside = join(workspace(t), 'take-01.mp4');
+  writeFileSync(outside, 'the bytes of a take');
+  const before = storyboardText(dir);
+
+  const made = importScene({ dir, id: 'scene-02', file: outside, type: 'screen_recording' });
+
+  assert.equal(made.path, 'assets/source/take-01.mp4');
+  assert.equal(made.copied, true, 'a file from outside the project is brought in');
+  assert.deepEqual(made.fields, ['visual.type', 'visual.source', 'visual.status'], 'three fields, no more');
+  assert.equal(readFileSync(join(dir, made.path), 'utf8'), 'the bytes of a take', 'the bytes came across');
+  assert.equal(readFileSync(outside, 'utf8'), 'the bytes of a take', 'the original stays where the person keeps it');
+
+  const { visual } = scene(dir, 'scene-02');
+  assert.equal(visual.type, 'screen_recording', 'declared as the capture it is');
+  assert.equal(visual.source, 'assets/source/take-01.mp4');
+  assert.equal(visual.status, 'ready', 'choosing the file is the approval');
+  assert.match(visual.prompt, /Find the details/, 'the prompt a regenerate would use is left as found');
+
+  const after = storyboardText(dir);
+  for (const id of ['scene-01', 'scene-03']) {
+    assert.equal(block(after, id), block(before, id), `${id} is untouched`);
+  }
+  assert.deepEqual(
+    validateProject(readProject(dir)).filter((finding) => finding.scene === 'scene-02'),
+    [],
+    'the path the scene names is a file that is there',
+  );
+});
+
+test('a file already under assets/source is pointed at rather than copied over itself', (t) => {
+  const dir = planned(t);
+  const inside = join(dir, SOURCE_DIRECTORY, 'take-02.mp4');
+  writeFileSync(inside, 'the project already had this one');
+
+  const made = importScene({ dir, id: 'scene-01', file: inside, type: 'source_video' });
+
+  assert.equal(made.copied, false, 'a copy onto itself is how a file gets emptied');
+  assert.equal(readFileSync(inside, 'utf8'), 'the project already had this one');
+  assert.equal(scene(dir, 'scene-01').visual.source, 'assets/source/take-02.mp4');
+  assert.equal(scene(dir, 'scene-01').visual.type, 'source_video', 'the scene can be re-typed by the import');
+});
+
+test('an import refuses what it cannot record, and leaves the project alone', (t) => {
+  const dir = planned(t);
+  const before = storyboardText(dir);
+  const home = workspace(t);
+
+  const take = join(home, 'take-03.mp4');
+  writeFileSync(take, 'bytes');
+  const words = join(home, 'notes.txt');
+  writeFileSync(words, 'words');
+  const folder = join(home, 'folder.mp4');
+  mkdirSync(folder);
+  writeFileSync(join(dir, SOURCE_DIRECTORY, 'take-03.mp4'), 'a different file, already here');
+
+  const refused = [
+    [{ id: 'scene-01', file: take, type: 'source_video' }, /take-03\.mp4 already holds a file/],
+    [{ id: 'scene-09', file: take, type: 'source_video' }, /has no scene "scene-09"/],
+    [{ id: 'scene-01', file: words, type: 'source_video' }, /is a \.txt file - source_video is imported from/],
+    [{ id: 'scene-01', file: take, type: 'title_card' }, /not a type a file is imported as/],
+    [{ id: 'scene-01', file: take, type: 'graphic' }, /layered over a scene rather than filling one/],
+    [{ id: 'scene-01', file: folder, type: 'source_video' }, /is not a file/],
+    [{ id: 'scene-01', file: join(home, 'gone.mp4'), type: 'source_video' }, /is not a file/],
+  ];
+
+  for (const [args, expected] of refused) {
+    assert.throws(
+      () => importScene({ dir, ...args }),
+      (error) => {
+        assert.ok(error instanceof ImportError, `${JSON.stringify(args)} is a refusal`);
+        assert.match(error.message, expected);
+        return true;
+      },
+    );
+  }
+
+  assert.throws(
+    () => importScene({ dir, id: 'scene-01', file: 'take.mp4', type: 'source_video' }),
+    TypeError,
+    'resolving a relative path is the caller\'s job, not a working directory this module invents',
+  );
+  assert.throws(() => importScene({ dir, id: 'scene-01', type: 'source_video' }), TypeError, 'a scene and a file');
+
+  assert.equal(storyboardText(dir), before, 'no scene moved');
+  assert.equal(
+    readFileSync(join(dir, SOURCE_DIRECTORY, 'take-03.mp4'), 'utf8'),
+    'a different file, already here',
+    'and the file that was there is untouched',
+  );
+});
+
+test('a project nobody planned has no scene to fill, and says so', (t) => {
+  const dir = initProject({ name: 'spring-launch', cwd: workspace(t) }).dir;
+  const take = join(workspace(t), 'take-04.mp4');
+  writeFileSync(take, 'bytes');
+
+  assert.throws(
+    () => importScene({ dir, id: 'scene-01', file: take, type: 'source_video' }),
+    (error) => {
+      assert.ok(error instanceof ImportError);
+      assert.match(error.message, /storyboard\.yaml is not there/);
+      return true;
+    },
+  );
+});
