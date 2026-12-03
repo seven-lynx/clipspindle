@@ -41,6 +41,24 @@
 // because nothing made it. A job with no step at all writes no record - the YAML subset has no empty
 // sequence, and a file recording that nothing happened is not a record.
 //
+// Around that record sit the three things that make a long run survivable, and each is a module of
+// its own:
+//
+//   the machine is taken first  a run takes `jobs/gpu.lock` (`src/profiles.js`) before it writes its
+//                               record, so a refusal leaves no record, no log and no half-opened
+//                               job behind - the same reason `src/init.js` refuses a directory before
+//                               it writes a byte. The lock is released in a `finally`, and a lock a
+//                               killed process left behind is stale when the record it names is not
+//                               `running`.
+//   the log says what happened `logs/<job>.log` (`src/logs.js`) holds one line per event, appended as
+//                               the run reaches it. The record says what is still owed; the log says
+//                               what was tried, including the attempts (`src/profiles.js` retries a
+//                               `BackendError` under the profile) that the record never sees.
+//   a stop is a marker          `src/jobs/cancel.js` writes `jobs/<job>.cancel`; this module asks
+//                               before each step and on each progress tick, so a cancel reaches a run
+//                               that is mid-scene as well as one between scenes, and the step it
+//                               stopped on is recorded `pending` rather than `failed`.
+//
 // This module reads no flag and no `process.argv`. The caller names the directory, the backend and
 // the job; the CLI is one caller of it, and a future GUI is a second caller rather than a second
 // pipeline.
@@ -51,6 +69,9 @@ import { join, resolve } from 'node:path';
 import { BackendError, CancelledError, assertBackend } from './backends/index.js';
 import { SCHEMA_VERSION } from './formats.js';
 import { generateProject, selectScenes } from './generate.js';
+import { cancelSignal } from './jobs/cancel.js';
+import { openLog } from './logs.js';
+import { acquireSlot, profileFor, readSlot, retrying } from './profiles.js';
 import { STORYBOARD_FILE, readProject } from './project.js';
 import { YamlError, fromValue, parse, stringify, toValue } from './yaml.js';
 
@@ -248,18 +269,19 @@ export function nextSteps(record, dir) {
 }
 
 /**
- * Open the job `job` in `dir`: create its record, or reopen the one a run left behind.
+ * The job `job` would be in `dir`, before anything is written to `jobs/`.
  *
  * The steps are the scenes `generateProject` would take as work right now, so the job and the run
  * agree on what the job is about, plus every step the record already holds - a finished step is
  * still part of the job that filled it, and a reopen that dropped it would resume by filling that
  * scene a second time.
  *
- * Returns `{ dir, job, path, relative, record }`, with `path` `null` when the job holds no step and
- * nothing was written. Refuses a project with no storyboard, and throws `TypeError` for a job name
- * that is not a file name.
+ * Split out of `openJob` because `runJob` has to take the machine (`jobs/gpu.lock`) before it commits
+ * a record: a job refused for a busy machine should leave nothing behind, and a refusal that wrote a
+ * `running` record would read as an interrupted run to the next resume. Returns `{ dir, job, path,
+ * relative, record, project }` with `path` `null`, because nothing has been written yet.
  */
-export function openJob({ dir, job = DEFAULT_JOB } = {}) {
+function planJob({ dir, job }) {
   assertJobName(job);
 
   const loaded = readProject(dir);
@@ -276,25 +298,68 @@ export function openJob({ dir, job = DEFAULT_JOB } = {}) {
     steps.push(heldStep({ id: scene.id, state: 'pending' }));
   }
 
-  const record = { job, state: 'running', steps };
-
-  return { dir: loaded.dir, job, path: writeJob(loaded.dir, job, record), relative: jobFile(job), record };
+  return {
+    dir: loaded.dir,
+    job,
+    path: null,
+    relative: jobFile(job),
+    record: { job, state: 'running', steps },
+    project: loaded.project,
+  };
 }
 
 /**
- * The backend a run is handed: the seven calls, each answered by `made`, and the step an asset came
- * back from written into the record before the next scene starts.
+ * Open the job `job` in `dir`: create its record, or reopen the one a run left behind.
+ *
+ * Returns `{ dir, job, path, relative, record, project }`, with `path` `null` when the job holds no
+ * step and nothing was written, and `project` the settings its steps were planned against. Refuses a
+ * project with no storyboard, and throws `TypeError` for a job name that is not a file name.
+ */
+export function openJob({ dir, job = DEFAULT_JOB } = {}) {
+  const opened = planJob({ dir, job });
+  return { ...opened, path: writeJob(opened.dir, job, opened.record) };
+}
+
+/**
+ * The options a backend is handed, with the progress callback watched for a cancel request.
+ *
+ * `src/jobs/cancel.js` is a marker file, so a stop arrives when the run next looks. The progress tick
+ * is where a run is already looking: the backend reports one per scene it is filling, and asking the
+ * backend to stop is the only way a scene that is half-made ends without a partial asset (both
+ * backends check for a stop before they write). The caller's own `onProgress` still sees every tick,
+ * after the stop has been asked for.
+ */
+function watched(options, made, signal) {
+  const told = options?.onProgress;
+
+  return {
+    ...options,
+    onProgress: async (tick) => {
+      if (signal.requested()) await made.cancel();
+      if (typeof told === 'function') told(tick);
+    },
+  };
+}
+
+/**
+ * The backend a run is handed: the seven calls, each answered by `made`, the step an asset came back
+ * from written into the record before the next scene starts, and one line of the log per event.
  *
  * `inspect` is the one call not passed straight through. What it says - which backend, which model,
  * which version - is the producer a step records, and asking again would be a second answer to one
  * question.
  *
  * A `BackendError` records the step as `failed` with the backend's own reason, because a later
- * resume has to know which scene to try again. A cancel records the step as `pending` rather than
- * `failed`: nothing ran, so nothing failed. Any other error is left to surface, and the step stays
- * owed for the next run.
+ * resume has to know which scene to try again, and writes the same reason to the log, which is what
+ * `docs/formats.md` promises a person reading a `failed` scene. A cancel records the step as
+ * `pending` rather than `failed`: nothing ran, so nothing failed. Any other error is left to surface,
+ * and the step stays owed for the next run.
+ *
+ * `signal.check` runs before each step, so a cancel asked for between two scenes costs nothing: no
+ * model is asked, and the step is still `pending` when the run stops.
  */
 function recording(made, opened) {
+  const { log, signal } = opened;
   let producer = {};
   const pass = (method) => async (...args) => made[method](...args);
 
@@ -316,10 +381,19 @@ function recording(made, opened) {
 
     run: async (task, options) => {
       const id = task?.scene?.id;
+
+      try {
+        signal.check(id);
+      } catch (error) {
+        log.append('cancelled', { subject: id, detail: error.message });
+        throw error;
+      }
+
+      log.append('stepped', { subject: id });
       const settings = { ...task?.settings, seed: seedFor(opened.job, id) };
 
       try {
-        const asset = await made.run({ ...task, settings }, options);
+        const asset = await made.run({ ...task, settings }, watched(options, made, signal));
 
         saveStep(opened, {
           id,
@@ -330,10 +404,16 @@ function recording(made, opened) {
           settings: statedSettings(asset?.settings ?? settings),
         });
 
+        log.append('done', { subject: id, detail: asset?.path ?? null });
         return asset;
       } catch (error) {
-        if (error instanceof CancelledError) saveStep(opened, { id, state: 'pending' });
-        else if (error instanceof BackendError) saveStep(opened, { id, state: 'failed', reason: error.message });
+        if (error instanceof CancelledError) {
+          saveStep(opened, { id, state: 'pending' });
+          log.append('cancelled', { subject: id, detail: error.message });
+        } else if (error instanceof BackendError) {
+          saveStep(opened, { id, state: 'failed', reason: error.message });
+          log.append('failed', { subject: id, detail: error.message });
+        }
         throw error;
       }
     },
@@ -357,71 +437,133 @@ function closed(record) {
 }
 
 /**
+ * The names `jobs/gpu.lock` holds that no live run is behind, so `acquireSlot` can drop them.
+ *
+ * A job's record is the evidence: a lock naming a job whose record has closed - or was never written
+ * - is a process that did not get to release it. The record of the job asking is not consulted,
+ * because a resume takes its own lock back; and a record that will not read counts as gone, because
+ * a broken record is not a run holding the machine.
+ */
+function staleSlot(dir, job) {
+  const held = readSlot({ dir });
+  if (held === null) return [];
+
+  const stale = [];
+  for (const name of held.jobs) {
+    if (name === job) continue;
+
+    let record = null;
+    try {
+      record = readJob({ dir, job: name });
+    } catch {
+      record = null;
+    }
+
+    if (record === null || record.state !== 'running') stale.push(name);
+  }
+
+  return stale;
+}
+
+/** How a run that came back describes itself in the log's last line. */
+function closingDetail(record, report) {
+  if (report === null) return 'nothing owed';
+  if (report.cancelled) return 'stopped on request';
+
+  const failed = record.steps.filter((step) => step.state === 'failed').length;
+  if (failed > 0) return `${failed} of ${record.steps.length} steps failed`;
+
+  return 'every step made';
+}
+
+/**
  * Run the job `job` in `dir`, resuming the one a previous run left behind.
  *
- * Returns `{ dir, job, path, relative, state, steps, resumed, report }`: the record as it now
- * stands, whether this run picked up where another stopped, and `generateProject`'s own report for
- * the scenes it filled and the ones it passed over. `path` and `state` are `null` when the job holds
- * no step, because nothing to fill writes no record.
+ * Returns `{ dir, job, path, relative, state, steps, resumed, report, log, profile, slot }`: the
+ * record as it now stands, whether this run picked up where another stopped, `generateProject`'s own
+ * report for the scenes it filled and the ones it passed over, the log it wrote (`src/logs.js`), the
+ * profile it ran under (`src/profiles.js`) and the lock it held while it ran. `path`, `state`, `log`
+ * and `slot` are `null` when the job holds no step, because nothing to fill writes no record and asks
+ * no model for anything.
  *
- * Throws what `generateProject` throws for a project it cannot run, and what `openJob` throws for a
- * project it cannot open; a step already written stays written, which is the point of the record.
+ * The machine is taken before the record is written and released in a `finally`, so a job that cannot
+ * have it is refused with `ProfileError` and leaves nothing on disk. The cancel marker is spent in
+ * the same `finally`, so the next run of the same job starts clean. Throws what `generateProject`
+ * throws for a project it cannot run, and what `planJob` throws for a project it cannot open; a step
+ * already written stays written, which is the point of the record.
  */
 export async function runJob({ dir, backend, job = DEFAULT_JOB } = {}) {
   const made = assertBackend(backend);
-  const opened = openJob({ dir, job });
-  const { record } = opened;
+  const planned = planJob({ dir, job });
+  const { record } = planned;
 
   /** The record as a caller reads it - the same data a re-read of the file hands back. */
   const filed = () => record.steps.map(stepEntry);
 
   if (record.steps.length === 0) {
     return {
-      dir: opened.dir,
+      dir: planned.dir,
       job,
       path: null,
-      relative: opened.relative,
+      relative: planned.relative,
       state: null,
       steps: [],
       resumed: false,
       report: null,
+      log: null,
+      profile: null,
+      slot: null,
     };
   }
 
-  const owed = nextSteps(record, opened.dir);
+  const profile = profileFor(planned.project);
+  const owed = nextSteps(record, planned.dir);
   const resumed = record.steps.some((step) => step.state === 'done');
+  const slot =
+    owed.length === 0 ? null : acquireSlot({ dir: planned.dir, job, profile, stale: staleSlot(planned.dir, job) });
+  const signal = cancelSignal({ dir: planned.dir, job });
 
-  if (owed.length === 0) {
-    record.state = closed(record);
+  try {
+    const log = openLog({ dir: planned.dir, job });
+    const opened = { ...planned, path: writeJob(planned.dir, job, record), log, signal };
 
-    return {
+    log.append('opened', {
+      subject: profile.name,
+      detail: owed.length === 0 ? 'nothing owed' : `${owed.length} of ${record.steps.length} steps owed`,
+    });
+
+    const answer = {
       dir: opened.dir,
       job,
-      path: writeJob(opened.dir, job, record),
+      path: opened.path,
       relative: opened.relative,
-      state: record.state,
-      steps: filed(),
       resumed,
-      report: null,
+      log: log.relative,
+      profile: profile.name,
+      slot: slot === null ? null : slot.relative,
     };
+
+    if (owed.length === 0) {
+      record.state = closed(record);
+      writeJob(opened.dir, job, record);
+      log.append('closed', { subject: record.state, detail: closingDetail(record, null) });
+
+      return { ...answer, state: record.state, steps: filed(), report: null };
+    }
+
+    const report = await generateProject({
+      dir: opened.dir,
+      backend: recording(retrying(made, { profile, log }), opened),
+      ids: owed.map((step) => step.id),
+    });
+
+    record.state = report.cancelled ? 'cancelled' : closed(record);
+    writeJob(opened.dir, job, record);
+    log.append('closed', { subject: record.state, detail: closingDetail(record, report) });
+
+    return { ...answer, state: record.state, steps: filed(), report };
+  } finally {
+    slot?.release();
+    signal.clear();
   }
-
-  const report = await generateProject({
-    dir: opened.dir,
-    backend: recording(made, opened),
-    ids: owed.map((step) => step.id),
-  });
-
-  record.state = report.cancelled ? 'cancelled' : closed(record);
-
-  return {
-    dir: opened.dir,
-    job,
-    path: writeJob(opened.dir, job, record),
-    relative: opened.relative,
-    state: record.state,
-    steps: filed(),
-    resumed,
-    report,
-  };
 }
