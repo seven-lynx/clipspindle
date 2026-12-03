@@ -1,0 +1,493 @@
+// What is drawn over the cut: the narration and music it plays, the captions of what is said, the
+// cards drawn from their own words, and the brand kit the project names - each with the time it is on
+// screen and the part of the frame it sits in.
+//
+// `assemble` writes the schedule; this module reads that schedule and the two files around it and
+// says what goes on top of each scene. Five decisions hold it together, and each is one a person
+// would otherwise have to remember:
+//
+//   read, not written       a placement is derived data. Writing it into `edit/rough-cut.yaml` would
+//                           store a second copy of a fact that changes the moment the frame does,
+//                           and the cut would then disagree with itself after one project.yaml edit.
+//                           The cut stays the schedule plus the author's blocks; a renderer calls
+//                           this the way `status` calls `readProject`.
+//   presence is borrowed    whether narration, music and a brand file are on disk is read from the
+//                           findings `validateProject` already made, the way `src/status.js` borrows
+//                           it, so one command cannot call a file present while the other calls it
+//                           missing - and the finding this module reports is that same finding, not a
+//                           second opinion worded differently.
+//   the schedule is assemble's  a cut entry with no start time, and a storyboard scene the cut does
+//                           not hold, are not this module's complaint: `assemble` owns both, its
+//                           report already says why a scene was left out, and the repair is to
+//                           assemble again rather than to read one fault in two reports.
+//   reported, not cropped   a caption or a card whose words do not fit the safe area is reported with
+//                           every word it needs and no rectangle to draw in. A truncated line is a lie
+//                           about what was said, and a clipped one is the same lie drawn.
+//   absence is not a yes    captions are burnt in only when the edit data says `enabled: true`; a
+//                           scene with no narration gets no caption; a project that names no brand
+//                           directory is a project with no brand kit, not one whose kit is missing.
+//
+// The frame is geometry, and no doc owns it yet: the export-preset step is what gives caption-safe
+// areas a section to answer to. Until then the numbers below are the ones this build places against,
+// recorded as a debt the way `TRANSITIONS` records its own - so the next step changes a constant here
+// rather than hunting a number in a renderer.
+//
+// This module reads no flag and no `process.argv`. The caller names the project directory; the CLI is
+// one caller of it, and a future GUI is a second caller rather than a second pipeline.
+
+import { readdirSync } from 'node:fs';
+import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
+
+import { DRAWN_TYPES } from './assemble.js';
+import {
+  PROJECT_FILE,
+  ROUGH_CUT_FILE,
+  STORYBOARD_FILE,
+  readProject,
+  sceneLabel,
+  validateProject,
+} from './project.js';
+
+/**
+ * What the report says about a file an overlay names, in the three words `src/status.js` uses.
+ *
+ * The same list rather than one of its own: narration, music and a brand file are media the project
+ * names by path, so "on disk", "missing" and "outside the project" are the only three answers there
+ * are, and a second vocabulary would let two reports disagree about one file.
+ */
+export const OVERLAY_PRESENCE = Object.freeze(['present', 'missing', 'outside']);
+
+/** The frame's margin, left and right, as a fraction of its width: no text touches the edge. */
+export const SAFE_MARGIN = 0.06;
+
+/** The band overlay text is placed in: the lower third, as fractions of the frame's height. */
+export const CAPTION_BAND = Object.freeze({ top: 0.62, bottom: 0.9 });
+
+/** One line of overlay text, as a fraction of the frame's height - the size a person reads it at. */
+export const CAPTION_LINE_HEIGHT = 0.055;
+
+/**
+ * The width the average glyph takes, as a fraction of a line's height.
+ *
+ * A character budget rather than a measurement: the frame carries no font metrics, and a placement
+ * that waited for a renderer to measure would be a placement nothing could report on. A renderer
+ * holding real metrics may draw a line this estimate called short; what it may not do is crop one
+ * this module called too long.
+ */
+export const CAPTION_ADVANCE = 0.52;
+
+/** Why overlay text does not fit the safe area: more lines than the band holds, or a word too wide. */
+export const OVERFLOW_REASONS = Object.freeze(['too-many-lines', 'word-too-long']);
+
+/** The decimals a time is held to: milliseconds, which is what a timeline can place. */
+const PRECISION = 1000;
+
+/**
+ * A placement the project cannot have, and why.
+ *
+ * A refusal rather than a `TypeError`, for the split `src/backends/index.js` draws: a project with no
+ * plan, no cut or no frame is something the person who owns it can see and fix, while a directory
+ * that is not a path is a caller's bug and stays a `TypeError`.
+ */
+export class OverlayError extends Error {
+  constructor(message, cause) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = 'OverlayError';
+  }
+}
+
+/** A value as a message shows it: a string quoted, anything else as itself, nothing as a word. */
+function show(value) {
+  if (value === undefined) return 'nothing';
+  return typeof value === 'string' ? JSON.stringify(value) : String(value);
+}
+
+/** A number of seconds a timeline can place, or `null` when what the file states is not one. */
+function statedSeconds(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** A scene length: a positive number of seconds, or `null` when the scene states none. */
+function durationOf(scene) {
+  const value = statedSeconds(scene?.duration_seconds);
+  return value !== null && value > 0 ? value : null;
+}
+
+/** Seconds as a timeline places them, so `0.1 + 0.2` is `0.3` and not `0.30000000000000004`. */
+function round(value) {
+  return Math.round(value * PRECISION) / PRECISION;
+}
+
+/** A resolution as the two positive integers it states, or `null` when it states no frame. */
+function frameSize(resolution) {
+  if (typeof resolution !== 'string') return null;
+
+  const match = /^(\d+)x(\d+)$/.exec(resolution);
+  if (match === null) return null;
+
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return width > 0 && height > 0 ? { width, height } : null;
+}
+
+/**
+ * The frame an overlay is placed in: the pixels the project's `output.resolution` names, the margin
+ * text keeps from the sides, and the two numbers the safe area gives a line of text - how many
+ * characters fit across one, and how many lines the band holds.
+ *
+ * A frame is required, because a caption is placed against one: `output.resolution` that is not
+ * `WIDTHxHEIGHT` is an `OverlayError` naming the field, which is a refusal a person can fix by
+ * writing the value `init` writes.
+ */
+export function overlayFrame(project) {
+  const stated = project?.output?.resolution;
+  const size = frameSize(stated);
+
+  if (size === null) {
+    const reason = 'a caption is placed against a frame, so the project has to state one, as 720x1280';
+    throw new OverlayError(
+      stated === undefined
+        ? `${PROJECT_FILE}: output.resolution is missing - ${reason}`
+        : `${PROJECT_FILE}: output.resolution ${show(stated)} is not WIDTHxHEIGHT - ${reason}`,
+    );
+  }
+
+  const margin = Math.round(size.width * SAFE_MARGIN);
+  const lineHeight = Math.round(size.height * CAPTION_LINE_HEIGHT);
+  const band = {
+    top: Math.round(size.height * CAPTION_BAND.top),
+    bottom: Math.round(size.height * CAPTION_BAND.bottom),
+  };
+  const usable = size.width - margin * 2;
+  const advance = lineHeight * CAPTION_ADVANCE;
+
+  return {
+    width: size.width,
+    height: size.height,
+    aspect_ratio: typeof project?.output?.aspect_ratio === 'string' ? project.output.aspect_ratio : null,
+    margin,
+    band,
+    line_height: lineHeight,
+    chars_per_line: Math.max(1, Math.floor(usable / advance)),
+    max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
+  };
+}
+
+/**
+ * Overlay text as the lines it is drawn on: whole words, never a word broken, never a word dropped.
+ *
+ * `chars_per_line` is the budget `overlayFrame` reports. A word wider than the budget is left whole
+ * on a line of its own rather than split - a split word is not the word the narration says - which is
+ * why the caller checks the lines it gets back instead of trusting them to fit.
+ *
+ * Throws `TypeError` for a budget that is not a positive whole number: that is a caller's bug rather
+ * than a project's, and a budget of zero would silently produce no text at all.
+ */
+export function wrapOverlayText(text, chars_per_line) {
+  if (!Number.isInteger(chars_per_line) || chars_per_line < 1) {
+    throw new TypeError(`chars_per_line ${show(chars_per_line)} is not a positive whole number of characters`);
+  }
+  if (typeof text !== 'string') return [];
+
+  const lines = [];
+  let line = '';
+
+  for (const word of text.split(/\s+/).filter((part) => part !== '')) {
+    if (line === '') {
+      line = word;
+      continue;
+    }
+    if (line.length + 1 + word.length <= chars_per_line) {
+      line = `${line} ${word}`;
+      continue;
+    }
+    lines.push(line);
+    line = word;
+  }
+
+  if (line !== '') lines.push(line);
+  return lines;
+}
+
+/** The finding `validateProject` made about one media path, or `null` when it made none. */
+function mediaFinding(findings, { file, scene, path }) {
+  return (
+    findings.find(
+      (finding) =>
+        (finding.code === 'asset-missing' || finding.code === 'asset-outside-project') &&
+        finding.file === file &&
+        finding.scene === scene &&
+        finding.path === path,
+    ) ?? null
+  );
+}
+
+/** What a borrowed finding says about a file, in the words `OVERLAY_PRESENCE` lists. */
+function presenceOf(finding) {
+  if (finding === null) return 'present';
+  return finding.code === 'asset-outside-project' ? 'outside' : 'missing';
+}
+
+/** The narration and the music bed the cut names, with where each file is and how loud it plays. */
+function audioLayer(loaded, validateFindings) {
+  const audio = { narration: null, music: null };
+  const findings = [];
+
+  for (const field of ['narration', 'music']) {
+    const reference = loaded.roughCut?.audio?.[field];
+    if (typeof reference !== 'string' || reference === '') continue;
+
+    const borrowed = mediaFinding(validateFindings, { file: ROUGH_CUT_FILE, scene: null, path: reference });
+    audio[field] = {
+      field: `audio.${field}`,
+      path: reference,
+      presence: presenceOf(borrowed),
+      gain_db: field === 'music' ? statedSeconds(loaded.roughCut?.audio?.music_gain_db) : null,
+    };
+    if (borrowed !== null) findings.push(borrowed);
+  }
+
+  return { audio, findings };
+}
+
+/** A project-relative path without the trailing slash: what a file under it is joined to. */
+const withoutTrailingSlash = (path) => path.replace(/\/+$/, '');
+
+/** A string a file states, trimmed, or `null` when the file states nothing. */
+function statedText(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/**
+ * The brand kit: the directory `style.brand_assets` names, and the files in it.
+ *
+ * `src/project.js` leaves this directory unresolved on purpose - it collects media files, and this is
+ * a directory - so this is the step that resolves it, once, for every caller that draws a logo. A
+ * project that names no directory has no kit (`presence` is `null`), and a kit directory that is not
+ * there is a project without a logo rather than a fault: `init` writes the directory empty, so the
+ * only place a missing one costs is this report, which says `missing` and lists nothing.
+ */
+function brandLayer(dir, project, findings) {
+  const directory = statedText(project?.style?.brand_assets);
+
+  if (directory === null) return { brand: { directory: null, presence: null, assets: [] }, findings };
+
+  const named = withoutTrailingSlash(directory);
+  const absolute = resolve(dir, named);
+  const back = relativeTo(dir, absolute);
+
+  if (back.startsWith('..') || isAbsolute(back)) {
+    findings.push({
+      code: 'asset-outside-project',
+      file: PROJECT_FILE,
+      scene: null,
+      path: named,
+      message:
+        `${PROJECT_FILE}: style.brand_assets ${show(named)} leaves the project - ` +
+        'media is named by project-relative path',
+    });
+    return { brand: { directory: named, presence: 'outside', assets: [] }, findings };
+  }
+
+  let entries;
+  try {
+    entries = readdirSync(absolute, { withFileTypes: true });
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') {
+      throw new OverlayError(`${PROJECT_FILE}: style.brand_assets ${show(named)}: ${error.message}`, error);
+    }
+    return { brand: { directory: named, presence: 'missing', assets: [] }, findings };
+  }
+
+  const assets = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => `${named}/${entry.name}`)
+    .sort();
+
+  return { brand: { directory: named, presence: 'present', assets }, findings };
+}
+
+/**
+ * Whether captions are burnt in, in what language, and against which theme.
+ *
+ * `enabled` is `true` only when the edit data says so: absence is not a yes, which is the line
+ * `docs/formats.md` draws by writing the block out in full in its example. The language the cut names
+ * wins over the project's, and `style.caption_theme` is what both the captions and a renderer's type
+ * answer to.
+ */
+function captionsLayer(loaded) {
+  const block = loaded.roughCut?.captions;
+
+  return {
+    enabled: block?.enabled === true,
+    language: statedText(block?.language) ?? statedText(loaded.project?.language),
+    theme: statedText(loaded.project?.style?.caption_theme),
+  };
+}
+
+/** The rectangle text is drawn in: the margin either side, and lines stacked on the band's bottom. */
+function rectOf(lineCount, frame) {
+  const height = lineCount * frame.line_height;
+
+  return {
+    x: frame.margin,
+    y: frame.band.bottom - height,
+    width: frame.width - frame.margin * 2,
+    height,
+  };
+}
+
+/** The finding that says overlay text does not fit, in the words a person can act on. */
+function overflowing({ id, field, reason, overlong, lines, frame }) {
+  const noun = field === 'on_screen_text' ? 'card' : 'caption';
+
+  return {
+    code: 'overlay-overflow',
+    file: STORYBOARD_FILE,
+    scene: id,
+    field,
+    reason,
+    lines: lines.length,
+    message:
+      reason === 'word-too-long'
+        ? `${STORYBOARD_FILE}: ${id} ${field} holds ${show(overlong)}, which is wider than one ` +
+          `${frame.chars_per_line}-character line - a word is not broken, so the ${noun} is reported ` +
+          'rather than cropped'
+        : `${STORYBOARD_FILE}: ${id} ${field} needs ${lines.length} lines and the safe area holds ` +
+          `${frame.max_lines} - the ${noun} is reported rather than cropped`,
+  };
+}
+
+/**
+ * One run of text over one scene: the lines it is drawn on, the rectangle it fills and the time it is
+ * up - or, when it does not fit, every word still present, no rectangle, and the finding that says so.
+ *
+ * `placed` is the whole answer for a renderer: a layer it may draw, or one it may only report. Nothing
+ * here shortens a string, so a caption a viewer would have seen only half of is a caption the person
+ * who wrote it can see in full.
+ */
+function textLayer({ id, field, text, timing, frame }) {
+  if (typeof text !== 'string' || text.trim() === '') return { layer: null, finding: null };
+
+  const lines = wrapOverlayText(text, frame.chars_per_line);
+  const overlong = lines.find((line) => line.length > frame.chars_per_line) ?? null;
+  const reason = overlong !== null ? 'word-too-long' : lines.length > frame.max_lines ? 'too-many-lines' : null;
+  const fits = reason === null;
+
+  return {
+    layer: {
+      ...timing,
+      text,
+      lines,
+      rect: fits ? rectOf(lines.length, frame) : null,
+      placed: fits,
+    },
+    finding: fits ? null : overflowing({ id, field, reason, overlong, lines, frame }),
+  };
+}
+
+/** The scenes of the storyboard by the label the cut refers to them by. */
+function scenesById(storyboard) {
+  const scenes = new Map();
+  const list = Array.isArray(storyboard?.scenes) ? storyboard.scenes : [];
+
+  list.forEach((scene, index) => scenes.set(sceneLabel(scene, index), scene));
+  return scenes;
+}
+
+/** A count a person reads: `1 caption`, `3 captions`. */
+const count = (value, word) => `${value} ${value === 1 ? word : `${word}s`}`;
+
+/** What the overlays add up to, in one sentence: the line that closes the report. */
+function summarise({ audio, captions, titles, findings }) {
+  const named = ['narration', 'music'].filter((field) => audio[field] !== null);
+  const parts = [
+    captions.enabled ? count(captions.cues.length, 'caption') : 'captions off',
+    count(titles.length, 'title card'),
+    named.length === 0 ? 'no audio' : named.join(' and '),
+  ];
+
+  if (findings.length > 0) parts.push(count(findings.length, 'problem'));
+  return parts.join(', ');
+}
+
+/**
+ * Plan the overlays of the project in `dir`.
+ *
+ * Returns `{ dir, frame, audio, captions, titles, brand, findings, ok, summary }`: the frame the
+ * numbers were computed against, the narration and music rows, the caption block with one cue per
+ * scene that says something, one card per scene drawn from its own text, the brand kit, and every
+ * fault that keeps a layer from being placed. Nothing is written - the report is what a renderer
+ * draws from and what a person reads.
+ *
+ * The cut decides which scenes are in the film and where each one starts; the storyboard decides what
+ * a scene says and how long it lasts. A cut entry whose scene the storyboard no longer holds, and a
+ * scene whose start or length is not a number, contribute nothing: `assemble` owns both facts, and its
+ * own report already says why a scene was left out.
+ *
+ * Findings come in a fixed order, so one change in a project moves one line rather than shuffling the
+ * report: the audio the cut names, then the brand kit, then each scene in cut order - its card, then
+ * its caption.
+ *
+ * Throws `OverlayError` for a project with no storyboard, no cut or no frame, `ProjectError` from
+ * `readProject` for a directory that is not a project or a file that will not read, and `TypeError`
+ * for a dir that is not a path.
+ */
+export function planOverlays({ dir } = {}) {
+  const loaded = readProject(dir);
+
+  if (loaded.storyboard === null) {
+    throw new OverlayError(`${STORYBOARD_FILE} is not there - an overlay is placed over scenes; plan first`);
+  }
+
+  const scheduled = Array.isArray(loaded.roughCut?.scenes) ? loaded.roughCut.scenes : [];
+  if (scheduled.length === 0) {
+    throw new OverlayError(`${ROUGH_CUT_FILE} holds no scene - an overlay is placed over a cut; assemble first`);
+  }
+
+  const frame = overlayFrame(loaded.project);
+  const findings = [];
+  const audio = audioLayer(loaded, validateProject(loaded));
+  findings.push(...audio.findings);
+
+  const brand = brandLayer(loaded.dir, loaded.project, findings);
+  const captions = captionsLayer(loaded);
+  const scenes = scenesById(loaded.storyboard);
+  const titles = [];
+  const cues = [];
+
+  for (const entry of scheduled) {
+    const id = statedText(entry?.id);
+    const scene = id === null ? undefined : scenes.get(id);
+    const start = statedSeconds(entry?.start_seconds);
+    const duration = durationOf(scene);
+
+    if (scene === undefined || start === null || duration === null) continue;
+
+    const timing = { scene: id, start_seconds: round(start), end_seconds: round(start + duration) };
+
+    if (DRAWN_TYPES.includes(scene?.visual?.type)) {
+      const card = textLayer({ id, field: 'on_screen_text', text: scene?.on_screen_text, timing, frame });
+      if (card.layer !== null) titles.push(card.layer);
+      if (card.finding !== null) findings.push(card.finding);
+    }
+
+    if (captions.enabled) {
+      const cue = textLayer({ id, field: 'narration', text: scene?.narration, timing, frame });
+      if (cue.layer !== null) cues.push(cue.layer);
+      if (cue.finding !== null) findings.push(cue.finding);
+    }
+  }
+
+  const report = {
+    frame,
+    audio: audio.audio,
+    captions: { ...captions, cues },
+    titles,
+    brand: brand.brand,
+    findings,
+  };
+
+  return { dir: loaded.dir, ...report, ok: findings.length === 0, summary: summarise(report) };
+}
+

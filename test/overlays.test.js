@@ -1,0 +1,449 @@
+// The overlays (`src/overlays.js`): what is drawn over the rough cut - narration, music, captions,
+// title cards and the brand kit - where each one sits and when. The fixtures are projects `init`
+// wrote, `plan` planned and `assemble` cut, with the `audio` and `captions` blocks a person adds to
+// their edit data afterwards, so the layers placed are the ones the engine really leaves behind.
+//
+// The states a test has to stage are the ones a person reaches on a machine nobody runs a test on: a
+// narration file deleted between the run that made it and the render, a path that points out of the
+// project, a project that never turned captions on, a narration longer than the safe area holds, and a
+// word no line is wide enough for.
+
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { assembleProject } from '../src/assemble.js';
+import { initProject } from '../src/init.js';
+import {
+  CAPTION_ADVANCE,
+  CAPTION_BAND,
+  CAPTION_LINE_HEIGHT,
+  OVERFLOW_REASONS,
+  OVERLAY_PRESENCE,
+  OverlayError,
+  SAFE_MARGIN,
+  overlayFrame,
+  planOverlays,
+  wrapOverlayText,
+} from '../src/overlays.js';
+import { planProject } from '../src/planner.js';
+import { PROJECT_FILE, ProjectError, ROUGH_CUT_FILE, readProject, validateProject } from '../src/project.js';
+import { ASSET_PRESENCE } from '../src/status.js';
+import { updateScene } from '../src/storyboard.js';
+
+/** A temporary directory, removed when the test ends. */
+function workspace(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-overlays-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** The three beats the brief below holds, in the order the file writes them. */
+const BEATS = [
+  'Meet a clearer way to organize your work.',
+  'Find the details you need, right when you need them.',
+  'Try it today.',
+];
+
+/** A brief a person filled in: the skeleton `init` writes, with the section the planner reads. */
+const BRIEF = ['# Spring feature launch', '', '## What this is', '', BEATS.join(' '), ''].join('\n');
+
+/** The scene ids a planned `product-ad` project holds, in storyboard order. */
+const IDS = ['scene-01', 'scene-02', 'scene-03'];
+
+/** A project `init` wrote and `plan` planned: two `generated_video` scenes and the closing card. */
+function planned(t) {
+  const dir = initProject({ name: 'spring-launch', cwd: workspace(t), template: 'product-ad' }).dir;
+  writeFileSync(join(dir, 'brief.md'), BRIEF);
+  planProject({ dir });
+  return dir;
+}
+
+/** Set the three scene lengths, so a timing assertion reads as the numbers the test chose. */
+function lengths(dir, values) {
+  values.forEach((seconds, index) => updateScene(dir, IDS[index], { duration_seconds: seconds }));
+}
+
+/**
+ * A scene a generate run filled: the asset on disk under `assets/generated/`, and the storyboard
+ * saying `ready` with that path - what `src/generate.js` leaves behind after a mock run.
+ */
+function filled(dir, id) {
+  const relative = `assets/generated/${id}.mp4`;
+  mkdirSync(join(dir, 'assets/generated'), { recursive: true });
+  writeFileSync(join(dir, relative), `not really a video: ${id}`);
+  updateScene(dir, id, { 'visual.status': 'ready', 'visual.source': relative });
+  return relative;
+}
+
+/**
+ * A project with a rough cut: `scene-01` and `scene-02` placed from their files, the closing
+ * `title_card` placed from its words, and three lengths the test chose, so a start time is `0`, `5`
+ * or `12` and a caption runs from one to the next.
+ */
+function cut(t) {
+  const dir = planned(t);
+  filled(dir, 'scene-01');
+  filled(dir, 'scene-02');
+  lengths(dir, [5, 7, 4]);
+  updateScene(dir, 'scene-03', { on_screen_text: 'Try it today' });
+  assembleProject({ dir });
+  return dir;
+}
+
+/**
+ * The cut with blocks after it, the way a person edits their own edit data: `assemble` carries the
+ * blocks it does not own, so writing them here is what a re-assemble would keep.
+ */
+function edit(dir, yaml) {
+  const path = join(dir, ROUGH_CUT_FILE);
+  const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n').replace(/\n*$/, '\n');
+  writeFileSync(path, `${text}${yaml}`);
+}
+
+/** An audio file under `assets/audio/`, written so the project names something that is there. */
+function audioFile(dir, name) {
+  const relative = `assets/audio/${name}`;
+  mkdirSync(join(dir, 'assets/audio'), { recursive: true });
+  writeFileSync(join(dir, relative), `not really audio: ${name}`);
+  return relative;
+}
+
+/** `style.brand_assets` as a person could have edited it in `project.yaml`. */
+function brandAssets(dir, value) {
+  const path = join(dir, PROJECT_FILE);
+  const text = readFileSync(path, 'utf8');
+  writeFileSync(path, text.replace(/brand_assets: .*/, `brand_assets: "${value}"`));
+}
+
+/** The text of every finding, in the order the report made them. */
+const codes = (report) => report.findings.map((finding) => finding.code);
+
+test('the words and the geometry a placement is made of are the closed lists it exports', () => {
+  assert.deepEqual(OVERLAY_PRESENCE, ASSET_PRESENCE, 'the three words `status` uses about one file');
+  assert.deepEqual(OVERFLOW_REASONS, ['too-many-lines', 'word-too-long'], 'the two ways text does not fit');
+
+  for (const list of [OVERLAY_PRESENCE, OVERFLOW_REASONS]) {
+    assert.ok(Object.isFrozen(list), 'a caller cannot append a word to the list');
+    assert.equal(new Set(list).size, list.length, 'no word is listed twice');
+  }
+
+  assert.ok(SAFE_MARGIN > 0 && SAFE_MARGIN * 2 < 0.5, 'the margins leave most of the frame to the picture');
+  assert.ok(Object.isFrozen(CAPTION_BAND), 'the band is a fact, not a setting a caller may rewrite');
+  assert.ok(CAPTION_BAND.top > 0 && CAPTION_BAND.top < CAPTION_BAND.bottom, 'a band has a top under its bottom');
+  assert.ok(CAPTION_BAND.bottom <= 1, 'and sits inside the frame');
+  assert.ok(CAPTION_LINE_HEIGHT > 0, 'a line takes some of the height');
+  assert.ok(CAPTION_LINE_HEIGHT <= CAPTION_BAND.bottom - CAPTION_BAND.top, 'and one line fits the band');
+  assert.ok(CAPTION_ADVANCE > 0 && CAPTION_ADVANCE < 1, 'a glyph takes a part of a line, not all of it');
+});
+
+test('the frame is the resolution the project states, and the line budget the safe area holds', (t) => {
+  const dir = planned(t);
+  const { project } = readProject(dir);
+
+  assert.deepEqual(overlayFrame(project), {
+    width: 720,
+    height: 1280,
+    aspect_ratio: '9:16',
+    margin: 43,
+    band: { top: 794, bottom: 1152 },
+    line_height: 70,
+    chars_per_line: 17,
+    max_lines: 5,
+  });
+
+  const landscape = overlayFrame({ output: { resolution: '1280x720', aspect_ratio: '16:9' } });
+  assert.equal(landscape.chars_per_line, 54, 'a wider frame holds more characters on a line');
+  assert.equal(landscape.max_lines, 5, 'and as many lines, because the band is a fraction of the height');
+
+  assert.throws(() => overlayFrame({ output: { resolution: '720' } }), (error) => {
+    assert.ok(error instanceof OverlayError, 'a frame that is not WIDTHxHEIGHT is a refusal, not a finding');
+    assert.match(error.message, /output\.resolution "720" is not WIDTHxHEIGHT/);
+    return true;
+  });
+  assert.throws(() => overlayFrame({}), /output\.resolution is missing/);
+});
+
+test('overlay text is wrapped on whole words, and no word is dropped or broken', () => {
+  assert.deepEqual(
+    wrapOverlayText('Meet a clearer way to organize your work.', 17),
+    ['Meet a clearer', 'way to organize', 'your work.'],
+    'a line ends at the last word that fits',
+  );
+
+  const text = 'Find the details you need, right when you need them.';
+  const lines = wrapOverlayText(text, 17);
+  assert.ok(lines.every((line) => line.length <= 17), 'no line is over the budget');
+  assert.equal(lines.join(' '), text, 'and every word is still there, in order');
+
+  assert.deepEqual(
+    wrapOverlayText('Supercalifragilisticexpialidocious', 10),
+    ['Supercalifragilisticexpialidocious'],
+    'a word wider than the budget is left whole rather than split',
+  );
+  assert.deepEqual(wrapOverlayText('   ', 17), [], 'whitespace is not a line');
+  assert.deepEqual(wrapOverlayText(undefined, 17), [], 'and neither is a scene that says nothing');
+  assert.throws(() => wrapOverlayText('a', 0), TypeError, 'a budget of zero is a caller\'s bug');
+  assert.throws(() => wrapOverlayText('a', 2.5), TypeError);
+});
+
+test('the narration and the music are placed from the edit data, with where each file is', (t) => {
+  const dir = cut(t);
+  const narration = audioFile(dir, 'narration.wav');
+  const music = audioFile(dir, 'bed-music.wav');
+  edit(dir, ['audio:', `  narration: "${narration}"`, `  music: "${music}"`, '  music_gain_db: -18', ''].join('\n'));
+
+  const report = planOverlays({ dir });
+
+  assert.equal(report.dir, dir);
+  assert.deepEqual(report.audio, {
+    narration: { field: 'audio.narration', path: narration, presence: 'present', gain_db: null },
+    music: { field: 'audio.music', path: music, presence: 'present', gain_db: -18 },
+  }, 'the gain is the one the edit data names, and only the music bed has one');
+  assert.deepEqual(report.findings, [], 'every file it places is there');
+  assert.equal(report.ok, true);
+});
+
+test('a project that names no audio has no audio rows, and nothing to report about it', (t) => {
+  const dir = cut(t);
+
+  const report = planOverlays({ dir });
+
+  assert.deepEqual(report.audio, { narration: null, music: null }, 'absence is a fact, not an empty row');
+  assert.deepEqual(report.findings, []);
+});
+
+test('narration that is not there is reported in the words validate already used', (t) => {
+  const dir = cut(t);
+  edit(dir, 'audio:\n  narration: "assets/audio/narration.wav"\n');
+
+  const report = planOverlays({ dir });
+  const borrowed = validateProject(readProject(dir)).find((finding) => finding.code === 'asset-missing');
+
+  assert.equal(report.audio.narration.presence, 'missing');
+  assert.deepEqual(report.findings, [borrowed], 'the finding is validate\'s own, not a second wording of it');
+  assert.equal(report.ok, false);
+});
+
+test('a file that leaves the project is outside rather than trusted', (t) => {
+  const dir = cut(t);
+  edit(dir, 'audio:\n  narration: "../narration.wav"\n');
+
+  const report = planOverlays({ dir });
+
+  assert.equal(report.audio.narration.presence, 'outside');
+  assert.deepEqual(codes(report), ['asset-outside-project']);
+  assert.match(report.findings[0].message, /leaves the project/);
+});
+
+
+test('a caption is placed for every scene that says something, where the cut placed it', (t) => {
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir });
+  const cues = report.captions.cues;
+
+  assert.equal(report.captions.enabled, true);
+  assert.equal(report.captions.language, 'en', 'the project language when the cut names none');
+  assert.equal(report.captions.theme, 'brand-default', 'the theme the project set');
+  assert.deepEqual(cues.map((cue) => cue.scene), IDS, 'in the order the cut plays them');
+  assert.deepEqual(cues.map((cue) => cue.start_seconds), [0, 5, 12], 'starting where the cut starts each scene');
+  assert.deepEqual(cues.map((cue) => cue.end_seconds), [5, 12, 16], 'and ending where its length ends it');
+
+  const first = cues[0];
+  assert.equal(first.text, BEATS[0], 'the words are the scene\'s narration, as written');
+  assert.deepEqual(first.lines, ['Meet a clearer', 'way to organize', 'your work.']);
+  assert.equal(first.placed, true);
+  assert.deepEqual(first.rect, { x: 43, y: 942, width: 634, height: 210 }, 'three lines stacked on the band');
+
+  assert.deepEqual(report.findings, [], 'nothing about this project stops a layer being drawn');
+});
+
+test('captions are burnt in only when the edit data says so', (t) => {
+  const off = cut(t);
+  const report = planOverlays({ dir: off });
+
+  assert.equal(report.captions.enabled, false, 'a project that says nothing has no captions on screen');
+  assert.deepEqual(report.captions.cues, [], 'and no cue to draw');
+  assert.deepEqual(codes(report), [], 'nor a fault to report about the captions it was not asked for');
+});
+
+test('a scene with no narration gets no caption, however long the rest of the film is', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { narration: '' });
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir });
+
+  assert.deepEqual(report.captions.cues.map((cue) => cue.scene), ['scene-01', 'scene-03']);
+});
+
+test('the language the cut names wins over the project\'s', (t) => {
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n  language: "de"\n');
+
+  assert.equal(planOverlays({ dir }).captions.language, 'de');
+});
+
+test('a scene drawn from its own words is a card, and a scene with media behind it is not', (t) => {
+  const dir = cut(t);
+
+  const report = planOverlays({ dir });
+
+  assert.deepEqual(report.titles.map((title) => title.scene), ['scene-03'], 'the closing title card');
+  const card = report.titles[0];
+  assert.equal(card.text, 'Try it today');
+  assert.deepEqual(card.lines, ['Try it today']);
+  assert.equal(card.start_seconds, 12);
+  assert.equal(card.end_seconds, 16);
+  assert.equal(card.placed, true);
+  assert.deepEqual(card.rect, { x: 43, y: 1082, width: 634, height: 70 }, 'one line on the band');
+});
+
+test('text too long for the safe area is reported, and every word of it is kept', (t) => {
+  const dir = cut(t);
+  const long =
+    'Find the details you need, right when you need them, wherever you are working: on the train, ' +
+    'at a desk, or somewhere in between.';
+  updateScene(dir, 'scene-01', { narration: long });
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir });
+  const cue = report.captions.cues[0];
+
+  assert.equal(cue.text, long, 'the caption is the narration, whole');
+  assert.equal(cue.lines.join(' '), long, 'and every word of it is on a line of its own');
+  assert.ok(cue.lines.length > report.frame.max_lines, 'it needs more lines than the band holds');
+  assert.equal(cue.placed, false, 'so a renderer has nothing to draw it in');
+  assert.equal(cue.rect, null, 'no rectangle, because a rectangle here would be a crop');
+
+  assert.deepEqual(codes(report), ['overlay-overflow']);
+  const [finding] = report.findings;
+  assert.equal(finding.scene, 'scene-01');
+  assert.equal(finding.field, 'narration');
+  assert.equal(finding.reason, 'too-many-lines');
+  assert.equal(finding.lines, cue.lines.length);
+  assert.match(finding.message, /reported rather than cropped/);
+
+  assert.equal(report.captions.cues[1].placed, true, 'the scene after it is unaffected');
+});
+
+test('a word wider than a line is reported rather than broken in two', (t) => {
+  const dir = cut(t);
+  const long = 'Supercalifragilisticexpialidocious is not a word a caption line holds.';
+  updateScene(dir, 'scene-01', { narration: long });
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir });
+
+  assert.deepEqual(report.captions.cues[0].lines[0], 'Supercalifragilisticexpialidocious', 'the word is whole');
+  assert.equal(report.captions.cues[0].placed, false);
+  assert.deepEqual(codes(report), ['overlay-overflow']);
+  assert.equal(report.findings[0].reason, 'word-too-long');
+  assert.match(report.findings[0].message, /Supercalifragilisticexpialidocious/);
+});
+
+test('a card too long for the safe area is reported as a card, not as a caption', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-03', {
+    on_screen_text:
+      'Try it today, and bring the whole team along with you, because the more people who see it ' +
+      'work the faster it spreads.',
+  });
+
+  const report = planOverlays({ dir });
+
+  assert.deepEqual(codes(report), ['overlay-overflow']);
+  assert.equal(report.findings[0].field, 'on_screen_text');
+  assert.match(report.findings[0].message, /the card is reported rather than cropped/);
+  assert.equal(report.titles[0].placed, false);
+});
+
+
+test('the brand kit is the directory the project names, listed project-relative', (t) => {
+  const dir = cut(t);
+
+  const bare = planOverlays({ dir });
+  assert.deepEqual(bare.brand, {
+    directory: 'assets/graphics/brand',
+    presence: 'present',
+    assets: [],
+  }, 'a project with no logo yet still has the directory init wrote');
+
+  writeFileSync(join(dir, 'assets/graphics/brand/wordmark.svg'), '<svg/>');
+  writeFileSync(join(dir, 'assets/graphics/brand/logo.svg'), '<svg/>');
+
+  const report = planOverlays({ dir });
+  assert.deepEqual(report.brand.assets, [
+    'assets/graphics/brand/logo.svg',
+    'assets/graphics/brand/wordmark.svg',
+  ], 'the files under it, in one order a caller can depend on');
+  assert.deepEqual(codes(report), []);
+});
+
+test('a brand kit that is not there lists nothing, and one that leaves the project is reported', (t) => {
+  const missing = cut(t);
+  rmSync(join(missing, 'assets/graphics/brand'), { recursive: true, force: true });
+
+  const absent = planOverlays({ dir: missing });
+  assert.equal(absent.brand.presence, 'missing');
+  assert.deepEqual(absent.brand.assets, []);
+  assert.deepEqual(codes(absent), [], 'a project without a logo is not a project with a fault');
+
+  const outside = cut(t);
+  brandAssets(outside, '../brand/');
+
+  const report = planOverlays({ dir: outside });
+  assert.equal(report.brand.presence, 'outside');
+  assert.deepEqual(report.brand.assets, [], 'a path that leaves the project is not listed from there');
+  assert.deepEqual(codes(report), ['asset-outside-project']);
+  assert.match(report.findings[0].message, /style\.brand_assets "\.\.\/brand" leaves the project/);
+});
+
+test('a project that names no brand directory has no kit at all', (t) => {
+  const dir = cut(t);
+  brandAssets(dir, '');
+
+  const report = planOverlays({ dir });
+
+  assert.deepEqual(report.brand, { directory: null, presence: null, assets: [] }, 'absence is a fact');
+  assert.deepEqual(codes(report), []);
+});
+
+test('a project with nothing to place an overlay over is refused', (t) => {
+  const uncut = planned(t);
+  assert.throws(() => planOverlays({ dir: uncut }), (error) => {
+    assert.ok(error instanceof OverlayError, 'no cut is a refusal a person can fix by assembling');
+    assert.match(error.message, /edit\/rough-cut\.yaml holds no scene .* assemble first/);
+    return true;
+  });
+
+  const bare = initProject({ name: 'bare', cwd: workspace(t) }).dir;
+  assert.throws(() => planOverlays({ dir: bare }), (error) => {
+    assert.ok(error instanceof OverlayError);
+    assert.match(error.message, /storyboard\.yaml is not there .* plan first/);
+    return true;
+  });
+
+  assert.throws(() => planOverlays({ dir: workspace(t) }), ProjectError, 'a directory that is not a project');
+  assert.throws(() => planOverlays({}), TypeError, 'a dir that is not a path is the caller\'s bug');
+});
+
+test('the report closes with what was placed, in the words a person reads', (t) => {
+  const dir = cut(t);
+  edit(dir, 'audio:\n  narration: "assets/audio/narration.wav"\ncaptions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir });
+
+  assert.equal(report.summary, '3 captions, 1 title card, narration, 1 problem', 'the narration is missing');
+  assert.equal(report.ok, false);
+  assert.deepEqual(codes(report), ['asset-missing']);
+
+  const quiet = planOverlays({ dir: cut(t) });
+  assert.equal(quiet.summary, 'captions off, 1 title card, no audio', 'and a project with nothing on top');
+  assert.equal(quiet.ok, true);
+});
+
