@@ -77,8 +77,11 @@ function readTree(dir, file) {
   }
 }
 
-/** The name a finding uses for a scene: its stable id, or its position when it has none. */
-function sceneLabel(scene, index) {
+/**
+ * The name a finding - and a `status` row - uses for a scene: its stable id, or its position when
+ * it has none. Exported so the two reports name a scene the same way instead of each spelling it.
+ */
+export function sceneLabel(scene, index) {
   return typeof scene?.id === 'string' && scene.id !== '' ? scene.id : `scenes[${index}]`;
 }
 

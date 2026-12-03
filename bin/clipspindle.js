@@ -2,9 +2,9 @@
 // The command line: one thin adapter over `src/`, and nothing else.
 //
 // Every verb reads and writes its project through the engine - `init` maps its flags onto
-// `initProject`, `validate` onto `validate`, and each prints what came back - so this file stays
-// short on purpose. The engine is the product, a future GUI is a second caller of it, and neither
-// one is a second pipeline.
+// `initProject`, `validate` onto `validate`, `status` onto `status` - so this file stays short on
+// purpose. The engine is the product, a future GUI is a second caller of it, and neither one is a
+// second pipeline.
 //
 // Exit codes: 0 the verb did its work, 1 it refused for a reason a person can fix (a target that
 // already holds files, a template that is not there, a directory that is not a project, a project
@@ -13,6 +13,7 @@
 
 import { InitError, TEMPLATES, initProject } from '../src/init.js';
 import { ProjectError } from '../src/project.js';
+import { render, status } from '../src/status.js';
 import { validate } from '../src/validate.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
@@ -23,9 +24,11 @@ const USAGE = `Usage: clipspindle <command> [options]
 Commands:
   init <name>         Create a project directory: ${'project.yaml'}, brief.md and the media directories.
   validate [dir]      Report what stands between a project and a run. Defaults to this directory.
+  status [dir]        Name the project, the setting that won in each layer, and each scene's asset.
 
 Options:
   --template <name>   init: start from a template rather than a blank project. Templates: ${Object.keys(TEMPLATES).join(', ')}
+  --json              status: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -33,14 +36,15 @@ Exit codes: 0 done, 1 refused, 2 usage.`;
 /**
  * Split arguments into flags and positional values.
  *
- * A flag takes the next argument as its value unless it carries one with `=`, and a flag the verb
- * does not take is a usage error rather than a value passed on - a typo that silently becomes the
- * default is the expensive kind. The refusal names the verb, because a caller that mistyped a flag
- * needs to be told which command it does not belong to.
+ * A flag takes the next argument as its value unless it carries one with `=`, a flag in `booleans`
+ * is on or off and takes none, and a flag the verb does not take is a usage error rather than a value
+ * passed on - a typo that silently becomes the default is the expensive kind. The refusal names the
+ * verb, because a caller that mistyped a flag needs to be told which command it does not belong to.
  */
-function parseFlags(argv, takes, verb) {
+function parseFlags(argv, takes, verb, booleans = []) {
   const flags = {};
   const positionals = [];
+  const allowed = [...takes, ...booleans];
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -55,12 +59,20 @@ function parseFlags(argv, takes, verb) {
 
     const [rawKey, inline] = arg.slice(2).split('=');
     const key = rawKey.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-    if (!takes.includes(key)) {
+    if (!allowed.includes(key)) {
       throw new UsageError(
-        takes.length === 0
+        allowed.length === 0
           ? `${verb} takes no options; --${rawKey} is not one`
-          : `no --${rawKey} here; ${verb} takes ${takes.map((name) => `--${name}`).join(', ')}`,
+          : `no --${rawKey} here; ${verb} takes ${allowed.map((name) => `--${name}`).join(', ')}`,
       );
+    }
+
+    if (booleans.includes(key)) {
+      if (inline !== undefined) {
+        throw new UsageError(`--${rawKey} takes no value; ${verb} reads it as a flag that is on or off`);
+      }
+      flags[key] = true;
+      continue;
     }
 
     if (inline !== undefined) {
@@ -130,6 +142,27 @@ const COMMANDS = {
         [...report.findings.map((finding) => finding.message), `${report.name}: ${report.summary}`, ''].join('\n'),
       );
       return report.ok ? 0 : 1;
+    },
+  },
+  status: {
+    summary: 'Name the project, the setting that won in each layer, and each scene\'s asset.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'status', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('status takes at most one directory: the project to describe');
+      }
+
+      // Status reports rather than judges, so the exit code is 0 once there is a report: `validate`
+      // is the verb that turns a finding into a refusal. `--json` prints the object itself, which is
+      // why the text below is a rendering of it and not a second pass over the project.
+      const report = status(positionals[0] ?? process.cwd());
+
+      process.stdout.write(flags.json ? `${JSON.stringify(report, null, 2)}\n` : `${render(report)}\n`);
+      return 0;
     },
   },
 };

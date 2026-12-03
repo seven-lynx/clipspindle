@@ -70,7 +70,7 @@ export const TEMPLATES = Object.freeze({
  * These are defaults, not decisions: the value a caller reads back is the value in the file, and a
  * template may replace any of them rather than add a layer under them.
  */
-const DEFAULTS = Object.freeze({
+export const DEFAULTS = Object.freeze({
   language: 'en',
   target_duration_seconds: 30,
   output: Object.freeze({ aspect_ratio: '9:16', resolution: '720x1280', fps: 24, subtitles: true }),
