@@ -1,0 +1,14 @@
+{
+  "name": "clipspindle",
+  "version": "0.0.0",
+  "private": true,
+  "description": "ClipSpindle",
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}
