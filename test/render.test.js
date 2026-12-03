@@ -1,0 +1,549 @@
+// The renderer and the delivery (`src/render.js`, `src/export.js`): what the film is, what program
+// draws it, and what the project keeps as the record of the run.
+//
+// Nothing here needs ffmpeg. The renderer is a script the test writes into the temporary project and
+// runs with `process.execPath`, so a render is a real child process - spawned, quoted when it fails,
+// believed only when the file is there - on every platform the suite runs on, and what it writes is
+// the argv it was handed. The fixtures are projects `init` wrote, `plan` planned, `assemble` cut and
+// a person gave `audio` and `captions` to, so the film planned is the one the engine really leaves.
+//
+// The states a test has to stage are the ones a person reaches on a machine nobody runs a test on: an
+// asset deleted between the cut and the export, a program that fails with a filter it will not parse,
+// a program that exits 0 and writes nothing, a machine that has no program at all, a scene shorter
+// than the fade joining it, and a caption wider than the safe area holds.
+
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+
+import { assembleProject } from '../src/assemble.js';
+import {
+  CAPTION_EXTENSION,
+  DEFAULT_FORMAT,
+  EXPORTS_DIRECTORY,
+  EXPORT_FORMATS,
+  ExportError,
+  exportProject,
+  previewProject,
+  softwareVersion,
+  srtText,
+} from '../src/export.js';
+import { initProject } from '../src/init.js';
+import { planProject } from '../src/planner.js';
+import { PROJECT_FILE, ROUGH_CUT_FILE } from '../src/project.js';
+import {
+  DEFAULT_RENDERER,
+  DELIVERY_QUALITY,
+  FADE_SECONDS,
+  IMAGE_EXTENSIONS,
+  PREVIEW_FILE,
+  PREVIEW_LONG_EDGE,
+  RenderError,
+  filterText,
+  fitFrame,
+  planRender,
+  renderArgv,
+  scaleFrame,
+} from '../src/render.js';
+import { updateScene } from '../src/storyboard.js';
+import { parse, toValue } from '../src/yaml.js';
+
+/** A temporary directory, removed when the test ends. */
+function workspace(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-render-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** The three beats the brief below holds, in the order the file writes them. */
+const BEATS = [
+  'Meet a clearer way to organize your work.',
+  'Find the details you need, right when you need them.',
+  'Try it today.',
+];
+
+/** A brief a person filled in: the skeleton `init` writes, with the section the planner reads. */
+const BRIEF = ['# Spring feature launch', '', '## What this is', '', BEATS.join(' '), ''].join('\n');
+
+/** The scene ids a planned `product-ad` project holds, in storyboard order. */
+const IDS = ['scene-01', 'scene-02', 'scene-03'];
+
+/** A project `init` wrote and `plan` planned: two `generated_video` scenes and the closing card. */
+function planned(t) {
+  const dir = initProject({ name: 'spring-launch', cwd: workspace(t), template: 'product-ad' }).dir;
+  writeFileSync(join(dir, 'brief.md'), BRIEF);
+  planProject({ dir });
+  return dir;
+}
+
+/** Set the three scene lengths, so a timing assertion reads as the numbers the test chose. */
+function lengths(dir, values) {
+  values.forEach((seconds, index) => updateScene(dir, IDS[index], { duration_seconds: seconds }));
+}
+
+/**
+ * A scene a generate run filled: the asset on disk under `assets/generated/`, and the storyboard
+ * saying `ready` with that path - what `src/generate.js` leaves behind after a mock run.
+ */
+function filled(dir, id) {
+  const relative = `assets/generated/${id}.mp4`;
+  mkdirSync(join(dir, 'assets/generated'), { recursive: true });
+  writeFileSync(join(dir, relative), `not really a video: ${id}`);
+  updateScene(dir, id, { 'visual.status': 'ready', 'visual.source': relative });
+  return relative;
+}
+
+/**
+ * A project with a rough cut: `scene-01` and `scene-02` placed from their files, the closing
+ * `title_card` placed from its words, and three lengths the test chose, so the film runs sixteen
+ * seconds - five, seven, four.
+ */
+function cut(t) {
+  const dir = planned(t);
+  filled(dir, 'scene-01');
+  filled(dir, 'scene-02');
+  lengths(dir, [5, 7, 4]);
+  updateScene(dir, 'scene-03', { on_screen_text: 'Try it today' });
+  assembleProject({ dir });
+  return dir;
+}
+
+/** The cut's file, with blocks appended the way a person edits their own edit data. */
+function append(dir, yaml) {
+  const path = join(dir, ROUGH_CUT_FILE);
+  const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n').replace(/\n*$/, '\n');
+  writeFileSync(path, `${text}${yaml}`);
+}
+
+/** A file under `assets/audio/`, written so the project names something that is there. */
+function audioFile(dir, name) {
+  const relative = `assets/audio/${name}`;
+  mkdirSync(join(dir, 'assets/audio'), { recursive: true });
+  writeFileSync(join(dir, relative), `not really audio: ${name}`);
+  return relative;
+}
+
+/** The cut with a narration track, a music bed under it, and captions turned on. */
+function withAudio(t) {
+  const dir = cut(t);
+  const narration = audioFile(dir, 'narration.wav');
+  const music = audioFile(dir, 'bed-music.wav');
+  append(
+    dir,
+    `audio:\n  narration: "${narration}"\n  music: "${music}"\n  music_gain_db: -18\ncaptions:\n  enabled: true\n  language: "en"\n`,
+  );
+  return dir;
+}
+
+/** The cut's second scene joining with a fade, so one film has both a fade and a cut in it. */
+function faded(dir) {
+  const path = join(dir, ROUGH_CUT_FILE);
+  writeFileSync(path, readFileSync(path, 'utf8').replace(/transition_in: cut/, 'transition_in: fade'));
+  return dir;
+}
+
+/** `project.yaml` with one setting a person could have edited by hand. */
+function setting(dir, name, value) {
+  const path = join(dir, PROJECT_FILE);
+  writeFileSync(path, readFileSync(path, 'utf8').replace(new RegExp(`${name}: .*`), `${name}: ${value}`));
+}
+
+/** The record an export wrote, read back as the data the file holds. */
+function recordOf(dir, format) {
+  return toValue(parse(readFileSync(join(dir, EXPORTS_DIRECTORY, `${format}.yaml`), 'utf8')));
+}
+
+/**
+ * The renderer a machine has: a script the test writes and `node` runs, so a render is a real child
+ * process without a video tool being installed anywhere the suite runs.
+ */
+let programs = 0;
+function program(dir, body) {
+  programs += 1;
+  const path = join(dir, `renderer-${programs}.mjs`);
+  writeFileSync(path, body);
+  return { command: process.execPath, args: [path] };
+}
+
+/** A program that draws the film, and keeps the argv it was handed as the film's bytes. */
+const WRITES = `import { writeFileSync } from 'node:fs';
+writeFileSync(process.argv.at(-1), JSON.stringify(process.argv.slice(2)));
+`;
+
+/** A program that refuses the graph, the way a renderer does: its own line, and an exit code. */
+const FAILS = `process.stderr.write('Error opening filterscript: no such label "v"\\n');
+process.exit(1);
+`;
+
+/** A program that claims success and writes nothing: worse than a failure, because it looks like one. */
+const SILENT = `console.log('done');
+`;
+
+/** The codes a plan reported, in the order it made them - the shape `test/overlays.test.js` uses. */
+const codes = (plan) => plan.findings.map((finding) => finding.code);
+
+test('the formats, the frame and the program are the closed lists they export', () => {
+  assert.deepEqual(Object.keys(EXPORT_FORMATS), ['vertical', 'landscape', 'square']);
+  assert.equal(EXPORT_FORMATS.vertical, '9:16', 'the shape `init` writes, and the one a phone holds');
+  assert.equal(EXPORT_FORMATS.landscape, '16:9');
+  assert.equal(EXPORT_FORMATS.square, '1:1');
+  assert.ok(Object.hasOwn(EXPORT_FORMATS, DEFAULT_FORMAT), 'the default is one of them');
+  assert.ok(Object.isFrozen(EXPORT_FORMATS), 'a caller cannot add a shape an export cannot fill');
+
+  for (const [name, ratio] of Object.entries(EXPORT_FORMATS)) {
+    assert.match(ratio, /^\d+:\d+$/, `${name} states a ratio a frame can be built from`);
+  }
+
+  assert.equal(DEFAULT_RENDERER, 'ffmpeg', 'the program every machine that renders has');
+  assert.match(PREVIEW_FILE, /^edit\//, 'a preview lives beside the cut it was made from');
+  assert.ok(PREVIEW_LONG_EDGE > 0 && PREVIEW_LONG_EDGE < 720, 'a preview is smaller than a delivery');
+  assert.ok(FADE_SECONDS > 0 && FADE_SECONDS <= 1, 'a fade is short enough to sit inside a scene');
+  assert.ok(Object.isFrozen(IMAGE_EXTENSIONS), 'the still extensions are a fact, not a setting');
+  assert.ok(DELIVERY_QUALITY.crf > 0 && DELIVERY_QUALITY.crf < 51, 'a crf an encoder reads');
+  assert.match(DELIVERY_QUALITY.preset, /^[a-z]+$/, 'a preset an encoder reads');
+});
+
+test('a frame is the largest one of its shape the project box holds', () => {
+  const box = { resolution: '720x1280', fps: 24 };
+
+  assert.deepEqual(fitFrame({ ...box, aspect_ratio: '9:16' }), {
+    width: 720,
+    height: 1280,
+    fps: 24,
+    aspect_ratio: '9:16',
+    resolution: '720x1280',
+  });
+
+  assert.equal(fitFrame({ ...box, aspect_ratio: '16:9' }).resolution, '720x404', 'fitted, not cropped');
+  assert.equal(fitFrame({ ...box, aspect_ratio: '1:1' }).resolution, '720x720');
+
+  for (const ratio of Object.values(EXPORT_FORMATS)) {
+    const frame = fitFrame({ ...box, aspect_ratio: ratio });
+    assert.equal(frame.width % 2, 0, `${ratio} is an even width`);
+    assert.equal(frame.height % 2, 0, `${ratio} is an even height`);
+    assert.ok(frame.width <= 720 && frame.height <= 1280, `${ratio} fits inside the box`);
+  }
+});
+
+test('a preview is the same film at a smaller size, not another shape', () => {
+  const frame = fitFrame({ resolution: '720x1280', fps: 24, aspect_ratio: '9:16' });
+  const preview = scaleFrame(frame, PREVIEW_LONG_EDGE);
+
+  assert.equal(preview.resolution, '270x480');
+  assert.equal(preview.aspect_ratio, frame.aspect_ratio);
+  assert.equal(preview.fps, frame.fps);
+  assert.throws(() => scaleFrame(frame, 0), TypeError);
+});
+
+test('a project with no usable frame or rate is refused by the field it can fix', () => {
+  const box = { resolution: '720x1280', fps: 24, aspect_ratio: '9:16' };
+
+  assert.throws(
+    () => fitFrame({ ...box, resolution: undefined }),
+    (error) => error instanceof RenderError && /output\.resolution is missing/.test(error.message),
+  );
+  assert.throws(() => fitFrame({ ...box, resolution: '720p' }), /is not WIDTHxHEIGHT/);
+  assert.throws(() => fitFrame({ ...box, fps: 0 }), /output\.fps 0 is not a positive number/);
+  assert.throws(() => fitFrame({ ...box, aspect_ratio: 'wide' }), /is not WIDTH:HEIGHT/);
+});
+
+test('the plan names the film the cut and the storyboard describe', (t) => {
+  const plan = planRender({ dir: cut(t) });
+
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.findings, []);
+  assert.equal(plan.frame.resolution, '720x1280');
+  assert.equal(plan.scenes[0].transition_in, 'fade', 'a cut opens out of nothing');
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), IDS);
+  assert.deepEqual(plan.scenes.map((scene) => scene.duration_seconds), [5, 7, 4]);
+  assert.deepEqual(plan.joins, [
+    { index: 1, kind: 'cut' },
+    { index: 2, kind: 'cut' },
+  ]);
+  assert.equal(plan.duration_seconds, 16);
+  assert.equal(plan.scenes[2].drawn, true, 'the closing card is drawn rather than placed from a file');
+  assert.equal(plan.relative, PREVIEW_FILE);
+  assert.equal(plan.summary, '3 scenes at 720x1280, 16s, captions off');
+});
+
+test('a fade overlaps the scenes it joins, so the film is shorter than the schedule says', (t) => {
+  const plan = planRender({ dir: faded(cut(t)) });
+
+  assert.deepEqual(plan.joins[0], { index: 1, kind: 'fade', overlap: FADE_SECONDS, offset: 4.5 });
+  assert.deepEqual(plan.joins[1], { index: 2, kind: 'cut' });
+  assert.equal(plan.duration_seconds, 15.5, 'the cut says sixteen; the film is the overlap shorter');
+});
+
+test('a scene shorter than a fade takes half of itself instead', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { duration_seconds: 0.6 });
+  assembleProject({ dir });
+
+  const plan = planRender({ dir: faded(dir) });
+
+  assert.equal(plan.joins[0].kind, 'fade');
+  assert.equal(plan.joins[0].overlap, 0.3, 'half of the shorter scene, not the whole of it');
+});
+
+test('a project with nothing to draw is refused with the step that is owed', (t) => {
+  const unplanned = initProject({ name: 'fresh', cwd: workspace(t) }).dir;
+
+  assert.throws(
+    () => planRender({ dir: unplanned }),
+    (error) => error instanceof RenderError && /plan first/.test(error.message),
+  );
+  assert.throws(() => planRender({ dir: planned(t) }), /assemble first/);
+});
+
+test('an asset that is gone is reported rather than rendered around', (t) => {
+  const dir = cut(t);
+  rmSync(join(dir, 'assets/generated/scene-01.mp4'));
+
+  const plan = planRender({ dir });
+
+  assert.equal(plan.ok, false);
+  assert.deepEqual(codes(plan), ['asset-missing']);
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), ['scene-02', 'scene-03']);
+  assert.match(plan.summary, /1 problem$/);
+});
+
+test('a narration file that is gone is one finding, not one per layer', (t) => {
+  const dir = withAudio(t);
+  rmSync(join(dir, 'assets/audio/narration.wav'));
+
+  const plan = planRender({ dir });
+
+  assert.equal(plan.ok, false);
+  assert.deepEqual(codes(plan), ['asset-missing'], 'the renderer and the overlays noticed one file');
+  assert.equal(plan.audio.narration, null, 'and the mix it would have been in is not planned');
+  assert.notEqual(plan.audio.music, null, 'the bed it does have is');
+});
+
+test('a caption that would be cropped is reported, not cut', (t) => {
+  const dir = withAudio(t);
+  updateScene(dir, 'scene-01', {
+    narration: 'A line no safe area holds, said again until it is too long to place: '.repeat(3).trim(),
+  });
+
+  const plan = planRender({ dir });
+
+  assert.equal(plan.ok, false);
+  assert.deepEqual(codes(plan), ['overlay-overflow']);
+  assert.ok(plan.captions.cues.length > 0, 'the cues that do fit are still placed');
+
+  const overflowed = plan.captions.cues.filter((cue) => !cue.placed);
+  assert.equal(overflowed.length, 1, 'the cue that does not fit is reported, not shortened');
+  assert.equal(overflowed[0].scene, 'scene-01');
+  assert.equal(overflowed[0].rect, null, 'and carries no rectangle to draw it in');
+  assert.match(overflowed[0].text, /^A line no safe area holds/, 'every word it needs is still there');
+});
+
+test('the graph fits every scene, joins them, and mixes the audio under both', (t) => {
+  const plan = planRender({ dir: faded(withAudio(t)) });
+  const script = filterText(plan);
+
+  assert.ok(
+    script.includes(
+      '[0:v]scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,' +
+        'setsar=1,fps=24,trim=duration=5,setpts=PTS-STARTPTS,format=yuv420p,fade=t=in:st=0:d=0.5[s0]',
+    ),
+    script,
+  );
+  assert.ok(script.includes('[s0][s1]xfade=transition=fade:duration=0.5:offset=4.5[x1]'), script);
+  assert.ok(script.includes('[x1][s2]concat=n=2:v=1:a=0[v]'), script);
+  assert.ok(script.includes('[3:a]aresample=48000[a0]'), script);
+  assert.ok(script.includes('[4:a]aresample=48000,volume=-18dB[a1]'), script);
+  assert.ok(script.includes('[a0][a1]amix=inputs=2:duration=longest[a]'), script);
+});
+
+test('the argv names the inputs, the graph and the film, in that order', (t) => {
+  const dir = withAudio(t);
+  const plan = planRender({ dir, path: 'exports/vertical.mp4' });
+  const { command, args, script } = renderArgv({
+    plan,
+    renderer: { command: 'ffmpeg', args: ['-nostdin'] },
+  });
+
+  assert.equal(command, 'ffmpeg');
+  assert.equal(args[0], '-nostdin', 'the caller carries its own arguments before ours');
+  assert.equal(args[args.indexOf('-filter_complex') + 1], script, 'the graph rides in the argv');
+  assert.ok(args.includes(join(dir, 'assets/generated/scene-01.mp4')), 'a clip is an input by absolute path');
+  assert.ok(
+    args.includes('color=c=black:s=720x1280:r=24:d=4'),
+    'a drawn scene is a colour source of its own length',
+  );
+  assert.ok(args.includes('-map') && args.includes('[v]') && args.includes('[a]'));
+  assert.equal(args.includes('-an'), false, 'a film with sound is muxed with it');
+  assert.ok(args.includes(String(plan.duration_seconds)), 'the film ends where the plan says');
+  assert.equal(args.at(-1), plan.path, 'the output is the last thing named');
+  assert.equal(script, filterText(plan), 'the graph beside the argv is the graph the plan draws');
+});
+
+test('a film with no audio is muxed with no audio track at all', (t) => {
+  const plan = planRender({ dir: cut(t) });
+  const { args } = renderArgv({ plan });
+
+  assert.ok(args.includes('-an'));
+  assert.equal(args.includes('[a]'), false);
+  assert.throws(() => renderArgv({ plan, renderer: 42 }), TypeError);
+});
+
+test('a preview is written beside the cut, and records nothing', async (t) => {
+  const dir = cut(t);
+  const rendered = await previewProject({ dir, renderer: program(dir, WRITES) });
+
+  assert.equal(rendered.relative, PREVIEW_FILE);
+  assert.ok(existsSync(join(dir, PREVIEW_FILE)));
+  assert.equal(rendered.frame.resolution, '270x480', 'the film at a size a screen holds');
+  assert.equal(rendered.duration_seconds, 16);
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false, 'a preview is not a delivery');
+});
+
+test('an export writes the delivery and the record of what it made', async (t) => {
+  const dir = cut(t);
+  const renderer = program(dir, WRITES);
+  const exported = await exportProject({ dir, renderer });
+
+  assert.equal(exported.relative, 'exports/vertical.mp4');
+  assert.ok(existsSync(join(dir, 'exports/vertical.mp4')));
+
+  const record = recordOf(dir, 'vertical');
+  assert.equal(record.schema_version, 1);
+  assert.equal(record.format, 'vertical');
+  assert.equal(record.aspect_ratio, '9:16');
+  assert.equal(record.resolution, '720x1280');
+  assert.equal(record.fps, 24);
+  assert.equal(record.renderer, renderer.command, 'the program that drew it, by name');
+  assert.equal(record.software, softwareVersion());
+  assert.match(record.software, /^clipspindle \d+\.\d+\.\d+$/, 'the version the package states');
+  assert.equal(record.path, 'exports/vertical.mp4');
+  assert.equal(record.duration_seconds, 16);
+  assert.deepEqual(record.scenes.map((scene) => scene.id), IDS);
+  assert.deepEqual(record.scenes.map((scene) => scene.duration_seconds), [5, 7, 4]);
+  assert.equal('captions' in record, false, 'the cut turned captions off, so no file is owed');
+});
+
+test('a build that is not this package names the software it is', async (t) => {
+  const dir = cut(t);
+  await exportProject({ dir, renderer: program(dir, WRITES), software: 'clipspindle 9.9.9-rc1' });
+
+  assert.equal(recordOf(dir, 'vertical').software, 'clipspindle 9.9.9-rc1');
+});
+
+test('a second export of the same cut writes the same record over the first', async (t) => {
+  const dir = cut(t);
+  const renderer = program(dir, WRITES);
+
+  await exportProject({ dir, renderer });
+  const first = readFileSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml'), 'utf8');
+  await exportProject({ dir, renderer });
+
+  assert.equal(readFileSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml'), 'utf8'), first, 'nothing is a clock');
+  assert.deepEqual(readdirSync(join(dir, EXPORTS_DIRECTORY)), ['vertical.mp4', 'vertical.yaml']);
+});
+
+test('another format is another frame, and the record says which', async (t) => {
+  const dir = cut(t);
+  await exportProject({ dir, format: 'square', renderer: program(dir, WRITES) });
+
+  const record = recordOf(dir, 'square');
+  assert.equal(record.aspect_ratio, '1:1');
+  assert.equal(record.resolution, '720x720');
+  assert.ok(existsSync(join(dir, 'exports/square.mp4')));
+});
+
+test('the program is handed the plan, and the bytes are what it wrote', async (t) => {
+  const dir = cut(t);
+  await exportProject({ dir, renderer: program(dir, WRITES) });
+
+  const argv = JSON.parse(readFileSync(join(dir, 'exports/vertical.mp4'), 'utf8'));
+  assert.ok(argv.includes('-filter_complex'));
+  assert.ok(argv.includes(join(dir, 'assets/generated/scene-01.mp4')), 'the clip the cut placed');
+  assert.equal(argv.at(-1), join(dir, 'exports/vertical.mp4'), 'the output, at the end');
+});
+
+test('captions ride beside the delivery when the project asks for them', async (t) => {
+  const dir = withAudio(t);
+  await exportProject({ dir, renderer: program(dir, WRITES) });
+
+  const path = join(dir, EXPORTS_DIRECTORY, `vertical${CAPTION_EXTENSION}`);
+  assert.ok(existsSync(path));
+  assert.match(readFileSync(path, 'utf8'), /^1\n00:00:00,000 --> 00:00:05,000\n/);
+  assert.equal(recordOf(dir, 'vertical').captions, `exports/vertical${CAPTION_EXTENSION}`);
+  assert.equal(srtText([]), '', 'no cue is no file');
+});
+
+test('a project that turned subtitles off gets picture and sound only', async (t) => {
+  const dir = withAudio(t);
+  setting(dir, 'subtitles', 'false');
+
+  await exportProject({ dir, renderer: program(dir, WRITES) });
+
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY, `vertical${CAPTION_EXTENSION}`)), false);
+  assert.equal('captions' in recordOf(dir, 'vertical'), false);
+});
+
+test('a format no export can fill is refused, naming the ones that can', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, format: 'horizontal', renderer: program(dir, WRITES) }),
+    (error) => error instanceof ExportError && /vertical, landscape, square/.test(error.message),
+  );
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false);
+});
+
+test('an export is refused before the program runs when an asset is gone', async (t) => {
+  const dir = cut(t);
+  rmSync(join(dir, 'assets/generated/scene-02.mp4'));
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES) }),
+    (error) => error instanceof RenderError && /scene-02 visual\.source/.test(error.message),
+  );
+  assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false, 'nothing started, so nothing was written');
+});
+
+test('a program that fails is quoted, and the film it started is not kept', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, FAILS) }),
+    (error) =>
+      error instanceof RenderError && /exited 1/.test(error.message) && /no such label/.test(error.message),
+  );
+  assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
+  assert.equal(existsSync(join(dir, 'exports/vertical.yaml')), false, 'a record with no film is a promise');
+});
+
+test('an earlier delivery survives a run that fails', async (t) => {
+  const dir = cut(t);
+  await exportProject({ dir, renderer: program(dir, WRITES) });
+  const before = readFileSync(join(dir, 'exports/vertical.mp4'), 'utf8');
+
+  await assert.rejects(() => exportProject({ dir, renderer: program(dir, FAILS) }));
+
+  assert.equal(readFileSync(join(dir, 'exports/vertical.mp4'), 'utf8'), before, 'the last film that finished');
+});
+
+test('a program that exits 0 and writes nothing is refused', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, SILENT) }),
+    (error) => error instanceof RenderError && /exited 0 but wrote no file/.test(error.message),
+  );
+  assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
+});
+
+test('a machine with no such program is refused by name, before a film is written', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: 'no-such-renderer-clipspindle' }),
+    (error) => error instanceof RenderError && /no program "no-such-renderer-clipspindle" is on this machine/.test(error.message),
+  );
+  assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
+});
