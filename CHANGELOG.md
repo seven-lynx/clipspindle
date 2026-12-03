@@ -1,0 +1,126 @@
+# Changelog
+
+Every commit lands here, in the same commit, newest first: what changed, what proves it, and the
+commit it landed as. A commit that adds a module the command line does not dispatch yet says
+"Engine only" rather than implying a command that does not exist.
+
+The hash column reads `pending` until the commit exists, because a hash cannot be written before
+there is one. The next commit that touches this file fills it in, and a filled-in hash has to name
+a commit whose subject says what its entry says - that agreement is what keeps this history honest
+rather than merely tidy.
+
+Nothing is tagged yet: `package.json` stays at `0.0.0` until the first release, and that release
+promotes the heading below to a version and a date.
+
+## Unreleased
+
+### Cross-cutting
+
+- **pending** · 2026-12-03 · Add a changelog and backfill every commit — `CHANGELOG.md` records
+  every commit that landed before it, newest first and grouped by the phase each one served: what
+  changed, which files carry it, and the test that proves it. `test/changelog.test.js` reads the
+  file as a tracked file and holds it to its own shape, so an entry cannot lose its hash, its
+  proof or the house line length without the gate saying so. Proved by `test/changelog.test.js`.
+
+### 4. Reliability and templates
+
+- **b85b73d** · 2026-12-03 · Add job cancellation, logs, retries and resource profiles —
+  `src/jobs/cancel.js` leaves a cancel request beside the job (`requestCancel`, `cancelRequested`,
+  `cancelSignal`), `src/logs.js` writes and reads a per-job log (`openLog`, `readLog`,
+  `renderLog`), and `src/profiles.js` turns `low-memory`, `balanced` and `quality` into
+  `RESOURCE_PROFILES` with one GPU slot at `jobs/gpu.lock`. `openJob` on `src/jobs.js` seeds a
+  fresh record. Proved by `test/reliability.test.js`. Engine only: no command calls it yet.
+
+### 3. Assembly and export
+
+- **c841e9b** · 2026-12-03 · Add preview and export — `src/render.js` builds one ffmpeg argv
+  from the rough cut (`planRender`, `filterText`, `renderArgv`), and `src/export.js` writes
+  `edit/preview.mp4` at a 480-pixel long edge before `exports/<format>.mp4` with the settings that
+  won in a sidecar beside it and an `.srt` for the captions (`previewProject`, `exportProject`,
+  `srtText`, `softwareVersion`). The renderer is injected, so the suite never spawns ffmpeg.
+  Proved by `test/render.test.js`. Engine only.
+
+- **b74e8d3** · 2026-12-03 · Add narration, captions, title cards and branding —
+  `src/overlays.js` places captions in a band from 0.62 to 0.9 of the frame, keeps a 6% safe
+  margin (`overlayFrame`, `planOverlays`), and `wrapOverlayText` refuses text that cannot fit while
+  naming the reason, `too-many-lines` or `word-too-long`. Proved by `test/overlays.test.js`.
+  Engine only.
+
+- **da06fce** · 2026-12-03 · Assemble a basic rough cut — `src/assemble.js`: `assembleProject`
+  reads the storyboard and writes `edit/rough-cut.yaml`, scenes in storyboard order, a `cut`
+  between them and a `fade` at the opening, with `title_card` and `placeholder` drawn rather than
+  read from a file. Proved by `test/assemble.test.js`. Engine only.
+
+### 2. First end-to-end workflow
+
+- **e5b2e77** · 2026-12-03 · Save asset metadata and resume interrupted work — `src/jobs.js`
+  keeps a job record at `jobs/<job>.json`: one step per scene in `pending`, `done` or `failed`,
+  the seed `seedFor` derived, and the model and settings each output was made with. `nextSteps`
+  skips what is already on disk, so `runJob` resumes rather than restarts. Proved by
+  `test/jobs.test.js`. Engine only.
+
+- **b74fe29** · 2026-12-03 · Generate or import scene assets — `src/generate.js` runs the scenes
+  asked for through a backend (`generateProject`, `selectScenes`, `settingsFor`) and marks an
+  output whose settings no longer match `stale`; `src/import.js` copies user media into
+  `assets/source` and marks the scene ready (`importScene`). Proved by `test/generate.test.js`.
+  Engine only.
+
+- **ea0fccc** · 2026-12-03 · Add one local generation backend — `src/backends/local.js`:
+  `createLocalBackend({ runtime, model, memory_mb })` runs an external command from `task.json`,
+  reports progress and frees memory on unload. `src/backends/index.js` adds `BACKEND_METHODS` and
+  `assertBackend`, so the mock and the local backend answer to one contract. Proved by
+  `test/local-backend.test.js`. Engine only.
+
+- **99ed360** · 2026-12-03 · Add a planner and an editable storyboard — `src/planner.js` splits
+  `brief.md` into beats and drafts scene data (`planBrief`, `planProject`); `src/storyboard.js`
+  edits one field at a time (`updateScene`, `writeStoryboard`, `readStoryboardTree`). `plan [dir]`
+  refuses to replace a storyboard that is there without `--overwrite`. Proved by
+  `test/planner.test.js`.
+
+### 1. Project foundation
+
+- **7fd199b** · 2026-12-03 · Keep the refusals inside the house line length — the mock backend's
+  two refusal messages and one assertion are reworded and rewrapped to the 100-column habit, so a
+  refusal reads as one sentence instead of a line to scroll. No behaviour changes. Proved by
+  `test/mock-backend.test.js`. Engine only.
+
+- **ec11cae** · 2026-12-03 · Add a mock generation backend — `src/backends/index.js` states the
+  adapter contract (`BACKEND_METHODS`, `BackendError`, `CancelledError`, `assertBackend`);
+  `src/backends/mock.js` writes a placeholder `.mp4` or `.png` into `assets/generated` and reports
+  progress at 0, 0.5 and 1. Proved by `test/mock-backend.test.js`. Engine only.
+
+- **fc53ae5** · 2026-12-03 · Add the status command — `src/status.js` resolves each setting
+  across the four layers (`default`, `user`, `project`, `flag`) and reports which one won, then
+  lists every scene with its asset `present`, `missing` or `outside` the project. `status [dir]`
+  prints the text, `--json` prints the report itself. Proved by `test/status.test.js`.
+
+- **c560f20** · 2026-12-03 · Add the validate command — `src/validate.js`: `validate(dir)`
+  collects what stands between a project and a run in one pass, and `validate [dir]` exits 1 with
+  that list rather than one fault per attempt. Proved by `test/validate.test.js`.
+
+- **63f7cec** · 2026-12-03 · Add the init command — `src/init.js`: `initProject({ name, cwd,
+  template })` writes `project.yaml`, `brief.md` and the media directories, blank or from a
+  template, and refuses a directory that already holds files. `package.json` gains the
+  `clipspindle` bin entry. Proved by `test/init.test.js`.
+
+- **bde86fe** · 2026-12-03 · Load a project directory and report what is wrong with it —
+  `src/project.js`: `readProject` reads the three files, `validateProject` returns faults instead
+  of throwing, and `ASPECT_RATIOS` names the ratios a project may ask for. Proved by
+  `test/project.test.js`.
+
+- **9ed5bda** · 2026-12-03 · Read and write the YAML subset the formats use — `src/yaml.js`
+  gives `parse`, `stringify`, `toValue` and `fromValue`, with `YamlError` for what the subset
+  refuses. Comments and blank lines survive a round trip, and a file written on Windows keeps one
+  line ending. Proved by `test/yaml.test.js`.
+
+- **3a50b66** · 2026-12-03 · Define the project, storyboard and rough-cut formats —
+  `docs/formats.md` documents the three files, the visual types and the asset states, and
+  `src/formats.js` is the one place they are data (`SCHEMA_VERSION`, `VISUAL_TYPES`,
+  `ASSET_STATES`). Proved by `test/formats.test.js`.
+
+### Baseline
+
+- **3cdf3a0** · 2026-12-03 · Adopt ClipSpindle from the project plan — `README.md` says what the
+  product is, `package.json` makes it an ESM Node 22 package whose whole test script is
+  `node --test`, `.gitignore` keeps `node_modules/` out, and `test/package.test.js` is the gate
+  that keeps `npm test` meaningful before `src/` exists. Proved by `test/package.test.js`.
