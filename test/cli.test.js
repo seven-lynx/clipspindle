@@ -6,15 +6,23 @@
 // `generation.video_backend` saying `mock` the way `test/gui.test.js` says it: a test has no GPU.
 // Each verb is then compared with the engine function the interface's route answers with - `status`
 // for `GET /api/project`, `readJob` and `readLog` for `GET /api/job`, `runJob` under the selector's
-// backend for `POST /api/job`, `assembleProject`, `timelineOf`, `readVariants` - on a second
-// identical project when the verb writes, and on the same one when it only reads, so "the same
-// behaviour" is shown rather than asserted. Nothing here needs ffmpeg: the two verbs that render
-// are held to the refusal a machine without a program gets, which is what proves they reached the
-// engine.
+// backend for `POST /api/job`, `assembleProject`, `timelineOf`, `readVariants`, `planVariant` - on a
+// second identical project when the verb writes, and on the same one when it only reads, so "the
+// same behaviour" is shown rather than asserted. Nothing here needs ffmpeg: the two verbs that
+// render are held to the refusal a machine without a program gets, which is what proves they
+// reached the engine.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -27,7 +35,7 @@ import { readLog } from '../src/logs.js';
 import { readProject } from '../src/project.js';
 import { status } from '../src/status.js';
 import { timelineOf } from '../src/timeline.js';
-import { VARIANTS_FILE, readVariants, recordVariant } from '../src/variants.js';
+import { VARIANTS_FILE, planVariant, readVariants, recordVariant } from '../src/variants.js';
 
 const BIN = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
 
@@ -52,6 +60,21 @@ function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'clipspindle-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+/**
+ * Every file under a project and what it holds, so a verb that claims to write nothing can be held to
+ * it: a variant is a second reading of the scenes, not a second project.
+ */
+function snapshot(dir) {
+  const tree = {};
+
+  for (const name of readdirSync(dir, { recursive: true }).sort()) {
+    const path = join(dir, name);
+    tree[name] = statSync(path).isFile() ? readFileSync(path, 'utf8') : null;
+  }
+
+  return tree;
 }
 
 /**
@@ -258,6 +281,66 @@ test('variant reads the alternates the project holds, and the engine holds the s
   assert.match(outside.stderr, /no project\.yaml$/m);
 });
 
+test('variant --name applies one alternate, prints what moved, and writes nothing', (t) => {
+  const dir = planned(t);
+
+  recordVariant({
+    dir,
+    name: 'alt-hook',
+    patch: { hook: { narration: 'Meet a calmer inbox, in one place.' }, 'scene-02': { duration_seconds: 12 } },
+  });
+
+  const before = snapshot(dir);
+
+  const applied = clipspindle(['variant', '--name', 'alt-hook'], dir);
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(applied.stdout, /^  scene-01  narration$/m, 'a row names the scene and the field it moved');
+  assert.match(applied.stdout, /^  scene-02  duration_seconds$/m);
+  assert.equal(
+    applied.stdout.trimEnd().split('\n').at(-1),
+    'alt-hook: 2 scenes changed, 2 fields',
+    'the summary that counts them closes the report',
+  );
+  assert.deepEqual(snapshot(dir), before, 'a variant is a reading of the scenes, so the verb writes none');
+
+  // One report printed two ways, and the read rule applies: nothing was written, so the engine is
+  // asked the same project rather than a second identical one.
+  const data = clipspindle(['variant', '--name', 'alt-hook', '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(JSON.parse(data.stdout), planVariant({ dir, name: 'alt-hook' }), 'the engine object, unchanged');
+
+  // A target the storyboard no longer holds is the finding `planVariant` reports, and the run exits 1:
+  // a script has to tell a variant that applied from one that only mostly did.
+  recordVariant({ dir, name: 'alt-stale', patch: { 'scene-07': { narration: 'A scene the cut lost.' } } });
+
+  const partial = clipspindle(['variant', '--name', 'alt-stale'], dir);
+  assert.equal(partial.status, 1);
+  assert.match(partial.stdout, /^edit\/variants\.yaml: variant "alt-stale" names "scene-07", which is neither/m);
+  assert.equal(
+    partial.stdout.trimEnd().split('\n').at(-1),
+    'alt-stale: 0 scenes changed, 0 fields, 1 problem',
+    'the finding is printed before the count, the way validate prints one',
+  );
+
+  // Each refusal is the engine's sentence, through the `VariantsError` that `REFUSALS` holds.
+  const unknown = clipspindle(['variant', '--name', 'alt-cta'], dir);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /no variant "alt-cta" - edit\/variants\.yaml holds alt-hook, alt-stale/);
+
+  const root = workspace(t);
+  clipspindle(['init', 'blank'], root);
+
+  const unplanned = clipspindle(['variant', '--name', 'alt-hook', 'blank'], root);
+  assert.equal(unplanned.status, 1, 'a project with no storyboard has no scenes to read again');
+  assert.match(unplanned.stderr, /storyboard\.yaml is not there - a variant is a second reading of scenes/);
+
+  writeFileSync(join(dir, VARIANTS_FILE), 'variants: not-a-block\n');
+
+  const broken = clipspindle(['variant', '--name', 'alt-hook'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /edit\/variants\.yaml: variants is not a block/);
+});
+
 test('job prints the record and the log, and cancel asks a run to stop', (t) => {
   const dir = generated(t);
 
@@ -315,6 +398,15 @@ test('a flag a verb does not take, and a job name that is not a file, are usage'
   const scenes = clipspindle(['timeline', '--scenes', 'scene-01@later'], dir);
   assert.equal(scenes.status, 2);
   assert.match(scenes.stderr, /"scene-01@later" states no start a film can begin at/);
+
+  // A flag one verb takes is not a flag every verb takes, and the refusal names the verb.
+  const named = clipspindle(['status', '--name', 'alt-hook'], dir);
+  assert.equal(named.status, 2);
+  assert.match(named.stderr, /no --name here; status takes --json/);
+
+  const unvalued = clipspindle(['variant', '--name'], dir);
+  assert.equal(unvalued.status, 2);
+  assert.match(unvalued.stderr, /--name needs a value/);
 });
 
 test('the usage text names every verb, so the table is the surface a script reads', (t) => {

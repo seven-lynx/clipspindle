@@ -329,7 +329,21 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Read the variants a project holds — `variant [dir]` is the first
+- **pending** · 2026-12-04 · Apply a variant to the scenes — `variant [dir] --name <variant>` is
+  the first command to reach `planVariant`: it prints the findings the engine reports, then one row
+  per field the alternate moved, then the summary that counts them, in the order `validate` prints
+  its report. It exits 1 when anything was reported rather than applied, because a script has to
+  tell a variant that applied from one that only mostly did. The verb writes no file - a variant is
+  the project's own scenes with the alternates applied, so the file it reads is the only one it
+  touches - and `test/cli.test.js` holds that by reading the whole tree before and after. `--json`
+  prints the `planVariant` object unchanged, held against the engine on the same project because
+  nothing moved; `--name` joins `USAGE`, the header's list and README's table row, so `parseFlags`
+  still refuses a `--name` a verb does not take, with the verb's name in the sentence. The three
+  refusals - a name no variant carries, a project with no storyboard and a file the YAML subset
+  will not read - are `VariantsError`'s, through the row step 01 put in `REFUSALS`. Proved by
+  `test/cli.test.js`.
+
+- **796cb50** · 2026-12-04 · Read the variants a project holds — `variant [dir]` is the first
   command to reach `src/variants.js`, which has held variation mode since `1257e3e` and said in
   its own header that the CLI is one caller of it: `readVariants` prints `edit/variants.yaml`
   with one row per variant and the targets it names, and a project that has recorded none says

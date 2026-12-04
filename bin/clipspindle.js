@@ -5,9 +5,9 @@
 // `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status`,
 // `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
 // `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
-// `writeTimeline`, `variant` onto `readVariants`, `preview` onto `previewProject`, `export` onto
-// `exportProject` - so this file stays short on purpose. The engine is the product, `gui/` is a
-// second caller of it, and neither one is a second pipeline.
+// `writeTimeline`, `variant` onto `readVariants` and `planVariant`, `preview` onto
+// `previewProject`, `export` onto `exportProject` - so this file stays short on purpose. The engine
+// is the product, `gui/` is a second caller of it, and neither one is a second pipeline.
 //
 // The verb table is the interface's twin. `gui/server.js` answers the same actions over HTTP -
 // project, job, run, cancel, timeline read and write, preview - and each row here reaches the
@@ -48,7 +48,7 @@ import { render, status } from '../src/status.js';
 import { TEMPLATES } from '../src/templates/index.js';
 import { TimelineError, timelineOf, writeTimeline } from '../src/timeline.js';
 import { validate } from '../src/validate.js';
-import { VariantsError, readVariants } from '../src/variants.js';
+import { VariantsError, planVariant, readVariants } from '../src/variants.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
 class UsageError extends Error {}
@@ -66,7 +66,7 @@ Commands:
   cancel [dir]        Ask a running job to stop at its next step.
   assemble [dir]      Build edit/rough-cut.yaml from the scenes that have an asset.
   timeline [dir]      Read the cut in film order, or rewrite it with --scenes.
-  variant [dir]       Read the alternates edit/variants.yaml holds, one line each.
+  variant [dir]       Read the alternates edit/variants.yaml holds, or apply one with --name.
   preview [dir]       Render the cut at preview size, to edit/preview.mp4.
   export [dir]        Render a delivery version of the cut, into exports/.
 
@@ -78,6 +78,8 @@ Options:
   --job <name>        generate, job, cancel: the run to fill, read or stop. Default: ${DEFAULT_JOB}.
   --scenes <list>     timeline: write the cut - the ids in the order the film plays them, each with
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
+  --name <variant>    variant: apply the named alternate in memory - its findings, the fields that
+                      moved, and the summary that counts them.
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
   --json              plan, validate, status, generate, job, assemble, timeline, variant,
@@ -250,6 +252,22 @@ function variantRows(report) {
   return [
     `${report.relative}: ${names.length} ${count}`,
     ...names.map((name) => `  ${name.padEnd(width)}  ${Object.keys(report.variants[name]).join(', ')}`),
+  ];
+}
+
+/**
+ * The alternate a flag applied, as a person reads it: every target the storyboard no longer holds, a
+ * row per field that moved, and the sentence `planVariant` closes with.
+ *
+ * The order is `validate`'s - findings' messages first, then the rows, then the summary - because a
+ * variant that only mostly applied has to be met by the problem before the count of what it did. The
+ * row pairs are the same shape `timeline` prints, so a scene and a field read the same everywhere.
+ */
+function variantPlan(planned) {
+  return [
+    ...planned.findings.map((finding) => finding.message),
+    ...planned.changes.map((change) => `  ${line(change.scene, change.field)}`),
+    planned.summary,
   ];
 }
 
@@ -589,9 +607,9 @@ const COMMANDS = {
     },
   },
   variant: {
-    summary: 'Read the alternates edit/variants.yaml holds, one line each.',
+    summary: 'Read the alternates edit/variants.yaml holds, or apply one with --name.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, [], 'variant', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['name'], 'variant', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -600,18 +618,33 @@ const COMMANDS = {
         throw new UsageError('variant takes at most one directory: the project whose alternates are read');
       }
 
-      // The read is the whole verb so far, and it is the engine's: `readVariants` decides what a
-      // variant is, which targets it names and what a project with no file means, so this row adds
-      // nothing but the two ways of printing one report.
-      const report = readVariants({ dir: positionals[0] ?? process.cwd() });
+      const dir = positionals[0] ?? process.cwd();
 
-      if (flags.json) {
-        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+      // Without `--name` the verb reads the file; with it the verb applies one alternate and prints
+      // what moved. Both readings are the engine's - `readVariants` decides what a variant is, and
+      // `planVariant` decides what applying one means, including that nothing is written - so this row
+      // adds the two ways of printing a report and the exit code, which is what `timeline` adds too.
+      if (flags.name === undefined) {
+        const report = readVariants({ dir });
+
+        process.stdout.write(
+          flags.json ? `${JSON.stringify(report, null, 2)}\n` : `${variantRows(report).join('\n')}\n`,
+        );
         return 0;
       }
 
-      process.stdout.write(`${variantRows(report).join('\n')}\n`);
-      return 0;
+      const planned = planVariant({ dir, name: flags.name });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(planned, null, 2)}\n`);
+        return planned.ok ? 0 : 1;
+      }
+
+      // The exit code is the verdict, the way it is for `validate`: the alternates that still name a
+      // scene apply, so the report is worth printing, and a script reading the code still learns that
+      // this variant did not apply whole.
+      process.stdout.write(`${variantPlan(planned).join('\n')}\n`);
+      return planned.ok ? 0 : 1;
     },
   },
   preview: {

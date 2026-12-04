@@ -94,7 +94,7 @@ Every action has a command, and each one is a thin verb over the engine in `src/
 | `cancel [dir]` | Ask a running job to stop at its next step. |
 | `assemble [dir]` | Build `edit/rough-cut.yaml` from the scenes that have an asset. |
 | `timeline [dir]` | Read the cut in film order, or rewrite it with `--scenes`. |
-| `variant [dir]` | Read the alternates `edit/variants.yaml` holds, one line each. |
+| `variant [dir]` | Read the alternates `edit/variants.yaml` holds, or apply one with `--name`. |
 | `preview [dir]` | Render the cut at preview size, to `edit/preview.mp4`. |
 | `export [dir]` | Render a delivery version of the cut, into `exports/`. |
 
