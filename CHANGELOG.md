@@ -329,7 +329,24 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Read the kits a project holds — `brand [dir]` is the first command to
+- **pending** · 2026-12-04 · Apply a kit to a frame - `brand --name <kit>` is the verb `applyBrand`
+  was waiting for: it opens the kit the project holds under that name, places its end card in the
+  frame `output.resolution` states, and prints the report in the engine's words - the file and the
+  kit, a row per colour role, the logo and each font with the file it names, and the card's words,
+  the lines they fill and the rectangle they were placed in - then each finding's own sentence and
+  the summary that counts what it placed. Nothing is written, which `test/cli.test.js` holds by
+  comparing the project's bytes before and after, and a landscape project places the same card in a
+  different rectangle, so a second export size asks again rather than making a second kit. The exit
+  code is `applyBrand`'s `ok`: a logo deleted between the run that wrote the kit and the export
+  exits 1 with the finding printed before the count, and `--json` prints the same object with the
+  same verdict. `OverlayError` joins `REFUSALS` beside `BrandError`, which turns a project stating
+  no usable resolution into `overlayFrame`'s sentence at exit 1 rather than a stack trace - for
+  `preview` and `export` too, which reach the same frame. The flags that write a kit, `--write` and
+  `--file`, stay the next step's: until they land `parseFlags` refuses one at exit 2, before any
+  project is opened. `README.md` still describes the read alone, which the slice's docs step owns.
+  Proved by `test/cli.test.js`.
+
+- **875603a** · 2026-12-04 · Read the kits a project holds — `brand [dir]` is the first command to
   reach `src/brand.js`, which has held a kit since `1257e3e` and said in its header that the CLI is
   one caller of it: `listBrandKits` says which kits `brands/` holds and `readBrandKit` says what
   each one states, so a row per kit names the file it lives in and the blocks that kit declares,

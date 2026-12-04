@@ -30,7 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 import { assembleProject } from '../src/assemble.js';
 import { backendFor } from '../src/backends/select.js';
-import { BRAND_DIRECTORY, listBrandKits, readBrandKit, writeBrandKit } from '../src/brand.js';
+import { BRAND_DIRECTORY, applyBrand, listBrandKits, readBrandKit, writeBrandKit } from '../src/brand.js';
 import { DEFAULT_JOB, readJob, runJob } from '../src/jobs.js';
 import { readLog } from '../src/logs.js';
 import { readProject } from '../src/project.js';
@@ -531,6 +531,156 @@ test('brand reads the kits the project holds, and the engine holds the same ones
   const outside = clipspindle(['brand'], workspace(t));
   assert.equal(outside.status, 1);
   assert.match(outside.stderr, /no project\.yaml$/m);
+});
+
+test('brand --name applies a kit to the frame the project states, and writes nothing', (t) => {
+  const dir = planned(t);
+  const project = join(dir, 'project.yaml');
+
+  // A logo and a font in the directory `style.brand_assets` names, the way a person drops them in, so
+  // the kit below is one a frame can draw rather than one that reports two files that are not there.
+  writeFileSync(join(dir, 'assets/graphics/brand/logo.svg'), 'not really a logo');
+  writeFileSync(join(dir, 'assets/graphics/brand/inter.ttf'), 'not really a font');
+
+  writeBrandKit({
+    dir,
+    name: 'sunset',
+    kit: {
+      colors: { background: '#0b1f3a', text: '#ffffff', accent: '#f5a524' },
+      logo: 'assets/graphics/brand/logo.svg',
+      fonts: [{ family: 'Inter', path: 'assets/graphics/brand/inter.ttf' }],
+      end_card: { text: 'Spring is here. Start free today.', held_seconds: 4 },
+    },
+  });
+
+  const before = snapshot(dir);
+
+  const applied = clipspindle(['brand', '--name', 'sunset'], dir);
+  assert.equal(applied.status, 0, applied.stderr);
+
+  // The rows are held to `applyBrand`'s own report, so the print is compared with the engine rather than
+  // with a literal a second reading of the kit would have to agree with.
+  const report = applyBrand({ dir, name: 'sunset' });
+  const rows = applied.stdout.trimEnd().split('\n');
+  const { rect } = report.end_card;
+
+  assert.equal(rows[0], 'brands/sunset.yaml: sunset', 'the head names the file the kit lives in');
+  assert.deepEqual(
+    rows.slice(1, 4),
+    ['  colors.background  #0b1f3a', '  colors.text  #ffffff', '  colors.accent  #f5a524'],
+    'a colour is printed by the role it tints, in the order a frame draws them',
+  );
+  assert.equal(rows[4], '  logo  assets/graphics/brand/logo.svg  present', 'the logo and the file it names');
+  assert.equal(rows[5], '  fonts[0]  Inter  assets/graphics/brand/inter.ttf  present', 'each font with its file');
+  assert.equal(
+    rows[6],
+    `  end_card  "Spring is here. Start free today."  lines ${report.end_card.lines.length}  ` +
+      `rect ${rect.x},${rect.y} ${rect.width}x${rect.height}  held 4s`,
+    'the card says its words, the lines they fill, the rectangle they were placed in, and how long it is up',
+  );
+  assert.deepEqual(rows.slice(7), [report.summary], 'a kit that reports no problem prints no finding');
+  assert.equal(rows.at(-1), 'sunset: 3 colours, a logo, 1 font, end card placed');
+
+  assert.deepEqual(snapshot(dir), before, 'a kit is applied in memory, so the verb writes none');
+
+  /**
+   * The project's `output.resolution`, rewritten the way a person edits their settings. The quote is
+   * optional because `init` writes whichever form the value needs.
+   */
+  function restate(from, to) {
+    const text = readFileSync(project, 'utf8');
+    const stated = new RegExp(`^( *)resolution: "?${from}"?$`, 'm');
+    assert.match(text, stated, `the fixture states ${from}`);
+    writeFileSync(project, text.replace(stated, `$1resolution: ${to}`));
+  }
+
+  // One report printed two ways, and the read rule applies: nothing was written, so the engine is asked
+  // the same project rather than a second identical one.
+  const data = clipspindle(['brand', '--name', 'sunset', '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(JSON.parse(data.stdout), report, 'the engine object, unchanged');
+
+  // The frame is the project's own, so the same kit placed in a landscape project is a different
+  // rectangle: one kit applied at whichever frame a caller draws, rather than a kit per format.
+  restate('720x1280', '1280x720');
+
+  const wide = clipspindle(['brand', '--name', 'sunset', '--json'], dir);
+  assert.equal(wide.status, 0, wide.stderr);
+  assert.deepEqual(
+    JSON.parse(wide.stdout).end_card.rect,
+    applyBrand({ dir, name: 'sunset' }).end_card.rect,
+    'the frame the project states is the frame the card is placed in',
+  );
+  assert.notDeepEqual(JSON.parse(wide.stdout).end_card.rect, rect, 'a wider frame places the words elsewhere');
+
+  restate('1280x720', '720x1280');
+
+  // The read path is what it was: `--name` applies one kit, and a verb with no flag still lists them.
+  const read = clipspindle(['brand'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^brands\/: 1 kit$/m);
+  assert.match(read.stdout, /^  sunset  brands\/sunset\.yaml  colors, logo, fonts, end_card$/m);
+
+  // A logo deleted between the run that wrote the kit and the export is the finding `applyBrand`
+  // reports: the rows still print - the colours and the card still apply - and the run exits 1, because
+  // a script has to tell a kit that applied from one that only mostly did.
+  rmSync(join(dir, 'assets/graphics/brand/logo.svg'));
+
+  const degraded = clipspindle(['brand', '--name', 'sunset'], dir);
+  assert.equal(degraded.status, 1, 'a kit a frame cannot draw whole is not a kit that applied');
+
+  const lines = degraded.stdout.trimEnd().split('\n');
+  assert.equal(
+    lines.at(-2),
+    'brands/sunset.yaml: logo "assets/graphics/brand/logo.svg" is not a file',
+    'the finding is printed before the count, in the engine sentence',
+  );
+  assert.equal(lines.at(-1), applyBrand({ dir, name: 'sunset' }).summary, 'and the summary still closes it');
+
+  const verdict = clipspindle(['brand', '--name', 'sunset', '--json'], dir);
+  assert.equal(verdict.status, 1, 'the same verdict, whichever way a caller asked it to print');
+  assert.deepEqual(JSON.parse(verdict.stdout), applyBrand({ dir, name: 'sunset' }));
+
+  // A name no kit carries is `openKit`'s refusal, naming the kits there are - `BrandError` in `REFUSALS`
+  // is what makes the exit code 1 and the sentence the engine's rather than a stack trace.
+  const unknown = clipspindle(['brand', '--name', 'spring'], dir);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /no brand kit "spring" - brands\/ holds sunset$/m);
+
+  // A project that states no usable resolution is `overlayFrame`'s refusal through `OverlayError` in
+  // `REFUSALS`: a card is placed against a frame, so the project has to state one.
+  restate('720x1280', 'huge');
+
+  const unframed = clipspindle(['brand', '--name', 'sunset'], dir);
+  assert.equal(unframed.status, 1);
+  assert.match(
+    unframed.stderr,
+    /project\.yaml: output\.resolution "huge" is not WIDTHxHEIGHT - a caption is placed against a frame/,
+    'the sentence a person can act on',
+  );
+  assert.doesNotMatch(unframed.stderr, /^\s+at /m, 'a refusal is a sentence, not a stack trace');
+
+  restate('huge', '720x1280');
+
+  // A kit whose blocks are not blocks is `checked`'s refusal, and reaches the caller the same way.
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'broken.yaml'), 'colors: not-a-block\n');
+
+  const broken = clipspindle(['brand', '--name', 'broken'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /brands\/broken\.yaml: colors is not a block - colors names fields, not one value/);
+
+  // The flags that write a kit are the next step's, so a caller who asks for one is told the command
+  // line is wrong: exit 2, before any project is opened.
+  for (const flag of ['--write', '--file']) {
+    const both = clipspindle(['brand', '--name', 'sunset', flag, 'dusk'], dir);
+    assert.equal(both.status, 2, `${flag} is not a flag brand takes`);
+    assert.match(both.stderr, new RegExp(`no ${flag} here; brand takes --name, --json`));
+  }
+
+  // The flag is in the usage text, so the surface a person reads names it beside the verb.
+  const help = clipspindle(['--help'], dir);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /^  --name <name> +variant, brand: apply the named alternate/m);
 });
 
 test('job prints the record and the log, and cancel asks a run to stop', (t) => {

@@ -6,7 +6,7 @@
 // `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
 // `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
 // `writeTimeline`, `variant` onto `readVariants`, `recordVariant` and `planVariant`, `brand` onto
-// `listBrandKits` and `readBrandKit`, `preview` onto `previewProject`, `export` onto
+// `listBrandKits`, `readBrandKit` and `applyBrand`, `preview` onto `previewProject`, `export` onto
 // `exportProject` - so this file stays short on purpose. The engine is the product, `gui/` is a
 // second caller of it, and neither one is a second pipeline.
 //
@@ -30,7 +30,7 @@ import { readFileSync } from 'node:fs';
 import { AssembleError, assembleProject } from '../src/assemble.js';
 import { BackendError } from '../src/backends/index.js';
 import { backendFor } from '../src/backends/select.js';
-import { BRAND_DIRECTORY, BrandError, listBrandKits, readBrandKit } from '../src/brand.js';
+import { BRAND_DIRECTORY, BrandError, applyBrand, listBrandKits, readBrandKit } from '../src/brand.js';
 import {
   DEFAULT_FORMAT,
   EXPORT_FORMATS,
@@ -44,6 +44,7 @@ import { InitError, initProject } from '../src/init.js';
 import { DEFAULT_JOB, JOB_ID, JobError, readJob, runJob } from '../src/jobs.js';
 import { requestCancel } from '../src/jobs/cancel.js';
 import { LogError, readLog, renderLog } from '../src/logs.js';
+import { OverlayError } from '../src/overlays.js';
 import { PlanError, planProject } from '../src/planner.js';
 import { ProfileError } from '../src/profiles.js';
 import { ProjectError, readProject } from '../src/project.js';
@@ -73,8 +74,8 @@ Commands:
   timeline [dir]      Read the cut in film order, or rewrite it with --scenes.
   variant [dir]       Read the alternates edit/variants.yaml holds, apply one with --name, or record
                       one from a patch file with --record.
-  brand [dir]         Read the kits brands/ holds: one row per kit with the file it lives in and the
-                      blocks that kit states.
+  brand [dir]         Read the kits brands/ holds - one row per kit with the file it lives in and the
+                      blocks it states - or apply one to the frame with --name.
   preview [dir]       Render the cut at preview size, to edit/preview.mp4.
   export [dir]        Render a delivery version of the cut, into exports/.
 
@@ -86,8 +87,8 @@ Options:
   --job <name>        generate, job, cancel: the run to fill, read or stop. Default: ${DEFAULT_JOB}.
   --scenes <list>     timeline: write the cut - the ids in the order the film plays them, each with
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
-  --name <variant>    variant: apply the named alternate in memory - its findings, the fields that
-                      moved, and the summary that counts them.
+  --name <name>       variant, brand: apply the named alternate, or the named kit to the frame, in
+                      memory - its findings, what it moved or placed, and the summary that counts it.
   --record <name>     variant: record an alternate under this name, from the targets --patch names.
   --patch <file>      variant: the YAML file whose block of targets a recorded alternate takes.
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
@@ -351,6 +352,57 @@ function brandRows(kits) {
       (kit) => `  ${kit.name.padEnd(width)}  ${kit.relative}  ${Object.keys(kit.kit).join(', ')}`,
     ),
   ];
+}
+
+/**
+ * The end card as one row: the words it says, the lines they fill, the rectangle they are drawn in,
+ * and how long it is held.
+ *
+ * A card with no words says so rather than printing `"null"`, and a card that does not fit states no
+ * rectangle because there is none - the finding that follows is where a reader learns why.
+ */
+function cardRow(card) {
+  const rect =
+    card.rect === null ? null : `rect ${card.rect.x},${card.rect.y} ${card.rect.width}x${card.rect.height}`;
+  const held = card.held_seconds === null ? null : `held ${seconds(card.held_seconds)}`;
+
+  return line(
+    'end_card',
+    card.text === null ? 'no words' : show(card.text),
+    card.lines.length === 0 ? null : `lines ${card.lines.length}`,
+    rect,
+    held,
+  );
+}
+
+/**
+ * A kit applied to a frame, as a person reads it: a row per colour role the kit states, the logo and
+ * each font with the file it names, the end card's words and the rectangle they were placed in, then
+ * every finding's own sentence and the `summary` that counts what it did.
+ *
+ * A row is only ever something the file states. Absence is already a fact in the `summary` - `summarise`
+ * says `no logo` and `no end card` - so nothing is invented for a field the kit left out, and a reader
+ * is never sent looking for a rectangle that was never placed. The `relative` heads the block the way
+ * `variantRows` heads its own, and the pairs sit at the two spaces `timeline` prints, so a kit, a cut
+ * and a variant read the same everywhere.
+ */
+function brandPlan(applied) {
+  const rows = [
+    `${applied.relative}: ${applied.name}`,
+    ...Object.entries(applied.colors).map(([role, value]) => `  ${line(`colors.${role}`, value)}`),
+  ];
+
+  if (applied.logo !== null) rows.push(`  ${line('logo', applied.logo.path, applied.logo.presence)}`);
+
+  applied.fonts.forEach((font, index) => {
+    rows.push(`  ${line(`fonts[${index}]`, font.family, font.path, font.presence)}`);
+  });
+
+  if (applied.end_card !== null) rows.push(`  ${cardRow(applied.end_card)}`);
+
+  // The findings keep the order `applyBrand` reports them in - the colours, the logo, each font, the
+  // card - so one change in a kit moves one line rather than shuffling the report.
+  return [...rows, ...applied.findings.map((finding) => finding.message), applied.summary];
 }
 
 /** The verbs a caller may name, and what each does with the arguments after it. */
@@ -761,9 +813,9 @@ const COMMANDS = {
     },
   },
   brand: {
-    summary: 'Read the kits brands/ holds: one row per kit with the file it lives in and the blocks it states.',
+    summary: 'Read the kits brands/ holds, or apply one to the frame with --name.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, [], 'brand', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['name'], 'brand', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -778,15 +830,29 @@ const COMMANDS = {
       // so the rows and the `--json` report are the engine's own over the same files: this row adds
       // the padding and the exit code, the way `variant` adds them to `readVariants`. Nothing here
       // writes - a kit is recorded by the engine and, once this verb takes `--write`, by a flag.
-      const kits = listBrandKits({ dir }).map((name) => readBrandKit({ dir, name }));
+      if (flags.name === undefined) {
+        const kits = listBrandKits({ dir }).map((name) => readBrandKit({ dir, name }));
 
-      if (flags.json) {
-        process.stdout.write(`${JSON.stringify(kits, null, 2)}\n`);
+        process.stdout.write(
+          flags.json ? `${JSON.stringify(kits, null, 2)}\n` : `${brandRows(kits).join('\n')}\n`,
+        );
         return 0;
       }
 
-      process.stdout.write(`${brandRows(kits).join('\n')}\n`);
-      return 0;
+      // `applyBrand` reads the project, opens the kit and places its card in the frame the project
+      // states - one kit, applied in memory, so a second export size asks again rather than making a
+      // second kit. The exit code is the verdict, the way it is for `validate` and `variant`: the
+      // report is worth printing either way, and a script reading the code still learns that something
+      // in this kit kept a renderer from drawing all of it.
+      const applied = applyBrand({ dir, name: flags.name });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(applied, null, 2)}\n`);
+        return applied.ok ? 0 : 1;
+      }
+
+      process.stdout.write(`${brandPlan(applied).join('\n')}\n`);
+      return applied.ok ? 0 : 1;
     },
   },
   preview: {
@@ -873,6 +939,7 @@ const REFUSALS = [
   InitError,
   JobError,
   LogError,
+  OverlayError,
   PlanError,
   ProfileError,
   ProjectError,
