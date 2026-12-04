@@ -17,7 +17,9 @@ import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
 import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
+import { BRIEF_FILE } from '../src/init.js';
 import { LOG_EVENTS } from '../src/logs.js';
+import { BRIEF_SECTION } from '../src/planner.js';
 import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
 import {
   DEFAULT_RENDERER,
@@ -124,6 +126,15 @@ function tableRows(text) {
     .map((match) => match[1].split('|').map((cell) => cell.trim().replace(/^`|`$/g, '')))
     .filter((cells) => !cells.every((cell) => /^:?-+:?$/.test(cell)));
 }
+
+test('the doc states the brief the planner reads', () => {
+  const text = section('The brief');
+
+  assert.ok(text.includes(BRIEF_FILE), `the section names ${BRIEF_FILE}`);
+  assert.ok(text.includes(`## ${BRIEF_SECTION}`), 'the section names the heading the planner reads');
+  assert.match(text, /one sentence of it is one scene/, 'a beat is a scene');
+  assert.match(text, /refuses three briefs/, 'the three refusals are stated');
+});
 
 test('the doc and the module name the same visual types', () => {
   assert.deepEqual(tableNames(section('Visual types')), [...VISUAL_TYPES]);
@@ -252,6 +263,7 @@ const PAID = [
   ['src/profiles.js', '## Profiles', /JOB_DIRECTORY/],
   ['src/render.js', '## Preview and render', /JOB_DIRECTORY/],
   ['src/export.js', '## Exports', /JOB_DIRECTORY/],
+  ['src/planner.js', '## The brief', /no section in that doc|has no section/],
 ];
 
 test('no header calls a debt the doc has taken on', () => {

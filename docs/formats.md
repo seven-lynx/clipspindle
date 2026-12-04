@@ -38,6 +38,36 @@ project - so nothing there has to exist, and nothing there is promised to a seco
 
 Schema version: `1`
 
+## The brief
+
+`brief.md` is the first file a person writes and the only one a later command drafts from: `plan`
+turns it into a storyboard, and nothing is generated on the way. `init` writes the skeleton, and the
+shape is the same whichever template seeded it, so filling one in never means learning a second shape.
+
+| Part | What it holds |
+|---|---|
+| `# <title>` | The video's name, as a person reads it in a listing. |
+| `## What this is` | The prose the planner reads: one sentence per scene, in order. |
+| `## Audience` | Who it is for, and what they already know. Context, and it becomes no scene. |
+| `## Constraints` | What it has to include or avoid: length, brand, legal, footage that does not exist yet. Context, and it becomes no scene. |
+
+### What the planner reads
+
+`## What this is` is the one section that becomes scenes: one sentence of it is one scene, in the order
+it is written, so a paragraph of four sentences is four scenes and revising a scene is revising a
+sentence rather than a wall of narration. The other two sections are context a person wrote.
+
+Time is shared out from the project's `target_duration_seconds`: divided between the beats in
+proportion to their length, every scene getting at least a second, and the shares adding up to the
+target exactly rather than drifting past it.
+
+### What it refuses
+
+`plan` refuses three briefs rather than drafting something that looks like a plan: a brief still
+holding the skeleton `init` wrote, a brief with no `## What this is` section, and a brief whose beats
+are more than the target can hold at a second each. Each refusal names the change that would fix it,
+and `plan --overwrite` is the route back to a brief and a fresh draft.
+
 ## project.yaml
 
 Project-wide settings: what the project is, how it should look, and what a job may spend. Every

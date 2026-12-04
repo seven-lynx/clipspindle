@@ -16,7 +16,17 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Document the preview path and what a render call looks like —
+- **pending** · 2026-12-04 · Document the brief the planner reads — `docs/formats.md` grows
+  `## The brief` ahead of `## project.yaml`, because it is the first file a person writes: the
+  four parts `init` writes, `## What this is` as the one section that becomes scenes, how one
+  sentence of it is one scene, how `target_duration_seconds` is shared out, and the three briefs
+  `plan` refuses.
+  `test/formats.test.js` holds the section to `BRIEF_FILE` and `BRIEF_SECTION`, and `PAID` gains
+  `src/planner.js`, so a header that goes back to calling the brief undocumented fails the suite.
+  `src/planner.js` names the section instead. Prose and doc only: no behaviour changes.
+  Proved by `test/formats.test.js`.
+
+- **5141c1b** · 2026-12-04 · Document the preview path and what a render call looks like —
   `docs/formats.md` grows `## Preview and render` in three subsections: the preview at
   `edit/preview.mp4`, drawn 480 pixels on its long edge at `veryfast` / `crf 30` and writing no
   record; the program and the argv `renderArgv` builds from the plan rather than from the flags; and

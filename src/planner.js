@@ -25,8 +25,8 @@
 //
 // `docs/formats.md` is the contract the data answers to: every scene this module writes uses a
 // documented `visual.type`, carries `status: planned`, and names no media - a planned scene has not
-// been given a file yet. The brief itself has no section in that doc yet, which is a debt recorded
-// rather than invented here.
+// been given a file yet. The brief this module reads is stated under `## The brief`, with the one
+// section that becomes scenes and the three refusals held beside it by `test/formats.test.js`.
 //
 // This module reads no flag and no working directory of its own. The caller names the project
 // directory, the CLI is one caller of it, and a future GUI is a second caller rather than a second
