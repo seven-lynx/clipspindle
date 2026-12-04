@@ -186,3 +186,23 @@ re-running any of them.
 `stale` is not the same as having no asset: a file is there, and comparing the new work against it
 is the point of regenerating rather than discarding. `planned` and `stale` are the two states a
 `generate` run treats as work to do.
+
+## Aspect ratios
+
+`output.aspect_ratio` is one of these and nothing else. The list is closed: a ratio that is not here
+is refused with the ones there are, rather than accepted and rendered into a frame nothing was
+planned for. It is written in the order the module holds it, so the doc and the refusal name the
+same six.
+
+| Ratio | What it frames |
+|---|---|
+| `16:9` | Landscape: the shape a guide, a walkthrough or anything watched on a desktop is cut for. |
+| `9:16` | Vertical: the default for a social clip, and the shape the `product-ad` template starts in. |
+| `1:1` | Square: a feed post, with the least room for captions. |
+| `4:5` | Portrait: a taller feed post - more room than square, less than vertical. |
+| `4:3` | Landscape, older: footage or a capture that was not shot wide. |
+| `3:4` | Portrait, taller than `4:5`: a poster, or a handset card that fills the screen. |
+
+The ratio is the shape a scene is composed for; `output.resolution` is the frame it is drawn in, and
+a render fits the largest even-pixel frame of that shape inside the resolution rather than cropping
+the picture into another one.

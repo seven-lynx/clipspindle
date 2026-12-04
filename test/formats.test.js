@@ -1,6 +1,7 @@
-// The two halves of one fact. `docs/formats.md` is what a person reads; `src/formats.js` is what a
-// caller checks against. This suite fails when they disagree - a name the module has and the doc
-// forgot, or a name the doc has and the module never heard of - so neither copy can drift alone.
+// The two halves of one fact. `docs/formats.md` is what a person reads; `src/formats.js` - and the
+// module that enforces a closed list the doc also carries - is what a caller checks against. This
+// suite fails when they disagree - a name the module has and the doc forgot, or a name the doc has
+// and the module never heard of - so neither copy can drift alone.
 //
 // The doc is parsed, not restated: the tables are the surface, and their row order is the order the
 // module exports, because both lists are written in the order a scene moves through them.
@@ -10,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
+import { ASPECT_RATIOS } from '../src/project.js';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -32,6 +34,16 @@ function tableNames(text) {
   return [...text.matchAll(/^\|\s*`([a-z0-9_]+)`\s*\|/gm)].map((match) => match[1]);
 }
 
+/**
+ * The backticked first cell of every table row, whatever the name looks like.
+ *
+ * `tableNames` is the snake_case case and stays strict so a table of visual types cannot quietly
+ * grow a name the assembler would refuse; a ratio is `16:9`, which that pattern does not read.
+ */
+function tableCells(text) {
+  return [...text.matchAll(/^\|\s*`([^`]+)`\s*\|/gm)].map((match) => match[1]);
+}
+
 /** The body of every ```yaml block, in the order the blocks are written. */
 function examples(text) {
   return [...text.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
@@ -43,6 +55,17 @@ test('the doc and the module name the same visual types', () => {
 
 test('the doc and the module name the same asset states', () => {
   assert.deepEqual(tableNames(section('Asset states')), [...ASSET_STATES]);
+});
+
+test('the doc and the module name the same aspect ratios', () => {
+  assert.deepEqual(tableCells(section('Aspect ratios')), [...ASPECT_RATIOS]);
+});
+
+test('the ratio list is closed: six names, written width:height, no repeats, frozen', () => {
+  assert.equal(ASPECT_RATIOS.length, 6, 'six aspect ratios');
+  assert.ok(Object.isFrozen(ASPECT_RATIOS), 'a caller cannot append a ratio to the list');
+  assert.equal(new Set(ASPECT_RATIOS).size, ASPECT_RATIOS.length, 'no ratio is listed twice');
+  for (const ratio of ASPECT_RATIOS) assert.match(ratio, /^\d+:\d+$/, `${ratio} is width:height`);
 });
 
 test('both lists are closed: seven names each, no repeats, frozen against a caller', () => {

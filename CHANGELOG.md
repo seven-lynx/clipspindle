@@ -16,6 +16,14 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
+- **pending** · 2026-12-03 · Document the aspect ratios the validator enforces — `docs/formats.md`
+  gains `## Aspect ratios`: the six shapes `ASPECT_RATIOS` holds, in the module's order, with where
+  the list is enforced (`output.aspect_ratio`) and the rule that a render fits the largest
+  even-pixel frame of the shape inside `output.resolution` instead of cropping to another.
+  `test/formats.test.js` reads that section as a table and holds it against `src/project.js` in both
+  directions, so a ratio added to one side and not the other fails the suite - the parity the visual
+  types and the asset states already have. Proved by `test/formats.test.js`.
+
 - **14d6194** · 2026-12-03 · Record the storyboard interface and stamp the variation entry —
   `CHANGELOG.md` gains the group the GUI phase opens, with the entry for the commit that built the
   interface, and fills in the hash the previous turn had to leave open - a hash cannot be written
@@ -31,7 +39,7 @@ promotes the heading below to a version and a date.
 
 ### 5. GUI
 
-- **pending** · 2026-12-03 · Keep the CLI available for automation — the command line gains the
+- **342477f** · 2026-12-03 · Keep the CLI available for automation — the command line gains the
   seven verbs the page offered as routes: `generate` (`backendFor` then `runJob`), `job` (`readJob`
   and `readLog`, printed as the object `GET /api/job` answers with), `cancel` (`requestCancel`),
   `assemble`, `timeline` (a read, and a write with `--scenes`), `preview` and `export` - so a
