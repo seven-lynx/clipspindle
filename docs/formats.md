@@ -282,3 +282,25 @@ same six.
 The ratio is the shape a scene is composed for; `output.resolution` is the frame it is drawn in, and
 a render fits the largest even-pixel frame of that shape inside the resolution rather than cropping
 the picture into another one.
+
+## Backends
+
+`generation.video_backend` is one of these and nothing else. The list is closed for the reason the
+visual types are: either the selector knows how to build one of these, or it does not, and a name it
+never heard of would be a run with no object behind it. It is written in the order the module holds
+it, so the doc and the refusal name the same two.
+
+| Backend | What it makes |
+|---|---|
+| `local` | An asset from a model on this machine, run by the program that owns it, written under `assets/generated/`. |
+| `mock` | A placeholder of the same shape, made without a model, so a project can be shaped, assembled and exported before anything has been generated. |
+
+A project that names none is refused with the two there are, rather than handed a default: a
+`project.yaml` with no `generation.video_backend` is a value nobody stated, and a run that quietly
+picked one would be the same invention one layer down.
+
+A `local` run needs two things no field in `project.yaml` names: a model file, and the program that
+runs it. They are the caller's to hand over, and a project that names the backend without a caller
+naming those is refused with what is missing rather than with a stack trace. That is debt, not
+design: the pair is an argument at the seam because no project field carries it, so a project moved
+to another machine is asked for them again.

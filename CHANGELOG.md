@@ -16,12 +16,25 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Document the job record a run writes — `docs/formats.md` gains `## Job
-  record`, `## Step states` and `## Job states`: the `jobs/<job>.yaml` a run rewrites after each step
-  so an interrupted run resumes at the scene it stopped on, worked as a record with its four
+- **pending** · 2026-12-03 · Document the backends a project may name — `docs/formats.md` gains
+  `## Backends`: the closed list behind `generation.video_backend`, `local` and `mock`, in the
+  module's order and for the reason the visual types are closed, with a row each for an asset a
+  model on this machine makes and for a placeholder made without one, a paragraph saying a project
+  that names none is refused with the two there are rather than handed a default, and the debt
+  stated as debt - a `local` run needs a model file and the program that runs it, no field in
+  `project.yaml` carries either, so they are the caller's to hand over and a machine without them is
+  refused with what is missing rather than with a stack trace. `test/formats.test.js` imports
+  `BACKEND_NAMES` from `src/backends/select.js` and holds the doc's table against it, the parity the
+  visual types, the asset states and the aspect ratios already have, plus the two claims a table
+  cannot carry - the setting the list closes, and that neither half of a `local` run has a project
+  field. Proved by `test/formats.test.js` and `test/backend-select.test.js`.
+
+- **6b768b4** · 2026-12-03 · Document the job record a run writes — `docs/formats.md` gains `## Job
+  record`, `## Step states` and `## Job states`: the `jobs/<job>.yaml` a run rewrites after each
+  step so an interrupted run resumes at the scene it stopped on, worked as a record with its four
   always-present keys (`schema_version`, `job`, `state`, `steps`) and the seven a step may add and
   takes no line for when it has nothing to say (`backend`, `model`, `software`, `path`, `bytes`,
-  `reason`, `settings`) - so an absent value is absent rather than a `null` a reader would take for a
+  `reason`, `settings`) - so an absent value is absent rather than a `null` a reader would take as a
   choice. The section says the seed is the job's name hashed with the scene's id, that a `done` step
   whose file went is work again, that a run which filled no step writes no record, and where `jobs/`
   sits among the directories the tool fills; the lede now tells the three files a person edits from

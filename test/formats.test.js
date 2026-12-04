@@ -1,7 +1,8 @@
 // The two halves of one fact. `docs/formats.md` is what a person reads; the modules that enforce a
-// closed list the doc also carries - `src/formats.js`, `src/project.js`, `src/jobs.js` - are what a
-// caller checks against. This suite fails when they disagree - a name the module has and the doc
-// forgot, or a name the doc has and the module never heard of - so neither copy can drift alone.
+// closed list the doc also carries - `src/formats.js`, `src/project.js`, `src/jobs.js`,
+// `src/backends/select.js` - are what a caller checks against. This suite fails when they disagree -
+// a name the module has and the doc forgot, or a name the doc has and the module never heard of - so
+// neither copy can drift alone.
 //
 // The doc is parsed, not restated: the tables are the surface, and their row order is the order the
 // module exports, because every list is written in the order a thing moves through it. The job
@@ -12,6 +13,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { BACKEND_NAMES } from '../src/backends/select.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
@@ -74,6 +76,25 @@ test('the doc and the module name the same asset states', () => {
 
 test('the doc and the module name the same aspect ratios', () => {
   assert.deepEqual(tableCells(section('Aspect ratios')), [...ASPECT_RATIOS]);
+});
+
+// A backend's name is a value of its own setting, so the list is a table like the visual types are -
+// and the two claims a table cannot carry have a test of their own, read as prose.
+test('the doc and the module name the same backends', () => {
+  assert.deepEqual(tableNames(section('Backends')), [...BACKEND_NAMES]);
+});
+
+test('the doc says a local run needs a model and a program no project field names', () => {
+  // Read as prose rather than as lines: the claim is what is pinned, and a reflow is not a change.
+  const text = section('Backends').replace(/\s+/g, ' ');
+
+  assert.match(text, /`generation\.video_backend`/, 'the section names the setting it closes');
+  assert.match(
+    text,
+    /no field in `project\.yaml` names: a model file, and the program that runs it/,
+    'both are the caller\'s, and the doc says so as debt rather than implying a field carries them',
+  );
+  assert.match(text, /refused with what is missing/, 'a machine without them is a refusal, not a throw');
 });
 
 // The record's two lists are parity here and closure in `test/jobs.test.js`, which already holds them
