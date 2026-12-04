@@ -16,8 +16,9 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { ASSET_DIRECTORIES, BRIEF_FILE, InitError, TEMPLATES, initProject } from '../src/init.js';
-import { PROJECT_FILE, readProject, validateProject } from '../src/project.js';
+import { ASSET_DIRECTORIES, BRIEF_FILE, InitError, initProject } from '../src/init.js';
+import { PROJECT_FILE, STORYBOARD_FILE, readProject, validateProject } from '../src/project.js';
+import { TEMPLATES } from '../src/templates/index.js';
 import { parse, toValue } from '../src/yaml.js';
 
 const CLI = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
@@ -163,6 +164,7 @@ test('a template outside the catalog is refused, with the ones there are', (t) =
   assert.equal(status, 1);
   assert.match(stderr, /cooking-show/);
   assert.match(stderr, /product-ad/, 'the refusal lists the templates that exist');
+  assert.match(stderr, /feature-guide/, 'both of them, not just the one this test typed past');
   assert.equal(existsSync(join(cwd, 'spring-launch')), false, 'nothing is created for a name it cannot honour');
 });
 
@@ -197,8 +199,12 @@ test('the engine takes the directory it is given and derives nothing from where 
   assert.equal(made.dir, join(cwd, 'projects', 'spring-launch'));
   assert.equal(made.title, 'Spring launch', 'the title comes from the created directory, not the path');
   assert.equal(made.template, 'product-ad');
-  assert.deepEqual(made.files, [PROJECT_FILE, BRIEF_FILE]);
+  assert.deepEqual(made.files, [PROJECT_FILE, BRIEF_FILE, STORYBOARD_FILE], 'a template seeds a storyboard');
   assert.deepEqual(made.directories, [...ASSET_DIRECTORIES]);
+
+  const blank = initProject({ name: 'projects/untitled-video', cwd });
+  assert.deepEqual(blank.files, [PROJECT_FILE, BRIEF_FILE], 'a blank project writes no scenes nobody chose');
+  assert.equal('template' in blank, true, 'the result says which template was used, even when none was');
 
   assert.throws(() => initProject({ name: 'nowhere' }), TypeError, 'no cwd, no project');
 });
@@ -234,7 +240,7 @@ test('the package declares the command the README names', () => {
 
 test('the template catalog is closed, and frozen so a caller cannot add to it', () => {
   assert.ok(Object.isFrozen(TEMPLATES));
-  assert.deepEqual(Object.keys(TEMPLATES), ['product-ad']);
+  assert.deepEqual(Object.keys(TEMPLATES), ['product-ad', 'feature-guide']);
   assert.throws(() => {
     TEMPLATES['cooking-show'] = {};
   }, TypeError);

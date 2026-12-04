@@ -58,12 +58,18 @@ test('every commit gets an entry, and the backfill is in it', () => {
   }
 });
 
-test('an entry waiting for its hash is the newest one, and there is at most one', () => {
+test('an entry waiting for its hash is the newest of its group, and there is at most one', () => {
   const found = entries(text);
   const pending = found.filter(({ lines }) => /^- \*\*pending\*\*/.test(lines[0]));
   assert.ok(pending.length <= 1, 'one commit lands at a time, so one entry waits at a time');
   if (pending.length === 1) {
-    assert.equal(pending[0], found[0], 'the newest entry is the one that has no hash yet');
+    // `Cross-cutting` is pinned above the phases by the group order below, so "newest" is measured
+    // inside the entry's own group: the top of its phase, with no older entry of that phase above
+    // it. Comparing against the first entry of the whole file would only ever accept a
+    // cross-cutting commit, which is a rule no phase can keep.
+    const [entry] = pending;
+    const above = found.slice(0, found.indexOf(entry)).filter((other) => other.group === entry.group);
+    assert.deepEqual(above, [], 'the newest entry of its group is the one that has no hash yet');
   }
 });
 

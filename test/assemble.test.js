@@ -59,7 +59,8 @@ const IDS = ['scene-01', 'scene-02', 'scene-03'];
 function planned(t) {
   const dir = initProject({ name: 'spring-launch', cwd: workspace(t), template: 'product-ad' }).dir;
   writeFileSync(join(dir, 'brief.md'), BRIEF);
-  planProject({ dir });
+  // The template seeded a storyboard; the plan this test wants is the one that replaces it.
+  planProject({ dir, overwrite: true });
   return dir;
 }
 
@@ -359,7 +360,7 @@ test('a transition the renderer cannot draw is refused, and the file is left as 
 
 
 test('a project nobody planned is refused, and a directory that is not one is left to readProject', (t) => {
-  const unplanned = initProject({ name: 'spring-launch', cwd: workspace(t), template: 'product-ad' }).dir;
+  const unplanned = initProject({ name: 'spring-launch', cwd: workspace(t) }).dir;
   assert.throws(() => assembleProject({ dir: unplanned }), (error) => {
     assert.ok(error instanceof AssembleError);
     assert.match(error.message, /storyboard\.yaml is not there/);

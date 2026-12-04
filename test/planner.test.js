@@ -68,7 +68,8 @@ const briefOf = (beats) => `# A video\n\n## What this is\n\n${beats.join(' ')}\n
 function planned(t, { template = 'product-ad', brief = BRIEF } = {}) {
   const dir = project(t, template);
   writeFileSync(join(dir, 'brief.md'), brief);
-  return { dir, made: planProject({ dir }) };
+  // A template seeds a storyboard; the plan these tests read is the one that replaces it.
+  return { dir, made: planProject({ dir, overwrite: template !== null }) };
 }
 
 /** The project.yaml the directory holds, with the target replaced. */
@@ -176,7 +177,11 @@ test('the brief init writes is refused, blank or from a template, rather than pl
   assert.equal(existsSync(join(blank, 'storyboard.yaml')), false);
 
   const templated = project(t, 'product-ad');
-  assert.throws(() => planProject({ dir: templated }), /still what init wrote/, 'a template summary is not a brief');
+  assert.throws(
+    () => planProject({ dir: templated, overwrite: true }),
+    /still what init wrote/,
+    'a template summary is not a brief',
+  );
 });
 
 test('a brief without the section the planner reads is refused, and names the section', (t) => {
@@ -305,7 +310,9 @@ function clipspindle(args) {
 }
 
 test('plan names what it wrote, and the file it leaves is one a person can edit', (t) => {
-  const dir = project(t, 'product-ad');
+  // A blank project: the one `plan` drafts into, because a template has already handed over a
+  // storyboard and replacing that is a different run - the one `--overwrite` asks for, below.
+  const dir = project(t);
   writeFileSync(join(dir, 'brief.md'), BRIEF);
 
   const run = clipspindle(['plan', dir]);

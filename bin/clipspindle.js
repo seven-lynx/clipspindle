@@ -11,10 +11,11 @@
 // with faults in it), 2 the command line itself did not make sense. The three are kept apart
 // because a script has to tell "the project says no" from "you typed it wrong".
 
-import { InitError, TEMPLATES, initProject } from '../src/init.js';
+import { InitError, initProject } from '../src/init.js';
 import { PlanError, planProject } from '../src/planner.js';
 import { ProjectError } from '../src/project.js';
 import { render, status } from '../src/status.js';
+import { TEMPLATES } from '../src/templates/index.js';
 import { validate } from '../src/validate.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
@@ -23,7 +24,8 @@ class UsageError extends Error {}
 const USAGE = `Usage: clipspindle <command> [options]
 
 Commands:
-  init <name>         Create a project directory: project.yaml, brief.md and the media directories.
+  init <name>         Create a project: project.yaml, brief.md, the media directories, and a
+                      template's storyboard.yaml.
   plan [dir]          Draft storyboard.yaml from the brief in brief.md. Defaults to this directory.
   validate [dir]      Report what stands between a project and a run. Defaults to this directory.
   status [dir]        Name the project, the setting that won in each layer, and each scene's asset.
@@ -95,7 +97,7 @@ function parseFlags(argv, takes, verb, booleans = []) {
 /** The verbs a caller may name, and what each does with the arguments after it. */
 const COMMANDS = {
   init: {
-    summary: 'Create a project directory: project.yaml, brief.md and the media directories.',
+    summary: 'Create a project: project.yaml, brief.md, the media directories, and a template\'s storyboard.yaml.',
     run(argv) {
       const { flags, positionals } = parseFlags(argv, ['template'], 'init');
       if (flags.help) {

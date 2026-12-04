@@ -1,7 +1,7 @@
 // `init` writes a project's opening state: the one file every later command reads, the brief a
 // person fills in, and the directories the media will live under.
 //
-// Three decisions hold the module together:
+// Four decisions hold the module together:
 //
 //   the target is new        a directory that already holds anything is refused before a byte is
 //                            written, so a half-made project never looks like a made one and a
@@ -9,8 +9,12 @@
 //   the catalog is closed    a template name outside `TEMPLATES` is refused with the list, for the
 //                            reason `VISUAL_TYPES` is closed: a name the tool does not know is not
 //                            a project it can plan
-//   blank is the absence     no template means no `template` key and no `style.visual_direction`,
-//                            not a second file shape to keep in step with the first
+//   blank is the absence     no template means no `template` key, no `style.visual_direction` and no
+//                            `storyboard.yaml`, not a second file shape to keep in step
+//   a template seeds it      a template hands over the storyboard a brief would have been planned
+//                            into: scenes, in order, with the words a person replaces. The first
+//                            thing a project made from one has is something to edit, and `plan
+//                            --overwrite` is the route back to a brief
 //
 // `project.yaml` is written from data through `src/yaml.js`, so what this module writes is the
 // layout `docs/formats.md` demonstrates, and reading it back gives the data it was built from.
@@ -22,7 +26,8 @@ import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
 
 import { SCHEMA_VERSION } from './formats.js';
-import { PROJECT_FILE } from './project.js';
+import { PROJECT_FILE, STORYBOARD_FILE } from './project.js';
+import { TEMPLATES, storyboardFor } from './templates/index.js';
 import { stringify } from './yaml.js';
 
 /** The prose beside the settings: what the video is for, written by a person. */
@@ -44,25 +49,6 @@ export const ASSET_DIRECTORIES = Object.freeze([
   'assets/graphics/brand',
   'edit',
 ]);
-
-/**
- * The starting points `--template` may name.
- *
- * A template is an opinion about three things - how long the video is, how it should look, and
- * what a brief for that kind of video is asking - and nothing else: the file shape is the same
- * with one as without one, so a project made from a template is not a second dialect to read.
- *
- * The catalog lives here because no doc owns one yet; `04-reliability-and-templates` is the
- * segment that gives it a section to answer to, and the second template arrives with it. That is
- * the debt `ASPECT_RATIOS` records, recorded the same way.
- */
-export const TEMPLATES = Object.freeze({
-  'product-ad': Object.freeze({
-    summary: 'A short advertisement: a hook, the feature it promises, a call to action.',
-    style: Object.freeze({ visual_direction: 'bright, clear, product-focused' }),
-    target_duration_seconds: 30,
-  }),
-});
 
 /**
  * Every setting a project starts with, in the order `docs/formats.md` prints them.
@@ -160,18 +146,22 @@ function refuseOccupied(target) {
 /** The fields of `style`, in the order `docs/formats.md` lists them. */
 const STYLE_FIELDS = ['visual_direction', 'caption_theme', 'brand_assets'];
 
+/** The fields of `output`, in the same order the doc lists them. */
+const OUTPUT_FIELDS = ['aspect_ratio', 'resolution', 'fps', 'subtitles'];
+
 /**
- * The style block: a template's opinion replaces the default, and the order stays the doc's.
+ * One block of `project.yaml` settings: a template's opinion replaces the default field by field,
+ * and the order stays the doc's.
  *
  * Without this, a template's key would be appended where the merge put it and the written file
  * would read differently from the example it claims to follow. A field this list does not know yet
- * is kept and printed after the ones it does, so adding a style setting to a template is never a
- * silent drop.
+ * is kept and printed after the ones it does, so adding a setting to a template - `output` for the
+ * feature guide, or a style setting neither template names yet - is never a silent drop.
  */
-function styleData(chosen) {
-  const merged = { ...DEFAULTS.style, ...(chosen?.style ?? {}) };
-  const known = STYLE_FIELDS.filter((key) => key in merged);
-  const added = Object.keys(merged).filter((key) => !STYLE_FIELDS.includes(key));
+function blockData(fields, defaults, chosen) {
+  const merged = { ...defaults, ...(chosen ?? {}) };
+  const known = fields.filter((key) => key in merged);
+  const added = Object.keys(merged).filter((key) => !fields.includes(key));
   return Object.fromEntries([...known, ...added].map((key) => [key, merged[key]]));
 }
 
@@ -185,8 +175,8 @@ function projectData({ title, template }) {
     ...(template === null ? {} : { template }),
     language: DEFAULTS.language,
     target_duration_seconds: chosen?.target_duration_seconds ?? DEFAULTS.target_duration_seconds,
-    output: { ...DEFAULTS.output },
-    style: styleData(chosen),
+    output: blockData(OUTPUT_FIELDS, DEFAULTS.output, chosen?.output),
+    style: blockData(STYLE_FIELDS, DEFAULTS.style, chosen?.style),
     generation: { ...DEFAULTS.generation },
     review: { ...DEFAULTS.review },
   };
@@ -227,7 +217,9 @@ function briefText({ title, template }) {
  *
  * Returns `{ dir, title, template, files, directories }` - the absolute directory, the title it
  * derived, the template it used or `null`, and what it wrote, project-relative, so a caller prints
- * the run rather than describing it.
+ * the run rather than describing it. `files` is in the order `docs/formats.md` lists the tree, and
+ * carries `storyboard.yaml` only when the template seeded one: a blank project has no storyboard,
+ * because there is nothing yet that anyone said about its scenes.
  *
  * `cwd` is required because the engine resolves nothing against a working directory of its own: a
  * caller that cannot say where the project goes has nothing to create.
@@ -251,13 +243,23 @@ export function initProject({ name, cwd, template = null } = {}) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, PROJECT_FILE), stringify(projectData({ title, template })));
   writeFileSync(join(dir, BRIEF_FILE), briefText({ title, template }));
+
+  // The storyboard goes last, so a written file is never half a project: the settings and the brief
+  // it answers to are already on disk by the time the scenes arrive.
+  const files = [PROJECT_FILE, BRIEF_FILE];
+  const storyboard = storyboardFor({ title, template });
+  if (storyboard !== null) {
+    writeFileSync(join(dir, STORYBOARD_FILE), stringify(storyboard));
+    files.push(STORYBOARD_FILE);
+  }
+
   for (const relative of ASSET_DIRECTORIES) mkdirSync(join(dir, relative), { recursive: true });
 
   return {
     dir,
     title,
     template,
-    files: [PROJECT_FILE, BRIEF_FILE],
+    files,
     directories: [...ASSET_DIRECTORIES],
   };
 }

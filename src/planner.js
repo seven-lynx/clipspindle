@@ -35,9 +35,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { BRIEF_FILE, DEFAULTS, TEMPLATES } from './init.js';
+import { BRIEF_FILE, DEFAULTS } from './init.js';
 import { STORYBOARD_FILE, readProject } from './project.js';
 import { draftStoryboard, sceneId, writeStoryboard } from './storyboard.js';
+import { TEMPLATES } from './templates/index.js';
 
 /** The one section the planner reads. The other two are context, and become no scene. */
 export const BRIEF_SECTION = 'What this is';

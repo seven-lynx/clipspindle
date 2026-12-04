@@ -59,9 +59,11 @@ function put(dir, rel, text) {
   writeFileSync(path, text);
 }
 
-/** A project made by `init`: the one the tool writes itself, with no storyboard yet. */
-const clean = (t) =>
-  initProject({ name: 'spring-launch', cwd: workspace(t), template: 'product-ad' }).dir;
+/**
+ * A project made by `init` with no template: the two files the tool writes itself, and no
+ * storyboard yet - the state a brief is planned from, which is what "0 scenes" below reports on.
+ */
+const clean = (t) => initProject({ name: 'spring-launch', cwd: workspace(t) }).dir;
 
 /**
  * The worked examples written into a temporary directory, with media really on disk.
@@ -96,13 +98,13 @@ test('the report names the project, its title, and every setting with the layer 
 
   const lines = out.stdout.trimEnd().split('\n');
   assert.equal(lines[0], 'spring-launch  "Spring launch"', 'the directory and the title it carries');
-  assert.equal(lines[1], 'schema_version 1, template "product-ad"');
+  assert.equal(lines[1], 'schema_version 1', 'a project with no template says so by saying nothing');
   assert.ok(lines.includes('settings'), 'the settings are a section of their own');
   assert.ok(lines.includes('scenes'));
   assert.equal(lines.at(-1), '0 scenes, no media named yet', 'a project with no storyboard says so');
 
   assert.match(out.stdout, /^ {2}output\.aspect_ratio +"9:16" {2,}project$/m, 'the value and the layer');
-  assert.match(out.stdout, /^ {2}style\.visual_direction +"bright, clear, product-focused" +project$/m);
+  assert.match(out.stdout, /^ {2}style\.caption_theme +"brand-default" +project$/m);
   assert.doesNotMatch(out.stdout, /[ \t]+$/m, 'no line trails a space');
 });
 

@@ -63,7 +63,8 @@ const BRIEF = ['# Spring feature launch', '', '## What this is', '', BEATS.join(
 function planned(t, { template = 'product-ad', profile = null } = {}) {
   const dir = initProject({ name: 'spring-launch', cwd: workspace(t), template }).dir;
   writeFileSync(join(dir, 'brief.md'), BRIEF);
-  planProject({ dir });
+  // A template seeds a storyboard; the plan this test wants is the one that replaces it.
+  planProject({ dir, overwrite: template !== null });
 
   if (profile !== null) {
     const file = join(dir, 'project.yaml');

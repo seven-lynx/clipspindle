@@ -1,13 +1,13 @@
 # Changelog
 
-Every commit lands here, in the same commit, newest first: what changed, what proves it, and the
-commit it landed as. A commit that adds a module the command line does not dispatch yet says
-"Engine only" rather than implying a command that does not exist.
+Every commit lands here, in the same commit, newest first within its group: what changed, what
+proves it, and the commit it landed as. A commit that adds a module the command line does not
+dispatch yet says "Engine only" rather than implying a command that does not exist.
 
 The hash column reads `pending` until the commit exists, because a hash cannot be written before
-there is one. The next commit that touches this file fills it in, and a filled-in hash has to name
-a commit whose subject says what its entry says - that agreement is what keeps this history honest
-rather than merely tidy.
+there is one. One entry waits at a time, at the top of its group. The next commit that touches this
+file fills it in, and a filled-in hash has to name a commit whose subject says what its entry says -
+that agreement is what keeps this history honest rather than merely tidy.
 
 Nothing is tagged yet: `package.json` stays at `0.0.0` until the first release, and that release
 promotes the heading below to a version and a date.
@@ -16,13 +16,22 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Add a changelog and backfill every commit — `CHANGELOG.md` records
+- **611a4e1** · 2026-12-03 · Add a changelog and backfill every commit — `CHANGELOG.md` records
   every commit that landed before it, newest first and grouped by the phase each one served: what
   changed, which files carry it, and the test that proves it. `test/changelog.test.js` reads the
   file as a tracked file and holds it to its own shape, so an entry cannot lose its hash, its
   proof or the house line length without the gate saying so. Proved by `test/changelog.test.js`.
 
 ### 4. Reliability and templates
+
+- **pending** · 2026-12-03 · Add a product-ad and a feature-guide template — the catalog is
+  `src/templates/index.js` now: two frozen templates, each with its summary, style, output and
+  beats, and `storyboardFor` gives every beat its `scene-01` id and a `placeholder` visual.
+  `init` writes `storyboard.yaml` too, so a project starts with its scenes and its `TODO:` words
+  in place (`src/init.js`), and `blockData` replaces `output` the way it replaced `style`.
+  `docs/formats.md` gives the catalog the section it was owed. `test/changelog.test.js` now
+  measures "newest" inside an entry's group, because `Cross-cutting` is pinned above the phases
+  and no phase entry could ever be the first line of the file. Proved by `test/templates.test.js`.
 
 - **b85b73d** · 2026-12-03 · Add job cancellation, logs, retries and resource profiles —
   `src/jobs/cancel.js` leaves a cancel request beside the job (`requestCancel`, `cancelRequested`,
