@@ -6,10 +6,11 @@
 // `generation.video_backend` saying `mock` the way `test/gui.test.js` says it: a test has no GPU.
 // Each verb is then compared with the engine function the interface's route answers with - `status`
 // for `GET /api/project`, `readJob` and `readLog` for `GET /api/job`, `runJob` under the selector's
-// backend for `POST /api/job`, `assembleProject`, `timelineOf` - on a second identical project when
-// the verb writes, and on the same one when it only reads, so "the same behaviour" is shown rather
-// than asserted. Nothing here needs ffmpeg: the two verbs that render are held to the refusal a
-// machine without a program gets, which is what proves they reached the engine.
+// backend for `POST /api/job`, `assembleProject`, `timelineOf`, `readVariants` - on a second
+// identical project when the verb writes, and on the same one when it only reads, so "the same
+// behaviour" is shown rather than asserted. Nothing here needs ffmpeg: the two verbs that render
+// are held to the refusal a machine without a program gets, which is what proves they reached the
+// engine.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -26,6 +27,7 @@ import { readLog } from '../src/logs.js';
 import { readProject } from '../src/project.js';
 import { status } from '../src/status.js';
 import { timelineOf } from '../src/timeline.js';
+import { VARIANTS_FILE, readVariants, recordVariant } from '../src/variants.js';
 
 const BIN = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
 
@@ -40,6 +42,7 @@ const VERBS = [
   'cancel',
   'assemble',
   'timeline',
+  'variant',
   'preview',
   'export',
 ];
@@ -213,6 +216,46 @@ test('timeline --scenes is the order and the times a script asked for', (t) => {
   const read = clipspindle(['timeline'], dir);
   assert.equal(read.status, 0, read.stderr);
   assert.match(read.stdout, /^  1  scene-03  0s  /m);
+});
+
+test('variant reads the alternates the project holds, and the engine holds the same ones', (t) => {
+  const dir = planned(t);
+
+  // No file is the state `readVariants` reports rather than a fault, so the verb says so and exits 0.
+  const none = clipspindle(['variant'], dir);
+  assert.equal(none.status, 0, none.stderr);
+  assert.equal(
+    none.stdout.trim(),
+    'edit/variants.yaml: no variant yet - a project records one when it wants a second reading of a scene',
+  );
+
+  // The alternates are the engine's: two entries in one file, so a second hook costs an entry rather
+  // than a second project.
+  recordVariant({ dir, name: 'alt-hook', patch: { hook: { narration: 'Meet a calmer inbox, in one place.' } } });
+  recordVariant({ dir, name: 'alt-cta', patch: { 'call-to-action': { on_screen_text: 'Start free' } } });
+
+  const read = clipspindle(['variant'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^edit\/variants\.yaml: 2 variants$/m);
+  assert.match(read.stdout, /^  alt-hook  hook$/m);
+  assert.match(read.stdout, /^  alt-cta   call-to-action$/m, 'the names are padded to one column to type from');
+
+  // One report, printed two ways - the reason `status --json` is held to `status()`.
+  const report = clipspindle(['variant', '--json'], dir);
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(JSON.parse(report.stdout), readVariants({ dir }), 'variant is the report the engine makes');
+
+  // A file the engine will not read is the project saying no: `VariantsError` in `REFUSALS` is what
+  // makes the exit code 1 and the sentence the engine's rather than a stack trace.
+  writeFileSync(join(dir, VARIANTS_FILE), 'variants: not-a-block\n');
+  const broken = clipspindle(['variant'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /edit\/variants\.yaml: variants is not a block - each variant is a name under it/);
+
+  // A directory that is not a project refuses the same way, and names the file it lacks.
+  const outside = clipspindle(['variant'], workspace(t));
+  assert.equal(outside.status, 1);
+  assert.match(outside.stderr, /no project\.yaml$/m);
 });
 
 test('job prints the record and the log, and cancel asks a run to stop', (t) => {

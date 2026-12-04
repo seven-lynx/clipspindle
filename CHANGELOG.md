@@ -16,7 +16,7 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Give the merge commit its entry — `gate --merge` landed the slice as a
+- **9a30133** · 2026-12-04 · Give the merge commit its entry — `gate --merge` landed the slice as a
   merge commit, and the changelog check counts every commit, including one the forge makes: that is
   the only kind no turn can write into, because it does not exist until it is made. This entry
   records `8cdc72c` beside the six it carries and stamps the last of them, so `main` passes the gate
@@ -328,6 +328,18 @@ promotes the heading below to a version and a date.
   `test/gui.test.js` and `test/backend-select.test.js`.
 
 ### 4. Reliability and templates
+
+- **pending** · 2026-12-04 · Read the variants a project holds — `variant [dir]` is the first
+  command to reach `src/variants.js`, which has held variation mode since `1257e3e` and said in
+  its own header that the CLI is one caller of it: `readVariants` prints `edit/variants.yaml`
+  with one row per variant and the targets it names, and a project that has recorded none says
+  so and exits 0, because the engine calls that a state rather than a fault. `--json` prints the
+  engine's report unchanged. `VariantsError` joins `REFUSALS` in `bin/clipspindle.js`, so a file
+  the YAML subset will not read exits 1 with the engine's sentence instead of a stack trace.
+  README's command table gains the row and its project tree names the file, which
+  `test/package.test.js` already holds to the usage block in both directions. `planVariant` and
+  `recordVariant` are still engine-only: the flags that reach them are the next two steps.
+  Proved by `test/cli.test.js`.
 
 - **1257e3e** · 2026-12-03 · Add variation mode and reusable brand settings — `src/brand.js` holds a
   kit as one file per name under `brands/`: `writeBrandKit`, `readBrandKit` and `listBrandKits`

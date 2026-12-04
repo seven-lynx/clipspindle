@@ -5,9 +5,9 @@
 // `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status`,
 // `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
 // `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
-// `writeTimeline`, `preview` onto `previewProject`, `export` onto `exportProject` - so this file
-// stays short on purpose. The engine is the product, `gui/` is a second caller of it, and neither
-// one is a second pipeline.
+// `writeTimeline`, `variant` onto `readVariants`, `preview` onto `previewProject`, `export` onto
+// `exportProject` - so this file stays short on purpose. The engine is the product, `gui/` is a
+// second caller of it, and neither one is a second pipeline.
 //
 // The verb table is the interface's twin. `gui/server.js` answers the same actions over HTTP -
 // project, job, run, cancel, timeline read and write, preview - and each row here reaches the
@@ -48,6 +48,7 @@ import { render, status } from '../src/status.js';
 import { TEMPLATES } from '../src/templates/index.js';
 import { TimelineError, timelineOf, writeTimeline } from '../src/timeline.js';
 import { validate } from '../src/validate.js';
+import { VariantsError, readVariants } from '../src/variants.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
 class UsageError extends Error {}
@@ -65,6 +66,7 @@ Commands:
   cancel [dir]        Ask a running job to stop at its next step.
   assemble [dir]      Build edit/rough-cut.yaml from the scenes that have an asset.
   timeline [dir]      Read the cut in film order, or rewrite it with --scenes.
+  variant [dir]       Read the alternates edit/variants.yaml holds, one line each.
   preview [dir]       Render the cut at preview size, to edit/preview.mp4.
   export [dir]        Render a delivery version of the cut, into exports/.
 
@@ -78,8 +80,8 @@ Options:
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
-  --json              plan, validate, status, generate, job, assemble, timeline, preview,
-                      export: print the report as data rather than as text.
+  --json              plan, validate, status, generate, job, assemble, timeline, variant,
+                      preview, export: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -224,6 +226,30 @@ function timelineRows(timeline) {
     ...(timeline.unplaced.length === 0
       ? []
       : [`  ${line('unplaced', `${timeline.unplaced.join(', ')} - assemble places a scene whose asset is there`)}`]),
+  ];
+}
+
+/**
+ * The alternates a project holds, as a person reads them: the file, and a row per variant naming the
+ * targets it changes.
+ *
+ * A project with no variants file prints the state rather than a heading over nothing, because
+ * `readVariants` reports that as a state and not a fault. The names are padded because a variant is a
+ * word a person types back into a flag, and a column of them is the list to type from.
+ */
+function variantRows(report) {
+  const names = Object.keys(report.variants);
+
+  if (names.length === 0) {
+    return [`${report.relative}: no variant yet - a project records one when it wants a second reading of a scene`];
+  }
+
+  const count = names.length === 1 ? 'variant' : 'variants';
+  const width = names.reduce((widest, name) => Math.max(widest, name.length), 0);
+
+  return [
+    `${report.relative}: ${names.length} ${count}`,
+    ...names.map((name) => `  ${name.padEnd(width)}  ${Object.keys(report.variants[name]).join(', ')}`),
   ];
 }
 
@@ -562,6 +588,32 @@ const COMMANDS = {
       return 0;
     },
   },
+  variant: {
+    summary: 'Read the alternates edit/variants.yaml holds, one line each.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'variant', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('variant takes at most one directory: the project whose alternates are read');
+      }
+
+      // The read is the whole verb so far, and it is the engine's: `readVariants` decides what a
+      // variant is, which targets it names and what a project with no file means, so this row adds
+      // nothing but the two ways of printing one report.
+      const report = readVariants({ dir: positionals[0] ?? process.cwd() });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return 0;
+      }
+
+      process.stdout.write(`${variantRows(report).join('\n')}\n`);
+      return 0;
+    },
+  },
   preview: {
     summary: 'Render the cut at preview size, to edit/preview.mp4.',
     async run(argv) {
@@ -650,6 +702,7 @@ const REFUSALS = [
   ProjectError,
   RenderError,
   TimelineError,
+  VariantsError,
 ];
 
 /** Run one command line, returning the exit code rather than throwing at the caller. */
