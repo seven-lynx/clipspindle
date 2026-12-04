@@ -2,7 +2,7 @@
   "name": "clipspindle",
   "version": "0.0.0",
   "private": true,
-  "description": "ClipSpindle",
+  "description": "Local-first video production: a brief and a set of assets become an editable storyboard, a rough cut and an export, through one engine, a CLI and a local page.",
   "type": "module",
   "bin": {
     "clipspindle": "bin/clipspindle.js"
@@ -13,5 +13,5 @@
   "engines": {
     "node": ">=22"
   },
-  "license": "MIT"
+  "license": "AGPL-3.0-only"
 }

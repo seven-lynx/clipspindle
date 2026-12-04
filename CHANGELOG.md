@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Document the aspect ratios the validator enforces — `docs/formats.md`
+- **pending** · 2026-12-03 · Say what the project is, and licence it as AGPL-3.0 — `README.md` stops
+  being a five-line note and becomes the page a stranger reads first: what the product is, what a
+  project is on disk, the requirements, a quickstart that was run before it was written (a template
+  project renders a thirty-second `edit/preview.mp4` with no model and no media), the eleven verbs,
+  the page, and the two gaps that are still debts. `LICENSE` is AGPL-3.0 verbatim, taken from the
+  licence's own source rather than retyped; `package.json` states `AGPL-3.0-only` in place of `MIT`
+  and carries the one-line description the repository's About repeats, because a tool that may be
+  sold or hosted wants terms a hosted fork has to answer to. `test/package.test.js` gains six tests
+  that read the pair from both sides - the verbs in `bin/clipspindle.js`'s usage block against the
+  README's table, the Node version and the no-dependency claim against `package.json`, the doc the
+  README names against the tree, the licence id against `LICENSE`'s title, and no local-only path
+  in a tracked page - so a front page that drifts from the command line fails the gate rather than
+  the reader. Proved by `test/package.test.js`.
+
+- **f435618** · 2026-12-03 · Document the aspect ratios the validator enforces — `docs/formats.md`
   gains `## Aspect ratios`: the six shapes `ASPECT_RATIOS` holds, in the module's order, with where
   the list is enforced (`output.aspect_ratio`) and the rule that a render fits the largest
   even-pixel frame of the shape inside `output.resolution` instead of cropping to another.

@@ -1,17 +1,144 @@
 # ClipSpindle
 
-ClipSpindle is a local-first tool for turning a brief and a collection of assets into a reviewable, editable video project. It coordinates planning, media generation, assembly, and export through a CLI first, and a local page over the same engine for the storyboard, the job and the cut - so a script can drive a whole project and a person can watch one.
+ClipSpindle is a local-first tool for turning a brief and a collection of assets into a reviewable,
+editable video project. It coordinates planning, media generation, assembly and export behind one
+engine, and gives that engine two callers: a command line, so a script can drive a whole project
+from a brief to a delivery, and a local page, so a person can watch one.
 
-It should support different kinds of videos—ads, product guides, tutorials, and social clips—without requiring every visual to come from an AI model. A scene might use generated video, an image, a screen recording, existing footage, or a simple title card.
+It is built for the short, repeated videos - ads, product guides, tutorials, social clips - and a
+scene does not have to come from a model. It can be generated video or an image, a screen recording,
+footage that already exists, or a title card the tool draws.
 
-**Core idea:** ClipSpindle manages the production workflow; generation models are replaceable components within that workflow.
+**Core idea:** ClipSpindle manages the production workflow; generation models are replaceable
+components within it.
+
+## What a project is
+
+A project is a directory of text, plus the media the text names - not a rendered video with a
+project hidden inside it. That is what gets edited, diffed, reviewed and resumed from.
+
+```text
+spring-launch/
+  project.yaml      settings: title, template, length, output shape, generation, review
+  brief.md          what the video is for, in prose, written by a person
+  storyboard.yaml   the scenes in order: the words, the timing, exactly one visual each
+  assets/           source/, generated/, audio/, graphics/ - media, by project-relative path
+  edit/             rough-cut.yaml, the edit decisions, kept apart from the storyboard
+  exports/ jobs/ logs/   written by the steps that fill them, not promised in advance
+```
+
+`docs/formats.md` is the contract for all of that: the schema version, the files a person writes,
+the visual types and asset states the validator enforces, the closed list of aspect ratios, the
+record a job leaves, and the YAML subset the reader accepts.
+
+## Requirements
+
+- Node 22 or newer. ClipSpindle is ESM and has no runtime dependencies.
+- `ffmpeg` on `PATH` for `preview` and `export`, which is where the frames are drawn.
+- Nothing else, and nothing leaves the machine: the page binds `127.0.0.1` and the tool opens no
+  connection of its own.
+
+## Get it
+
+```powershell
+git clone https://github.com/seven-lynx/clipspindle.git
+cd clipspindle
+node bin/clipspindle.js --help
+```
+
+`npm link` puts `clipspindle` on the `PATH` if you would rather type that than a path into `bin/`.
+
+## Quickstart
+
+A template is the fastest way to see the whole loop, because its storyboard is already written:
+
+```powershell
+node bin/clipspindle.js init spring-launch --template product-ad
+node bin/clipspindle.js status spring-launch
+node bin/clipspindle.js validate spring-launch
+node bin/clipspindle.js assemble spring-launch
+node bin/clipspindle.js preview spring-launch
+```
+
+`validate` answers `nothing to report`, `assemble` writes `edit/rough-cut.yaml` with the four scenes
+in order, and `preview` renders thirty seconds to `edit/preview.mp4` - a real film of the template's
+placeholder scenes, with no model and no imported media involved. `export spring-launch --format
+vertical` writes `exports/vertical.mp4` and the record beside it.
+
+The scenes a template writes say `TODO:` where its opinion ends and yours begins. To plan from your
+own words instead, fill in `brief.md` (`## What this is` is the one section `plan` reads) and then:
+
+```powershell
+node bin/clipspindle.js plan spring-launch --overwrite
+node bin/clipspindle.js generate spring-launch
+node bin/clipspindle.js job spring-launch
+```
+
+One sentence of the brief becomes one scene and the target length is shared out between them;
+`generate` fills the scenes a job still owes, writing down the backend and the model that produced
+each file, so `status` can say later what is ready and what has moved on. `job` reads the record the
+run left: one line per step, and every step it did not reach.
+
+## Commands
+
+Every action has a command, and each one is a thin verb over the engine in `src/`:
+
+| Command | What it does |
+|---|---|
+| `init <name>` | Create a project: `project.yaml`, `brief.md`, the media directories, a template's storyboard. |
+| `plan [dir]` | Draft `storyboard.yaml` from the brief in `brief.md`. |
+| `validate [dir]` | Report what stands between a project and a run. |
+| `status [dir]` | Name the project, the setting that won in each layer, and each scene's asset. |
+| `generate [dir]` | Fill the scenes a job still owes, recording what produced each asset. |
+| `job [dir]` | Read a job's record and log: its state, its steps and what it tried. |
+| `cancel [dir]` | Ask a running job to stop at its next step. |
+| `assemble [dir]` | Build `edit/rough-cut.yaml` from the scenes that have an asset. |
+| `timeline [dir]` | Read the cut in film order, or rewrite it with `--scenes`. |
+| `preview [dir]` | Render the cut at preview size, to `edit/preview.mp4`. |
+| `export [dir]` | Render a delivery version of the cut, into `exports/`. |
+
+`--json` prints any report as data rather than as text, which is what a script wants. The exit codes
+keep "it did it" (`0`) apart from "the project says no" (`1`) and "you typed it wrong" (`2`), so a
+script never has to read a sentence to find out which happened.
+
+## The page
+
+```powershell
+node gui/server.js spring-launch
+```
+
+That serves the storyboard, the settings, the job and its log, the cut as a timeline you can reorder
+and re-time, and a preview - over the same functions the command line calls, so the page is a second
+caller of the engine rather than a second pipeline. The file it writes is the film the CLI previews
+and exports. `--port <n>` picks a port; without one it asks for a free one and prints the URL.
 
 ## Status
 
-Early. Every action the page offers has a command: `clipspindle init`, `plan`, `validate`, `status`, `generate`, `job`, `cancel`, `assemble`, `timeline`, `preview`, and `export`, each a thin verb over the engine in `src/`. `node gui/server.js <project-dir>` serves the page on the loopback over the same functions. Node 22 or newer, no runtime dependencies.
+Early, and specific about it: nothing is released, `package.json` stays at `0.0.0` until a first
+release, and two gaps are worth knowing before you start.
+
+- `generate` runs the backend `project.yaml` names. `mock` writes a deterministic placeholder per
+  scene, which proves the pipeline without a GPU; `local` runs a program on this machine, and no
+  project field names that program or its weights yet - so a `local` run from the command line
+  reports what the machine is missing instead of guessing at it.
+- `preview` and `export` need playable media: imported footage, a finished local generation, or a
+  drawn title card. A `mock` asset is a placeholder ffmpeg refuses - it proves the orchestration,
+  not the picture.
 
 ## Test
 
 ```powershell
 npm test
 ```
+
+The suite reads tracked files only, so a clone has everything the gate needs and CI needs nothing
+local.
+
+## Licence
+
+AGPL-3.0-only: use it, change it, sell it, host it. Section 13 adds one obligation - a modified
+version offered to other people over a network has to offer them its source too. A hosted
+ClipSpindle is something the author intends to build, and this keeps those terms in the code rather
+than in a policy. Other terms can be arranged with the copyright holder.
+
+Copyright (C) 2026 seven-lynx.
