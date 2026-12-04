@@ -16,7 +16,29 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Report what this machine is missing — `validate` asks the other
+- **pending** · 2026-12-04 · Stamp the validate entry, and record the proof the run makes —
+  `CHANGELOG.md` gains the entry for the commit that proved `generate` fills a scene from the pair
+  `project.yaml` states, and fills in the hash the turn before it had to leave open - `b8f21c9`,
+  whose subject that entry already repeated. One hash still reads `pending`, because a hash cannot
+  be written before the commit that answers to it exists, and that commit is this one. Proved by
+  `test/changelog.test.js`.
+- **6440f7e** · 2026-12-04 · Fill a scene from a program — the proof the slice exists for, and the
+  one a staged backend cannot stand in for: `generate` fills a scene from a program with nothing
+  but `project.yaml` saying which. `test/generate.test.js` builds a project the tool made, names
+  `generation.local` inside it - a model file of a few bytes, and `process.execPath` running a
+  stub the test writes at `scripts/stub.mjs` - and calls the two functions the command line calls,
+  `backendFor` and `runJob`, handing them no model and no program of their own. Both scenes end
+  `ready` at `assets/generated/`, the record's steps name `backend: local` with the project's own
+  `wan-2.1-1.3b`, and the bytes the program wrote carry that name too, so the fixture shows the
+  pair travelling from the file to the program rather than being asserted at the seam it passes.
+  The second test is the other half of the same promise: a stub that writes one line to stderr and
+  exits 3 leaves the scene `failed` with the last line the program said as the reason, no asset
+  and no partial file, which is a refusal a person can act on rather than a number nobody can. The
+  stub is `.mjs` because a project with no `package.json` reads `.js` as CommonJS, and the runtime
+  is the installed Node rather than a script with a shebang, so one fixture runs on Windows and on
+  Linux with no shell. Proved by `test/generate.test.js`.
+
+- **b8f21c9** · 2026-12-04 · Report what this machine is missing — `validate` asks the other
   question a run would stop on: whether this machine can run what the project states. A `local`
   project is reported with `generation-model-missing` when `generation.local.model.file` names a
   path that is not a file, and `generation-runtime-unknown` when
