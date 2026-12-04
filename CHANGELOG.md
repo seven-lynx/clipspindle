@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Say what the doc states — five headers stopped calling a debt the doc
+- **pending** · 2026-12-04 · Keep only the debts that are debts — the three headers that cited a
+  paid debt as the precedent for one still owed now name the section each waits for instead.
+  `src/profiles.js` drops `JOB_DIRECTORY` and waits for `## Profiles`: the three names, the
+  settings each one is a bundle of, and the lock file a run leaves in `jobs/`. `src/render.js`
+  waits for `## Preview and render`: the preview path, the program a render calls and the argv
+  it builds, and the delivery record a finished export writes. `src/export.js` waits for
+  `## Exports`: the record beside the file, and the caption file whose absence is stated rather
+  than filled in. `src/overlays.js` and `src/brand.js` keep their pointer to `TRANSITIONS`,
+  because that debt is still open. `test/formats.test.js` grows `PAID` by the three entries and
+  gives the column its truer name - the section its header answers to, paid or still owed - so
+  a retired citation fails the suite. Comment text only: no behaviour changes. Proved by
+  `test/formats.test.js` and `test/package.test.js`.
+
+
+- **5f81f97** · 2026-12-04 · Say what the doc states — five headers stopped calling a debt the doc
   has paid, and kept the ones that are still debts. `src/project.js` no longer says
   `docs/formats.md` "names no list" of aspect ratios: `## Aspect ratios` carries the same six in the
   order `ASPECT_RATIOS` holds them, and `test/formats.test.js` holds the two copies against each

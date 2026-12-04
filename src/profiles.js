@@ -2,9 +2,10 @@
 // `project.yaml`, given a behaviour instead of a name.
 //
 // `docs/formats.md` states the settings - `profile`, `max_parallel_jobs`, `unload_model_after_job` -
-// and again promises that a `queued` scene is "waiting for the resources the profile allows". No doc
-// owns the list of profiles or the lock file below, so both are recorded here as debt, the way
-// `JOB_DIRECTORY` in `src/jobs.js` records the shape of `jobs/`.
+// and again promises that a `queued` scene is "waiting for the resources the profile allows". No
+// section owns the list of profiles or the lock file below yet, so both are recorded here as debt:
+// `## Profiles` is what this module waits for, and it owes three things - the three names, the
+// settings each one is a bundle of, and the lock file a run leaves in `jobs/`.
 //
 // Five decisions hold the module together:
 //

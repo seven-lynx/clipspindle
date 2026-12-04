@@ -31,9 +31,10 @@
 //                            export from an earlier run is left where it is, because comparing the
 //                            next attempt against it is the point of exporting again.
 //
-// No doc owns a preview path, the renderer's argv or a delivery record yet: the export-preset step is
-// what will give them sections to answer to. Until then the files below are a recorded debt, the way
-// `TRANSITIONS` in `src/assemble.js` and `JOB_DIRECTORY` in `src/jobs.js` record their own.
+// No section owns a preview path, the renderer's argv or a delivery record yet, so the files below are
+// a debt recorded here: `## Preview and render` is what this module waits for, and it owes three
+// things - the preview path, the program a render calls and the argv it builds, and the delivery
+// record a finished export writes.
 //
 // This module reads no flag and no `process.argv`. The caller names the project directory and the
 // program; the CLI is one caller of it, and a future GUI is a second caller rather than a second

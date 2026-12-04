@@ -24,8 +24,9 @@
 // `exports/` is created here, by the step that writes into it, for the reason `src/init.js` gives for
 // leaving it out: an empty directory nothing reads yet is a promise the tool cannot keep.
 //
-// No doc owns an export record or a caption file yet, so both are recorded as debt here, the way
-// `JOB_DIRECTORY` in `src/jobs.js` records the shape of `jobs/`.
+// No section owns an export record or a caption file yet, so both are recorded as debt here:
+// `## Exports` is what this module waits for, and it owes two things - the record beside the file,
+// and the caption file whose absence is stated rather than filled in.
 //
 // This module reads no flag and no `process.argv`. The caller names the project directory and the
 // program; the CLI is one caller of it, and a future GUI is a second caller rather than a second

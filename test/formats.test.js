@@ -99,23 +99,28 @@ test('the doc and the module name the same backends', () => {
   assert.deepEqual(tableNames(section('Backends')), [...BACKEND_NAMES]);
 });
 
-// A header that calls the doc silent about what the doc now states is the one claim this suite cannot
-// otherwise see: every list passes, and a reader believes the comment rather than the table. Each
-// entry is the module, the doc text that closed its debt, and the wording it used while the debt was
-// open. The file is read as bytes rather than imported, because what is pinned is the prose.
+// A header that calls the doc silent about what the doc now states - or names a paid debt as the
+// precedent for one it still owes - is the one claim this suite cannot otherwise see: every list
+// passes, and a reader believes the comment rather than the table. Each entry is the module, the text
+// its header answers to - the doc text that closed its debt, or the section it names as still owed -
+// and the wording it used while the debt was open. The file is read as bytes rather than imported,
+// because what is pinned is the prose.
 const PAID = [
   ['src/project.js', '## Aspect ratios', /names no list/],
   ['src/jobs.js', `## ${RECORD}`, /works no example of the record/],
   ['src/backends/local.js', '## Backends', /no field for a model/],
   ['src/logs.js', 'logs/', /JOB_DIRECTORY/],
   ['src/assemble.js', 'rough-cut', /names no list|the YAML subset header/],
+  ['src/profiles.js', '## Profiles', /JOB_DIRECTORY/],
+  ['src/render.js', '## Preview and render', /JOB_DIRECTORY/],
+  ['src/export.js', '## Exports', /JOB_DIRECTORY/],
 ];
 
 test('no header calls a debt the doc has taken on', () => {
   for (const [file, carried, retired] of PAID) {
     const text = read(file);
     assert.doesNotMatch(text, retired, `${file} no longer says the doc names nothing`);
-    assert.ok(text.includes(carried), `${file} names "${carried}", the doc text that closed its debt`);
+    assert.ok(text.includes(carried), `${file} names "${carried}", the section its header answers to`);
     assert.doesNotMatch(text, /the same debt/, `${file} borrows no paid debt as a precedent`);
   }
 });
