@@ -24,7 +24,7 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-03 · Add variation mode and reusable brand settings — `src/brand.js` holds a
+- **1257e3e** · 2026-12-03 · Add variation mode and reusable brand settings — `src/brand.js` holds a
   kit as one file per name under `brands/`: `writeBrandKit`, `readBrandKit` and `listBrandKits`
   round-trip `colors`, `logo`, `fonts` and `end_card`, and `applyBrand` draws one by name at any
   frame, reporting a colour that is not `#rrggbb`, a logo or font that is not on disk, and a card

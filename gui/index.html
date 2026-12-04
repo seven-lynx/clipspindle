@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ClipSpindle</title>
+    <style>
+      /* Design tokens. Every colour, radius and gap below is one of these: a hex or a pixel value in
+         a component rule would be a second source for a decision this block already made. */
+      :root {
+        --ink: #14181f;
+        --ink-soft: #5a6473;
+        --line: #d9dfe8;
+        --page: #f4f6f9;
+        --panel: #ffffff;
+        --accent: #2f6df6;
+        --accent-ink: #ffffff;
+        --danger: #b4362b;
+        --unset: #8b95a3;
+        --radius: 10px;
+        --step: 8px;
+        --reading: 68ch;
+        --font: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      }
+
+      * { box-sizing: border-box; }
+
+      body {
+        margin: 0;
+        padding: calc(var(--step) * 3);
+        background: var(--page);
+        color: var(--ink);
+        font: 15px/1.55 var(--font);
+      }
+
+      header { max-width: var(--reading); margin-bottom: calc(var(--step) * 3); }
+      h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+
+      h2 {
+        margin: 0 0 var(--step);
+        font-size: 15px;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--ink-soft);
+      }
+
+      h3 {
+        margin: calc(var(--step) * 3) 0 var(--step);
+        font-size: 13px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--ink-soft);
+      }
+
+      main {
+        display: grid;
+        gap: calc(var(--step) * 3);
+        grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr);
+        align-items: start;
+      }
+
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: calc(var(--step) * 3);
+        min-width: 0;
+      }
+
+      .name { margin: 0; font-size: 19px; font-weight: 600; }
+      .path { margin: 2px 0 0; font-family: var(--mono); font-size: 12px; word-break: break-all; }
+      .summary { margin: calc(var(--step) * 2) 0 0; }
+
+      .muted { color: var(--ink-soft); }
+      td.unset { color: var(--unset); font-style: italic; }
+
+      table { width: 100%; border-collapse: collapse; font-size: 13px; }
+      th {
+        text-align: left;
+        font-weight: 600;
+        color: var(--ink-soft);
+        border-bottom: 1px solid var(--line);
+        padding: 6px 8px 6px 0;
+      }
+      td {
+        border-bottom: 1px solid var(--line);
+        padding: 6px 8px 6px 0;
+        vertical-align: top;
+        word-break: break-word;
+      }
+      tbody tr:last-child td { border-bottom: none; }
+
+      .controls { display: flex; flex-wrap: wrap; gap: var(--step); align-items: center; }
+      label { font-size: 13px; color: var(--ink-soft); }
+
+      input {
+        flex: 1 1 10ch;
+        min-width: 8ch;
+        padding: 7px 9px;
+        border: 1px solid var(--line);
+        border-radius: calc(var(--radius) / 2);
+        font: 13px/1.4 var(--mono);
+        color: var(--ink);
+        background: var(--panel);
+      }
+
+      input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+      button {
+        padding: 7px 14px;
+        border: 1px solid var(--accent);
+        border-radius: calc(var(--radius) / 2);
+        background: var(--accent);
+        color: var(--accent-ink);
+        font: 600 13px var(--font);
+        cursor: pointer;
+      }
+
+      button:disabled { cursor: not-allowed; opacity: 0.55; }
+      button.quiet { background: transparent; color: var(--accent); }
+      #cancel { border-color: var(--danger); background: transparent; color: var(--danger); }
+
+      .notice {
+        min-height: 1.55em;
+        margin: calc(var(--step) * 2) 0 0;
+        font-size: 13px;
+        color: var(--ink-soft);
+      }
+
+      .log {
+        margin: 0;
+        padding-left: 2.2em;
+        max-height: 18em;
+        overflow: auto;
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      .log li { padding: 1px 0; }
+      .log li.unset { list-style: none; margin-left: -2.2em; font-style: italic; }
+
+      @media (max-width: 800px) {
+        main { grid-template-columns: minmax(0, 1fr); }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>ClipSpindle</h1>
+      <p class="muted">One project, its scenes, the state of each asset, and the job that fills them.</p>
+    </header>
+
+    <main>
+      <section class="panel" aria-labelledby="project-heading">
+        <h2 id="project-heading">Project</h2>
+        <p id="project-name" class="name"></p>
+        <p id="project-path" class="path"></p>
+        <p id="project-summary" class="summary"></p>
+
+        <h3>Settings</h3>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">setting</th>
+              <th scope="col">value</th>
+              <th scope="col">layer</th>
+            </tr>
+          </thead>
+          <tbody id="settings-body"></tbody>
+        </table>
+
+        <h3>Scenes</h3>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">scene</th>
+              <th scope="col">type</th>
+              <th scope="col">state</th>
+              <th scope="col">asset</th>
+            </tr>
+          </thead>
+          <tbody id="scenes-body"></tbody>
+        </table>
+      </section>
+
+      <section class="panel" aria-labelledby="job-heading">
+        <h2 id="job-heading">Job</h2>
+
+        <div class="controls">
+          <label for="job-name">Job</label>
+          <input id="job-name" name="job-name" value="generate" spellcheck="false" autocomplete="off" />
+          <button id="run" type="button">Generate</button>
+          <button id="cancel" type="button">Stop</button>
+          <button id="refresh" type="button" class="quiet">Refresh</button>
+        </div>
+
+        <p id="job-state" class="notice" role="status" aria-live="polite"></p>
+
+        <h3>Steps</h3>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">scene</th>
+              <th scope="col">state</th>
+              <th scope="col">backend</th>
+              <th scope="col">model</th>
+              <th scope="col">reason</th>
+            </tr>
+          </thead>
+          <tbody id="steps-body"></tbody>
+        </table>
+
+        <h3>Log</h3>
+        <ol id="job-log" class="log"></ol>
+      </section>
+    </main>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
