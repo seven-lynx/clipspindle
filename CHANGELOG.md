@@ -16,7 +16,25 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Read the pair from the project the selector is handed —
+- **pending** · 2026-12-04 · Report what this machine is missing — `validate` asks the other
+  question a run would stop on: whether this machine can run what the project states. A `local`
+  project is reported with `generation-model-missing` when `generation.local.model.file` names a
+  path that is not a file, and `generation-runtime-unknown` when
+  `generation.local.runtime.command` is a command no directory on `PATH` holds - both told the way
+  the media findings are told, with the path as the project spells it, and both silent for a `mock`
+  project and for a `local` project that states no block at all, because a placeholder asks no
+  machine for anything and `backendFor` is where that refusal belongs. `src/backends/local.js`
+  exports the one lookup that answers it, `findCommand` with `isFile` beside it, rather than
+  letting `src/validate.js` walk `PATH` a second time and answer differently the first time either
+  one learned about a platform; that walk now takes the directory it answers against, so a command
+  carrying a separator resolves against the project - the `cwd` the program is really started in -
+  and the presence check and the run cannot disagree about a command written as
+  `scripts/generate.py`. `validate` also gains `--json`, the report the engine already hands back
+  as data and the one reporting verb that did not print it; the usage block names it, and the two
+  tests that had asserted the refusal now prove the flag is per verb instead. Proved by
+  `test/validate.test.js` and `test/local-backend.test.js`.
+
+- **4d3f5e0** · 2026-12-03 · Read the pair from the project the selector is handed —
   `backendFor` no longer needs its caller to name the model and the program: with
   `{ model, runtime }` omitted it reads `generation.local`, resolving `model.file` against the
   project directory - relative when it carries no root, as written when it does, the ruling

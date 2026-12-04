@@ -295,9 +295,12 @@ test('--json is status\'s own flag, and a flag it does not take is still usage',
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /status takes --json/);
 
-  const validated = run(['validate', dir, '--json'], dirname(dir));
-  assert.equal(validated.status, 2, 'the flag belongs to one verb and validate still takes no options');
-  assert.match(validated.stderr, /validate takes no options/);
+  // The flag is per verb rather than global: `validate` reads it now, and a verb that reports
+  // nothing - `cancel` answers one marker file - still refuses it rather than printing something a
+  // script would have to parse.
+  const other = run(['cancel', dir, '--json'], dirname(dir));
+  assert.equal(other.status, 2, 'the flag belongs to the verbs that print a report');
+  assert.match(other.stderr, /no --json here; cancel takes --job/);
 });
 
 test('the usage text names status and the one flag it takes', (t) => {

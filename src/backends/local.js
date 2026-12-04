@@ -10,7 +10,10 @@
 //   presence is a fact       `inspect` answers whether the model file and the program that runs it
 //                            are on this machine now, and names the one that is missing. A machine
 //                            without a model is a state to report rather than an exception: nothing
-//                            the person who asked was doing broke.
+//                            the person who asked was doing broke. The lookup behind that answer is
+//                            exported, because `validate` has to report the same two facts and a
+//                            second `PATH` walk there would disagree the first time either one
+//                            learned about a platform.
 //   a program, not a library a model arrives as weights plus something that can run them - a
 //                            ComfyUI driver, a script, a wrapper around a local server. The contract
 //                            is one JSON task file in `argv`, `{"fraction": n}` lines on stdout, and
@@ -69,8 +72,14 @@ function show(value) {
   return typeof value === 'string' ? JSON.stringify(value) : String(value);
 }
 
-/** Whether a path is a file that is really there. */
-function isFile(path) {
+/**
+ * Whether a path is a file that is really there.
+ *
+ * Exported beside `findCommand`, for the same reason: `src/validate.js` asks whether the model a
+ * project names is on this machine, and a `statSync` of its own would be the second copy of this
+ * answer rather than the one a run reads.
+ */
+export function isFile(path) {
   try {
     return statSync(path).isFile();
   } catch {
@@ -81,15 +90,20 @@ function isFile(path) {
 /**
  * The path a command names, or null when this machine has no such program.
  *
- * A command carrying a separator is a path, and is taken as written: a file that is not there is
- * what `inspect` reports, not a name to go looking for elsewhere. A bare command is looked for on
+ * A command carrying a separator is a path, and is resolved against `cwd` - the project directory,
+ * because that is the `cwd` the program is started in: answered against the caller's own directory
+ * instead, the presence check and the run would disagree about `runtime.command: "scripts/gen.py"`,
+ * and one of the two would be wrong about a program that is there. A bare command is looked for on
  * `PATH` in the variable's order, with the extensions this platform appends to a name - which is
  * what `spawn` would do, except that a caller has to be able to ask "is it there" without starting
  * anything.
+ *
+ * Exported for the reason `isFile` is: `src/validate.js` reports a runtime this machine does not
+ * have, and it has to ask this module rather than walk `PATH` a second time.
  */
-function findCommand(command) {
+export function findCommand(command, { cwd = process.cwd() } = {}) {
   if (command.includes('/') || command.includes('\\')) {
-    const path = resolve(command);
+    const path = resolve(cwd, command);
     return isFile(path) ? path : null;
   }
 
@@ -201,7 +215,7 @@ export function createLocalBackend({ dir, runtime, model, software = 'unspecifie
   function missing() {
     const absent = [];
     if (weights === null || !isFile(weights)) absent.push('model');
-    if (program === null || findCommand(program) === null) absent.push('runtime');
+    if (program === null || findCommand(program, { cwd: root }) === null) absent.push('runtime');
     return absent;
   }
 
@@ -401,7 +415,7 @@ export function createLocalBackend({ dir, runtime, model, software = 'unspecifie
 
     try {
       mkdirSync(dirname(absolute), { recursive: true });
-      await spawnProgram(findCommand(program), taskFile, { id, onProgress });
+      await spawnProgram(findCommand(program, { cwd: root }), taskFile, { id, onProgress });
 
       if (!isFile(absolute)) {
         throw new BackendError(

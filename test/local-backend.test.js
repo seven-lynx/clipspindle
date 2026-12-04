@@ -24,6 +24,8 @@ import {
   LOCAL_TYPES,
   TASK_FILE,
   createLocalBackend,
+  findCommand,
+  isFile,
 } from '../src/backends/local.js';
 import { initProject } from '../src/init.js';
 
@@ -454,6 +456,36 @@ test('a backend with no project directory is refused before anything is written'
   assert.throws(() => createLocalBackend(), TypeError, 'the engine will not guess where the project is');
   assert.throws(() => createLocalBackend({}), TypeError);
   assert.throws(() => createLocalBackend({ dir: '' }), TypeError);
+});
+
+test('the lookup presence is answered with is exported, and finds a program the way a run starts it', async (t) => {
+  const dir = project(t);
+
+  assert.equal(isFile(process.execPath), true, 'a file that is there');
+  assert.equal(isFile(join(dir, 'nowhere.ckpt')), false, 'and a path that is not');
+  assert.equal(findCommand(process.execPath), resolve(process.execPath), 'a path is taken as written');
+  assert.equal(findCommand('clipspindle-no-such-program'), null, 'a name no directory on PATH holds is null');
+
+  // A command carrying a separator is a path, and the path it names is the project's own - that is
+  // the `cwd` the program is started in, so the presence check and the run cannot disagree about a
+  // project that names its generator at a path inside itself.
+  const relative = 'scripts/generator-under-test.mjs';
+  const script = join(dir, ...relative.split('/'));
+  mkdirSync(dirname(script), { recursive: true });
+  writeFileSync(script, WRITES);
+
+  assert.equal(findCommand(relative, { cwd: dir }), script);
+  assert.equal(findCommand(relative), null, 'and it is not answered against whatever directory asked');
+
+  const backend = createLocalBackend({
+    dir,
+    model: weights(dir),
+    runtime: { command: relative },
+  });
+  const report = await backend.inspect();
+
+  assert.deepEqual(report.missing, [], 'the backend asks the same question, so it cannot disagree with validate');
+  assert.equal(report.available, true);
 });
 
 

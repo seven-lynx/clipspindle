@@ -38,6 +38,24 @@ const MEDIA = [
   'assets/audio/bed-music.wav',
 ];
 
+/** The weights `generation.local.model.file` names: a file, and nothing more - a model is bytes. */
+const MODEL = 'assets/models/wan2.1-1.3b.safetensors';
+
+/**
+ * The worked example as a project this machine can run.
+ *
+ * `python` - what the doc states - is a program CI may not have, so the runtime is the Node running
+ * this suite. It is written with `JSON.stringify` because the YAML subset reads the same escapes as
+ * JSON: `\\` is one backslash, which a Windows path carries, and a POSIX path carries none.
+ */
+const HOSTED = PROJECT.replace('command: "python"', `command: ${JSON.stringify(process.execPath)}`);
+
+/** The same project with a runtime no machine has: the finding a test can always make. */
+const ABSENT = HOSTED.replace(
+  `command: ${JSON.stringify(process.execPath)}`,
+  'command: "clipspindle-no-such-program"',
+);
+
 /** A temporary directory, removed when the test ends. */
 function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'clipspindle-validate-'));
@@ -58,11 +76,13 @@ const clean = (t) =>
 
 /**
  * The worked examples written into a temporary directory, with media really on disk.
- * `null` for a file leaves it out of the project entirely.
+ * `null` for a file leaves it out of the project entirely, and `media` decides which of the paths
+ * the files name really exist - the weights included, because a `local` project whose model this
+ * machine does not have is now something `validate` reports.
  */
 function fixture(
   t,
-  { project = PROJECT, storyboard = STORYBOARD, roughCut = ROUGH_CUT, media = MEDIA } = {},
+  { project = HOSTED, storyboard = STORYBOARD, roughCut = ROUGH_CUT, media = [...MEDIA, MODEL] } = {},
 ) {
   const dir = workspace(t);
 
@@ -97,7 +117,7 @@ test('a missing asset, a bad duration and an unsupported aspect ratio are all re
   const dir = fixture(t, {
     project: PROJECT.replace('aspect_ratio: "9:16"', 'aspect_ratio: "3:2"'),
     storyboard: STORYBOARD.replace('duration_seconds: 5', 'duration_seconds: 0'),
-    media: MEDIA.filter((rel) => rel !== 'assets/source/feature-demo.mp4'),
+    media: [...MEDIA, MODEL].filter((rel) => rel !== 'assets/source/feature-demo.mp4'),
   });
 
   const { status, stdout } = run(['validate', dir]);
@@ -173,14 +193,84 @@ test('a file the YAML subset refuses is a refusal that keeps its line', (t) => {
   assert.match(stderr, /storyboard\.yaml/);
 });
 
+test('a local project whose weights are gone and whose program is not installed reports both, with their paths', (t) => {
+  const dir = fixture(t, { project: ABSENT, media: MEDIA });
+
+  const report = validate(dir);
+
+  assert.deepEqual(
+    report.findings.map((finding) => finding.code),
+    ['generation-model-missing', 'generation-runtime-unknown'],
+    'the weights first, then the program - the order a run touches them in',
+  );
+  assert.equal(report.findings[0].path, MODEL, 'the path as the project spells it');
+  assert.equal(report.findings[0].field, 'generation.local.model.file');
+  assert.match(
+    report.findings[0].message,
+    /^project\.yaml: generation\.local\.model\.file "assets\/models\/wan2\.1-1\.3b\.safetensors" is not a file/,
+  );
+  assert.equal(report.findings[1].field, 'generation.local.runtime.command');
+  assert.match(
+    report.findings[1].message,
+    /^project\.yaml: generation\.local\.runtime\.command "clipspindle-no-such-program" is not a program on this machine/,
+  );
+  assert.equal(report.summary, '2 problems');
+
+  const { status, stdout } = run(['validate', dir]);
+
+  assert.equal(status, 1, 'a machine that cannot run the job is a refusal, as every finding is');
+  const lines = stdout.trimEnd().split('\n');
+  assert.equal(lines.length, 3, 'two findings and the sentence that closes them');
+  assert.match(lines[0], /generation\.local\.model\.file/);
+  assert.match(lines[1], /generation\.local\.runtime\.command/);
+});
+
+test('--json prints the report as data, so a script reads the code rather than the sentence', (t) => {
+  const dir = fixture(t, { project: ABSENT, media: MEDIA });
+
+  const { status, stdout } = run(['validate', dir, '--json']);
+
+  assert.equal(status, 1, 'the exit code is the verdict in both spellings');
+  assert.deepEqual(JSON.parse(stdout), validate(dir), 'the object the engine handed back, unchanged');
+  assert.deepEqual(
+    JSON.parse(stdout).findings.map((finding) => finding.code),
+    ['generation-model-missing', 'generation-runtime-unknown'],
+    'and the two the machine added are in it, beside the rest',
+  );
+});
+
+test('a mock project reports neither: a placeholder asks no machine for anything', (t) => {
+  const dir = fixture(t, {
+    project: ABSENT.replace('video_backend: "local"', 'video_backend: "mock"'),
+    media: MEDIA,
+  });
+
+  const report = validate(dir);
+
+  assert.deepEqual(report.findings, [], 'no weights on disk and no such program, and a mock run needs neither');
+  assert.equal(report.ok, true);
+});
+
+test('a local project that states no pair reports neither, because the selector refuses it', (t) => {
+  // `init` names `local` and states no `generation.local` block: what a project is until a person
+  // fills it in. `backendFor` is where that refusal lives, so a second sentence about the same
+  // repair here would be one too many.
+  const dir = clean(t);
+
+  const report = validate(dir);
+
+  assert.deepEqual(report.findings, [], 'a finding about a model nobody named is noise');
+  assert.equal(report.summary, 'nothing to report');
+  assert.equal(run(['validate'], dir).status, 0);
+});
+
 test('a flag validate does not take is usage, and the refusal names the verb', (t) => {
   const dir = clean(t);
 
-  const flagged = run(['validate', '--json'], dir);
+  const flagged = run(['validate', '--scenes', 'scene-01'], dir);
 
   assert.equal(flagged.status, 2, 'a flag it does not take is a typo, not a project that says no');
-  assert.match(flagged.stderr, /validate takes no options/);
-  assert.match(flagged.stderr, /--json/);
+  assert.match(flagged.stderr, /no --scenes here; validate takes --json/);
 
   const two = run(['validate', 'a', 'b'], dir);
   assert.equal(two.status, 2);
@@ -196,4 +286,5 @@ test('the usage text names every command it explains', (t) => {
   assert.match(stdout, /^Usage: clipspindle <command>/);
   assert.match(stdout, /  init <name> /);
   assert.match(stdout, /  validate \[dir\] /);
+  assert.match(stdout, /--json\s+plan, validate, /, 'and the one flag validate takes is in the list');
 });
