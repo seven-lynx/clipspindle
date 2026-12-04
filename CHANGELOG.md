@@ -16,7 +16,25 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Say what the project is, and licence it as AGPL-3.0 — `README.md` stops
+- **pending** · 2026-12-03 · Document the job record a run writes — `docs/formats.md` gains `## Job
+  record`, `## Step states` and `## Job states`: the `jobs/<job>.yaml` a run rewrites after each step
+  so an interrupted run resumes at the scene it stopped on, worked as a record with its four
+  always-present keys (`schema_version`, `job`, `state`, `steps`) and the seven a step may add and
+  takes no line for when it has nothing to say (`backend`, `model`, `software`, `path`, `bytes`,
+  `reason`, `settings`) - so an absent value is absent rather than a `null` a reader would take for a
+  choice. The section says the seed is the job's name hashed with the scene's id, that a `done` step
+  whose file went is work again, that a run which filled no step writes no record, and where `jobs/`
+  sits among the directories the tool fills; the lede now tells the three files a person edits from
+  what the tool leaves, which the README already promised and the doc had not said. Both state lists
+  are closed tables in the module's order. `test/formats.test.js` reads the record with `parse` and
+  `toValue` and holds it against `src/jobs.js` - the four keys in `writeJob`'s order, every further
+  key on a step against the list `stepEntry` writes, and each state against the list that holds it -
+  so a key or a state added to one side and not the other fails the suite, the parity the visual
+  types and the asset states already have. The record is the doc's fourth worked example, so
+  `test/yaml.test.js` counts four and round-trips it with the three project files. Proved by
+  `test/formats.test.js` and `test/yaml.test.js`.
+
+- **6bf63b6** · 2026-12-03 · Say what the project is, and licence it as AGPL-3.0 — `README.md` stops
   being a five-line note and becomes the page a stranger reads first: what the product is, what a
   project is on disk, the requirements, a quickstart that was run before it was written (a template
   project renders a thirty-second `edit/preview.mp4` with no model and no media), the eleven verbs,

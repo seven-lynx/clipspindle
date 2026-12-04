@@ -2,7 +2,9 @@
 
 A ClipSpindle project is a directory: three text files, and the media they name. The text is the
 project - it is what gets edited, diffed, reviewed and resumed from - and a rendered video is one
-output of it.
+output of it. A run writes two things beside them, and neither is a project file: a record of what
+it filled, under `jobs/`, and a log of what it said, under `logs/`. The three files are the ones a
+person edits; the rest is what the tool leaves.
 
 ```text
 spring-launch/
@@ -24,6 +26,11 @@ spring-launch/
 Media lives under `assets/`, and a project file reaches it by project-relative path. No structured
 file carries image, video or audio bytes: the tree stays readable and diffable, an asset can be
 replaced without rewriting the scene that uses it, and a project survives being moved.
+
+`exports/`, `jobs/` and `logs/` are written by the step that fills them: a render puts its file in
+`exports/`, a run keeps its record and the profile's lock in `jobs/`, and its log in `logs/`. None of
+them is part of the format, and a project that has never rendered, generated or logged is still a
+project - so nothing there has to exist, and nothing there is promised to a second tool.
 
 Schema version: `1`
 
@@ -149,6 +156,75 @@ captions:
   enabled: true
   language: "en"
 ```
+
+## Job record
+
+`jobs/<job>.yaml` is the record of what a run did: one step per scene it was asked for, rewritten
+after each step, so a run that is interrupted picks up at the scene it stopped on instead of asking
+a model for one that is already on disk. The tool writes it and a person reads it - it is the
+evidence of a run, not a setting for one.
+
+```yaml
+schema_version: 1
+job: generate
+state: running
+steps:
+  - id: scene-01
+    state: done
+    backend: mock
+    model: mock-video-1
+    software: unspecified
+    path: assets/generated/scene-01.mp4
+    bytes: 48213
+    settings:
+      duration_seconds: 5
+      seed: 2205112432
+  - id: scene-02
+    state: pending
+```
+
+A record always has `schema_version`, the `job` it belongs to, its own `state` (see Job states) and
+its `steps`, in that order. Every step names its `id` and its `state` (see Step states); everything
+else a step may say is optional and takes no line at all when it has nothing to say, so the second
+step above is two lines. An absent value is therefore absent rather than `null`: a line reading
+`reason:` would be a reason nobody gave.
+
+- `backend`, `model` and `software` - what made the asset, recorded per step rather than per job,
+  because a run that was cut short may be resumed under something else.
+- `path` and `bytes` - the file the step wrote, project-relative, and how large it is.
+- `reason` - the backend's own words for a step that failed.
+- `settings` - the block the backend was handed, seed included. The seed is not typed in: it is the
+  job's name and the scene's id hashed together, so the same pair asks for the same asset on any
+  machine, and a new idea is a new job name rather than a number to remember.
+
+A job is named with a bare word, because the name is a file name: `generate` for a run of the whole
+project, and `take-2` for a second attempt that should not overwrite the first. A `done` step whose
+file is no longer on disk is work again - the record says what a run did, and the tree says what is
+left of it. A run that filled no step writes no record at all, which is what keeps `jobs/` absent in
+a project nobody has generated for.
+
+## Step states
+
+A record's step is in one of these and nothing else. It says what stands between the step and its
+asset, and it is what lets an interrupted run resume without a second question to a model.
+
+| State | What it says about the step |
+|---|---|
+| `pending` | Nothing has run for it: it was never started, or a stop left it alone. |
+| `done` | The asset was made, and the step names the file it went to. |
+| `failed` | The backend refused; `reason` carries its own words, and a resume retries the step. |
+
+## Job states
+
+A record's `state` is one of these and nothing else. It describes the run as a whole, where a step
+state describes the one step.
+
+| State | What it says about the run |
+|---|---|
+| `running` | The run opened the record and has not closed it: a resume picks it up where it stopped. |
+| `complete` | Every step in the job is `done`. |
+| `failed` | At least one step is `failed` and no stop was asked for; the rest are as the run left them. |
+| `cancelled` | A stop was asked for and the run stopped; the step it stopped on is `pending`. |
 
 ## Visual types
 

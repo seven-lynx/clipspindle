@@ -1,17 +1,21 @@
-// The two halves of one fact. `docs/formats.md` is what a person reads; `src/formats.js` - and the
-// module that enforces a closed list the doc also carries - is what a caller checks against. This
-// suite fails when they disagree - a name the module has and the doc forgot, or a name the doc has
-// and the module never heard of - so neither copy can drift alone.
+// The two halves of one fact. `docs/formats.md` is what a person reads; the modules that enforce a
+// closed list the doc also carries - `src/formats.js`, `src/project.js`, `src/jobs.js` - are what a
+// caller checks against. This suite fails when they disagree - a name the module has and the doc
+// forgot, or a name the doc has and the module never heard of - so neither copy can drift alone.
 //
 // The doc is parsed, not restated: the tables are the surface, and their row order is the order the
-// module exports, because both lists are written in the order a scene moves through them.
+// module exports, because every list is written in the order a thing moves through it. The job
+// record is the one worked example a person does not write, so it is read as a record - its four
+// keys, the keys a step may add, and the states those steps are in - rather than as a table.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
+import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
+import { parse, toValue } from '../src/yaml.js';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -19,6 +23,17 @@ const doc = read('docs/formats.md');
 
 /** The three files a project is made of, each with one worked example. */
 const FILES = ['project.yaml', 'storyboard.yaml', 'edit/rough-cut.yaml'];
+
+/** The one worked example the tool writes rather than a person: `jobs/<job>.yaml`. */
+const RECORD = 'Job record';
+
+/**
+ * The keys a step may say beyond `id` and `state`, in the order the record writes them.
+ *
+ * `stepEntry` in `src/jobs.js` names this list itself and drops the ones that say nothing, so the
+ * doc's "takes no line when absent" is a claim about that order rather than a shape invented here.
+ */
+const STEP_KEYS = ['backend', 'model', 'software', 'path', 'bytes', 'reason', 'settings'];
 
 /** The text of one `## ` section, up to the next one. */
 function section(heading) {
@@ -61,6 +76,16 @@ test('the doc and the module name the same aspect ratios', () => {
   assert.deepEqual(tableCells(section('Aspect ratios')), [...ASPECT_RATIOS]);
 });
 
+// The record's two lists are parity here and closure in `test/jobs.test.js`, which already holds them
+// frozen, ordered and free of repeats - one home for the fact rather than two suites saying it twice.
+test('the doc and the module name the same step states', () => {
+  assert.deepEqual(tableNames(section('Step states')), [...STEP_STATES]);
+});
+
+test('the doc and the module name the same job states', () => {
+  assert.deepEqual(tableNames(section('Job states')), [...JOB_STATES]);
+});
+
 test('the ratio list is closed: six names, written width:height, no repeats, frozen', () => {
   assert.equal(ASPECT_RATIOS.length, 6, 'six aspect ratios');
   assert.ok(Object.isFrozen(ASPECT_RATIOS), 'a caller cannot append a ratio to the list');
@@ -84,13 +109,52 @@ test('the doc states the schema version the module exports', () => {
   assert.equal(Number(stated[1]), SCHEMA_VERSION);
 });
 
-test('the doc works exactly one example of each file', () => {
-  assert.equal(examples(doc).length, FILES.length, 'the lede adds no yaml block of its own');
+test('the doc works one example of each file, and one of the record', () => {
+  assert.equal(examples(doc).length, FILES.length + 1, 'the lede adds no yaml block of its own');
   for (const file of FILES) {
     assert.equal(examples(section(file)).length, 1, `docs/formats.md works one ${file} example`);
   }
+  assert.equal(examples(section(RECORD)).length, 1, 'docs/formats.md works one job record');
 });
 
+test('the doc works the record in the shape writeJob writes it', () => {
+  const [block] = examples(section(RECORD));
+  const record = toValue(parse(block));
+
+  assert.deepEqual(
+    Object.keys(record),
+    ['schema_version', 'job', 'state', 'steps'],
+    'the four keys a record always has, in the order the file writes them',
+  );
+  assert.equal(record.schema_version, SCHEMA_VERSION);
+  assert.match(record.job, JOB_ID, 'a job is a file name, and the record names one');
+  assert.ok(JOB_STATES.includes(record.state), `${record.state} is a job state`);
+
+  for (const step of record.steps) {
+    assert.deepEqual(Object.keys(step).slice(0, 2), ['id', 'state'], 'a step names itself first');
+    for (const key of Object.keys(step).slice(2)) {
+      assert.ok(STEP_KEYS.includes(key), `"${key}" is not a key the record writes on a step`);
+    }
+    assert.ok(STEP_STATES.includes(step.state), `${step.state} is a step state`);
+  }
+
+  const [worked, untouched] = record.steps;
+  assert.ok(Object.keys(worked).length > 2, 'the worked step carries the optional keys');
+  assert.deepEqual(Object.keys(untouched), ['id', 'state'], 'a step nothing ran for is two lines');
+  assert.doesNotMatch(block, /\b(?:null|undefined)\b/, 'nothing absent is written as a word');
+});
+
+test('the doc tells the three files a person writes apart from the record the tool writes', () => {
+  assert.match(section(RECORD), /`jobs\/<job>\.yaml`/, 'the record says where it lives');
+  assert.match(section(RECORD), /The tool writes it and a person reads it/, 'and who writes it');
+  for (const file of FILES) {
+    assert.doesNotMatch(section(file), /The tool writes it/, `the doc does not hand ${file} to the tool`);
+  }
+});
+
+// Read over the three files a person writes, and only those: a record's own `state` is a job state
+// and its steps' states are step states, so the record has its own checks above rather than being
+// compared against the visual types and the asset states.
 test('every worked example uses a documented type and state', () => {
   const found = FILES.flatMap((file) => examples(section(file)))
     .flatMap((body) => [...body.matchAll(/^\s*(type|status):\s*([a-z0-9_]+)\s*$/gm)]);
