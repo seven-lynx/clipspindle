@@ -329,7 +329,20 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Write a kit from a file - `brand --write <kit> --file
+- **pending** · 2026-12-04 · Document the brands directory — `docs/formats.md` grows `## Brands`
+  between `## Variants` and `## Job record`, because a kit is the fourth file a person writes:
+  the file `brands/<name>.yaml` as `BRAND_DIRECTORY` and `KIT_EXTENSION` spell it, `DEFAULT_KIT`
+  as the name a caller who names none gets, the blocks `KIT_FIELDS` orders, the roles
+  `COLOR_ROLES` closes with `COLOR_PATTERN` as the one form a colour may take, and one worked
+  example a person copies - three colours by role, a logo, a font and an end card.
+  `test/formats.test.js` reads the section by heading and holds it to the engine in both
+  directions: the example written through `writeBrandKit` is the text the doc prints byte for
+  byte, and read back through `readBrandKit` it is the tree the example states, with the block
+  order read out of `src/brand.js` rather than restated. `test/yaml.test.js` counts the corpus it
+  reads as six examples rather than five, and `src/brand.js` stops calling the section a debt and
+  names it. Proved by `test/formats.test.js` and `test/yaml.test.js`.
+
+- **4c145a5** · 2026-12-04 · Write a kit from a file - `brand --write <kit> --file
   <kit.yaml>` reads the file with the subset the project's own files go through, hands the tree to
   the engine, and prints the file it landed in: `brands/dusk.yaml: written - dusk`. The writing is
   still the engine's, which `test/cli.test.js` holds by comparing the bytes with `writeBrandKit`

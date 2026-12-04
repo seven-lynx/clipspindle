@@ -35,9 +35,10 @@
 // this module's own rather than the one `src/overlays.js` places captions in: the same lines,
 // measured against a different area.
 //
-// The kit's shape is this module's to state, and no doc owns it yet: `docs/formats.md` demonstrates
-// `project.yaml`, the storyboard and the cut, and the step that writes a brand-kit section is what
-// gives these fields something to answer to. Until then they are a debt recorded here.
+// The kit's shape is stated in `docs/formats.md` under "Brands": the file `brands/<name>.yaml`, the
+// blocks `KIT_FIELDS` orders, the roles `COLOR_ROLES` closes, and one worked example a person copies.
+// What this header states is why each of them is the way it is, so the doc and the module answer to
+// each other rather than to two memories of one decision.
 //
 // This module reads no flag and no `process.argv`. The caller names the project directory; the CLI is
 

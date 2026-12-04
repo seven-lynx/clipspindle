@@ -1,8 +1,8 @@
-// `docs/formats.md` is the corpus and the specification: the three worked examples of a project file
-// and the record a run leaves are what a file looks like, so they are what the reader must read and
-// the writer must print back character for character. The doc is parsed here rather than restated,
-// the way `test/formats.test.js` parses it - if an example changes, this suite follows it without an
-// edit.
+// `docs/formats.md` is the corpus and the specification: the worked examples of a project file, the
+// variants file, a kit and the record a run leaves are what a file looks like, so they are what the
+// reader must read and the writer must print back character for character. The doc is parsed here
+// rather than restated, the way `test/formats.test.js` parses it - if an example changes, this suite
+// follows it without an edit.
 //
 // The rest is the other half of the promise: the subset is closed, and a construct outside it is
 // refused with the line that carried it, never guessed at and never silently rewritten.
@@ -24,8 +24,8 @@ test('every worked example is written back byte for byte', () => {
   const blocks = examples();
   assert.equal(
     blocks.length,
-    5,
-    'one example of each project file, the variants file and the record a run writes',
+    6,
+    'one example of each project file, the variants file, a kit and the record a run writes',
   );
   for (const block of blocks) {
     assert.ok(block.endsWith('\n'), 'an example ends with a newline, as a file does');

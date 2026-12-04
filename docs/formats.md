@@ -289,6 +289,78 @@ Two alternates, the first naming two targets and the second one. A scene a varia
 the scene the project wrote, so applying `alt-hook` above changes what `scene-01` says and how long
 `scene-02` runs, and leaves everything else where the storyboard put it.
 
+## Brands
+
+`brands/<name>.yaml` is a kit: the colours, the logo, the fonts and the end card a project draws in,
+named once as a file. `BRAND_DIRECTORY` and `KIT_EXTENSION` in `src/brand.js` are that path - the
+directory and the form - and a name is one word, as a variant's is, so a third kit is one more file
+rather than a setting edited in place.
+
+`brand [dir]` reads the kits a project holds, `brand --name` applies one to the frame in memory, and
+`brand --write <name> --file <kit.yaml>` writes one from a tree a person edited elsewhere. A kit draws
+by name, so one name is one brand at every frame: an export format that carried its own copy of the
+colours would be a second opinion about one brand, and after one edit the two would disagree. A project
+that has written no kit has none - not an empty directory, and not a fault - so `brand` says so and
+exits 0, and `DEFAULT_KIT` is the name a caller who names none gets.
+
+The blocks are `colors`, `logo`, `fonts` and `end_card`, in that order: `KIT_FIELDS` in
+`src/brand.js`, which is the order the writer prints them, with a block this build does not know
+following rather than dropped. A kit that states only some of them sets only those - nothing is filled
+in with a value the file did not state, so a kit that names no accent has no accent, and one that names
+no end card ends without one.
+
+### The colours
+
+`colors` names a colour per role, and `COLOR_ROLES` is every role a renderer tints: `background`,
+`text` and `accent`. A role outside that list is reported rather than stored - `brand-color-invalid`
+names the field and the roles a kit may tint - because a renderer draws the roles it knows, and a typo
+kept as a swatch is a colour nobody ever sees.
+
+A colour is `COLOR_PATTERN`, six hex digits: `#0b1f3a` means one thing everywhere, while `navy` means
+whatever the palette a renderer happens to hold says it means today. A value that is not a colour is
+the same finding, and the message says which of the two went wrong.
+
+### The logo and the fonts
+
+`logo` is one path and `fonts` is a list of them, each font naming the `family` it is drawn in and the
+`path` its file is at. Both are project-relative, the rule the storyboard's footage follows: media is
+named by path and never carried in a structured file, so a kit travels with the project and a moved
+project still points at its own logo.
+
+A path that is not on disk is `asset-missing` and one that leaves the project is
+`asset-outside-project`, in the sentences a scene's media gets. A font that names a family and no path
+is a family the renderer may already have, which is not a fault.
+
+### The end card
+
+`end_card` is the card a video closes on, in the frame the project states: its `text`, the `background`
+and `text_color` it is drawn in, and how long it is up, in `held_seconds`. A card length that is not a
+positive number of seconds is `duration-invalid`.
+
+Words that do not fit the safe area are `overlay-overflow`, reported with every word still there and
+no rectangle to draw in - a truncated card is a lie about what the video says, and a clipped one is the
+same lie drawn.
+
+### The file
+
+```yaml
+colors:
+  background: "#0b1f3a"
+  text: "#ffffff"
+  accent: "#f5a524"
+logo: assets/graphics/brand/logo.svg
+fonts:
+  - family: Inter
+    path: assets/graphics/brand/inter.ttf
+end_card:
+  text: "Spring is here. Start free today."
+  held_seconds: 4
+```
+
+One kit, with every block a kit of this build holds: three colours by role, a logo and a font the
+project holds, and the card it ends on. Written to `brands/default.yaml` by
+`brand --write default --file`, it is the `default` kit `brand` draws without being asked a name.
+
 ## Job record
 
 `jobs/<job>.yaml` is the record of what a run did: one step per scene it was asked for, rewritten
