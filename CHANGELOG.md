@@ -329,7 +329,20 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Apply a variant to the scenes — `variant [dir] --name <variant>` is
+- **pending** · 2026-12-04 · Record an alternate from the command line — `variant [dir] --record
+  <name> --patch <file>` is the first command to reach `recordVariant`: the file is read with
+  `src/yaml.js` and the parsed block handed to the engine, so the patch a person writes is the shape
+  `edit/variants.yaml` already holds and there is no second grammar to keep in step. It prints
+  `edit/variants.yaml: written - <name> changes <targets>`, the "written" line `timeline --scenes`
+  prints, and `--json` prints the `recordVariant` object. A field no edit may change arrives as the
+  engine's `TypeError` and leaves as the same sentence under `VariantsError` - a patch is a file a
+  person wrote, so a stack trace is not an answer, and the engine keeps its `TypeError` for a
+  developer. A `--patch` path that is not there, `--record` without `--patch`, `--patch` without
+  `--record`, and `--name` beside `--record` are `UsageError`s naming the flag; a file the subset
+  will not read is a refusal carrying the line, never a trace. `bin/`'s header list, `USAGE` and
+  README's row name the third thing the verb does. Proved by `test/cli.test.js`.
+
+- **2652e6d** · 2026-12-04 · Apply a variant to the scenes — `variant [dir] --name <variant>` is
   the first command to reach `planVariant`: it prints the findings the engine reports, then one row
   per field the alternate moved, then the summary that counts them, in the order `validate` prints
   its report. It exits 1 when anything was reported rather than applied, because a script has to

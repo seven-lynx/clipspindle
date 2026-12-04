@@ -6,11 +6,11 @@
 // `generation.video_backend` saying `mock` the way `test/gui.test.js` says it: a test has no GPU.
 // Each verb is then compared with the engine function the interface's route answers with - `status`
 // for `GET /api/project`, `readJob` and `readLog` for `GET /api/job`, `runJob` under the selector's
-// backend for `POST /api/job`, `assembleProject`, `timelineOf`, `readVariants`, `planVariant` - on a
-// second identical project when the verb writes, and on the same one when it only reads, so "the
-// same behaviour" is shown rather than asserted. Nothing here needs ffmpeg: the two verbs that
-// render are held to the refusal a machine without a program gets, which is what proves they
-// reached the engine.
+// backend for `POST /api/job`, `assembleProject`, `timelineOf`, `readVariants`, `recordVariant`,
+// `planVariant` - on a second identical project when the verb writes, and on the same one when it only
+// reads, so "the same behaviour" is shown rather than asserted. Nothing here needs ffmpeg: the two
+// verbs that render are held to the refusal a machine without a program gets, which is what proves
+// they reached the engine.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -339,6 +339,134 @@ test('variant --name applies one alternate, prints what moved, and writes nothin
   const broken = clipspindle(['variant', '--name', 'alt-hook'], dir);
   assert.equal(broken.status, 1);
   assert.match(broken.stderr, /edit\/variants\.yaml: variants is not a block/);
+});
+
+test('variant --record writes the file the engine writes, and keeps what was recorded', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+  const patchFile = join(files, 'alt-hook.yaml');
+  const patch = {
+    hook: { narration: 'Meet a calmer inbox, in one place.' },
+    'scene-02': { duration_seconds: 12 },
+  };
+
+  // A patch is written the way a person writes one: the block `edit/variants.yaml` holds, in a file of
+  // its own, outside the project - `--patch` is read as typed rather than as a path inside the project.
+  writeFileSync(
+    patchFile,
+    ['hook:', '  narration: Meet a calmer inbox, in one place.', 'scene-02:', '  duration_seconds: 12', ''].join('\n'),
+  );
+
+  const written = clipspindle(['variant', '--record', 'alt-hook', '--patch', patchFile], dir);
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(
+    written.stdout.trim(),
+    'edit/variants.yaml: written - alt-hook changes hook, scene-02',
+    'the file it landed in, the name, and the targets it now names',
+  );
+
+  // The write is the engine's, so the file is compared with `recordVariant` on a second identical
+  // project rather than trusted: the same block goes in and the same bytes come out.
+  const other = planned(t);
+  recordVariant({ dir: other, name: 'alt-hook', patch });
+  assert.equal(
+    readFileSync(join(dir, VARIANTS_FILE), 'utf8'),
+    readFileSync(join(other, VARIANTS_FILE), 'utf8'),
+    'a run of the verb and a call of the engine leave the same file',
+  );
+
+  // A second recording is one more entry, not a rewrite: the alternate the file already held stays,
+  // and holds what it held.
+  const second = join(files, 'alt-cta.yaml');
+  writeFileSync(second, 'call-to-action:\n  on_screen_text: Start free\n');
+
+  const again = clipspindle(['variant', '--record', 'alt-cta', '--patch', second], dir);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(again.stdout.trim(), 'edit/variants.yaml: written - alt-cta changes call-to-action');
+  assert.deepEqual(Object.keys(readVariants({ dir }).variants), ['alt-hook', 'alt-cta'], 'the first stays');
+  assert.deepEqual(readVariants({ dir }).variants['alt-hook'], patch, 'and holds what it was recorded with');
+
+  // One report printed two ways. Recording the same patch again is the same merge - the file does not
+  // move - so the engine is asked the same project, the rule the other variant tests follow.
+  const data = clipspindle(['variant', '--record', 'alt-hook', '--patch', patchFile, '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(
+    JSON.parse(data.stdout),
+    recordVariant({ dir, name: 'alt-hook', patch }),
+    'variant --record --json is the object recordVariant answers with',
+  );
+});
+
+test('variant --record refuses a patch it cannot record, in the engine words', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+
+  // One file per refusal, named after what it states, so the sentence that comes back can be traced.
+  const stated = (name, body) => {
+    const path = join(files, name);
+    writeFileSync(path, body);
+    return path;
+  };
+  const refuse = (args) => clipspindle(['variant', ...args], dir);
+
+  // A name that is not a word, a target that names no field and a patch that is not a block of targets
+  // are `VariantsError`'s, which `REFUSALS` holds: the engine's sentence, and exit 1.
+  const badName = refuse(['--record', 'alt hook', '--patch', stated('name.yaml', 'hook:\n  narration: hi\n')]);
+  assert.equal(badName.status, 1);
+  assert.match(badName.stderr, /"alt hook" is not a variant name - a variant is one word in edit\/variants\.yaml/);
+
+  const noField = refuse(['--record', 'alt-hook', '--patch', stated('field.yaml', 'hook: narration\n')]);
+  assert.equal(noField.status, 1);
+  assert.match(noField.stderr, /variant "alt-hook" target "hook" names no field/);
+
+  const noTargets = refuse(['--record', 'alt-hook', '--patch', stated('targets.yaml', '- narration\n')]);
+  assert.equal(noTargets.status, 1);
+  assert.match(noTargets.stderr, /a variant needs at least one target to change/);
+
+  // A field no edit may change arrives as the engine's `TypeError` and leaves as the same sentence: a
+  // patch is a file a person wrote, so this is a refusal rather than a stack trace.
+  const noEdit = refuse(['--record', 'alt-hook', '--patch', stated('id.yaml', 'hook:\n  id: scene-09\n')]);
+  assert.equal(noEdit.status, 1);
+  assert.match(noEdit.stderr, /a scene id is not an edit - a rough cut, a job and a log line all refer to it/);
+
+  // A file the YAML subset will not read is a refusal too, naming the path and the line that carried it.
+  const unreadable = refuse(['--record', 'alt-hook', '--patch', stated('flow.yaml', 'hook:\n  narration: [a]\n')]);
+  assert.equal(unreadable.status, 1);
+  assert.match(unreadable.stderr, /flow\.yaml": line 2: a flow sequence is outside the subset/);
+
+  // A path typed at a prompt is the other kind of mistake: usage, and the flag is named.
+  const missing = refuse(['--record', 'alt-hook', '--patch', join(files, 'nowhere.yaml')]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /--patch names the file a variant is read from - there is no ".*nowhere\.yaml"/);
+
+  // Recording is the pair, and applying is not recording.
+  const alone = refuse(['--record', 'alt-hook']);
+  assert.equal(alone.status, 2);
+  assert.match(alone.stderr, /--record names the alternate a patch is recorded as/);
+
+  const unnamed = refuse(['--patch', stated('pair.yaml', 'hook:\n  narration: hi\n')]);
+  assert.equal(unnamed.status, 2);
+  assert.match(unnamed.stderr, /--patch is the file --record reads/);
+
+  const both = refuse([
+    '--name',
+    'alt-hook',
+    '--record',
+    'alt-hook',
+    '--patch',
+    stated('both.yaml', 'hook:\n  narration: hi\n'),
+  ]);
+  assert.equal(both.status, 2);
+  assert.match(both.stderr, /applies an alternate with --name or records one with --record/);
+
+  // Nothing any of them was given reached the project.
+  assert.equal(existsSync(join(dir, VARIANTS_FILE)), false, 'a refused patch records nothing');
+
+  // The two flags are in the usage text, so the surface a person reads names them beside the verb.
+  const help = clipspindle(['--help'], files);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /^  --record <name> +variant: record an alternate/m);
+  assert.match(help.stdout, /^  --patch <file> +variant: the YAML file/m);
 });
 
 test('job prints the record and the log, and cancel asks a run to stop', (t) => {

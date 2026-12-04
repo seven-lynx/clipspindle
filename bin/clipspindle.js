@@ -5,7 +5,7 @@
 // `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status`,
 // `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
 // `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
-// `writeTimeline`, `variant` onto `readVariants` and `planVariant`, `preview` onto
+// `writeTimeline`, `variant` onto `readVariants`, `recordVariant` and `planVariant`, `preview` onto
 // `previewProject`, `export` onto `exportProject` - so this file stays short on purpose. The engine
 // is the product, `gui/` is a second caller of it, and neither one is a second pipeline.
 //
@@ -23,6 +23,8 @@
 //
 // `main` is async because three verbs are: `generate` awaits a job, and `preview` and `export` await
 // a render. Nothing else about the adapter changes - the engine still reads no `process.argv`.
+
+import { readFileSync } from 'node:fs';
 
 import { AssembleError, assembleProject } from '../src/assemble.js';
 import { BackendError } from '../src/backends/index.js';
@@ -48,7 +50,8 @@ import { render, status } from '../src/status.js';
 import { TEMPLATES } from '../src/templates/index.js';
 import { TimelineError, timelineOf, writeTimeline } from '../src/timeline.js';
 import { validate } from '../src/validate.js';
-import { VariantsError, planVariant, readVariants } from '../src/variants.js';
+import { VariantsError, planVariant, readVariants, recordVariant } from '../src/variants.js';
+import { YamlError, parse, toValue } from '../src/yaml.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
 class UsageError extends Error {}
@@ -66,7 +69,8 @@ Commands:
   cancel [dir]        Ask a running job to stop at its next step.
   assemble [dir]      Build edit/rough-cut.yaml from the scenes that have an asset.
   timeline [dir]      Read the cut in film order, or rewrite it with --scenes.
-  variant [dir]       Read the alternates edit/variants.yaml holds, or apply one with --name.
+  variant [dir]       Read the alternates edit/variants.yaml holds, apply one with --name, or record
+                      one from a patch file with --record.
   preview [dir]       Render the cut at preview size, to edit/preview.mp4.
   export [dir]        Render a delivery version of the cut, into exports/.
 
@@ -80,6 +84,8 @@ Options:
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
   --name <variant>    variant: apply the named alternate in memory - its findings, the fields that
                       moved, and the summary that counts them.
+  --record <name>     variant: record an alternate under this name, from the targets --patch names.
+  --patch <file>      variant: the YAML file whose block of targets a recorded alternate takes.
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
   --json              plan, validate, status, generate, job, assemble, timeline, variant,
@@ -203,6 +209,53 @@ function scenesFrom(list) {
 
     return { id: id.trim(), start_seconds: at };
   });
+}
+
+/**
+ * The patch a `--patch` file states, read with the same reader the project's own files go through.
+ *
+ * A file the YAML subset will not read is the person's file rather than the project's, and it is
+ * still a refusal rather than a stack trace: the `YamlError` leaves as a `VariantsError` naming the
+ * path, which `REFUSALS` holds, so the run exits 1 and the sentence carries the line number. A path
+ * that is not there is the other mistake - a path typed at a prompt is the command line's - so that
+ * one is a `UsageError` naming the flag, the split `jobName` draws for `--job`. An empty file parses
+ * to `null`, and `recordVariant` is what refuses it, in its own words.
+ */
+function patchFrom(path) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new UsageError(`--patch names the file a variant is read from - there is no ${show(path)}`);
+    }
+    throw error;
+  }
+
+  try {
+    return text.trim() === '' ? null : toValue(parse(text));
+  } catch (error) {
+    if (error instanceof YamlError) throw new VariantsError(`${show(path)}: ${error.message}`, error);
+    throw error;
+  }
+}
+
+/**
+ * `recordVariant`, with the one refusal the engine leaves to a caller turned into one a person can act
+ * on.
+ *
+ * A field no edit may change is a `TypeError` inside `src/variants.js`, because that is how the engine
+ * tells a developer's bug from a project's refusal - and a patch is a file a person wrote, so the
+ * sentence has to reach them under `VariantsError` and exit 1 rather than as a stack trace. The engine
+ * keeps its `TypeError`; the adapter is where a written file stops being a developer's argument.
+ */
+function recordAlternate({ dir, name, patch }) {
+  try {
+    return recordVariant({ dir, name, patch });
+  } catch (error) {
+    if (error instanceof TypeError) throw new VariantsError(error.message, error);
+    throw error;
+  }
 }
 
 /**
@@ -607,9 +660,9 @@ const COMMANDS = {
     },
   },
   variant: {
-    summary: 'Read the alternates edit/variants.yaml holds, or apply one with --name.',
+    summary: 'Read the alternates edit/variants.yaml holds, apply one with --name, or record one with --record.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, ['name'], 'variant', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['name', 'record', 'patch'], 'variant', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -619,6 +672,37 @@ const COMMANDS = {
       }
 
       const dir = positionals[0] ?? process.cwd();
+
+      // One flag does one thing, and recording is the pair: `--record` without a file has nothing to
+      // read, `--patch` without a name records nothing, and `--name` applies rather than writes - so a
+      // line asking for two of them is refused before any of it is attempted, the way `parseFlags`
+      // refuses a flag the verb does not take. Neither check opens a file: a mistyped line costs no I/O.
+      if (flags.record !== undefined && flags.patch === undefined) {
+        throw new UsageError('--record names the alternate a patch is recorded as; --patch says which file');
+      }
+      if (flags.patch !== undefined && flags.record === undefined) {
+        throw new UsageError('--patch is the file --record reads - a patch records nothing without a name');
+      }
+      if (flags.record !== undefined && flags.name !== undefined) {
+        throw new UsageError('variant applies an alternate with --name or records one with --record, never both');
+      }
+
+      // Recording is the one thing this verb writes, and the write is the engine's: the patch is the
+      // block `edit/variants.yaml` holds, so `recordVariant` merges it and this row prints the file it
+      // landed in - the "written" line `timeline --scenes` prints, for the same reason.
+      if (flags.record !== undefined) {
+        const written = recordAlternate({ dir, name: flags.record, patch: patchFrom(flags.patch) });
+
+        if (flags.json) {
+          process.stdout.write(`${JSON.stringify(written, null, 2)}\n`);
+          return 0;
+        }
+
+        process.stdout.write(
+          `${written.relative}: written - ${written.name} changes ${written.targets.join(', ')}\n`,
+        );
+        return 0;
+      }
 
       // Without `--name` the verb reads the file; with it the verb applies one alternate and prints
       // what moved. Both readings are the engine's - `readVariants` decides what a variant is, and
