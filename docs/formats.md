@@ -390,6 +390,43 @@ stale rather than held, and staleness is read from the record a job left rather 
 the caller is told which names have gone stale instead of the reader trusting the file. A release
 that finds no lock is not a failure, because a run that never took the machine owes nothing back.
 
+## Logs
+
+A run leaves `logs/<job>.log`: one line per thing that happened, in the order it happened. A `failed`
+scene's reason is in its log, and a resumed run writes after the run before it rather than over it.
+
+```text
+03  done  scene-01  assets/generated/scene-01.mp4
+```
+
+A line carries a number, an event, a subject and a detail, so the line above says a step made a file
+without a second file to join against.
+
+### The events
+
+| Event | What it says happened |
+|---|---|
+| `opened` | The run took the job and opened its log. |
+| `stepped` | The run began a step. |
+| `done` | A step finished, and the detail names what it left. |
+| `retried` | A step failed and was tried again, as far as the profile's `attempts` allow. |
+| `failed` | A step stopped with an error. |
+| `cancelled` | A stop was asked for, and the run stopped. |
+| `closed` | The run closed the job. |
+
+The list is closed for the reason the visual types are: a reader greps for these words, so an event a
+call site invented is a word no reader knows to look for.
+
+### What a line does not carry
+
+Nothing in a line is a timestamp: the same project run twice writes the same bytes, so a test can
+compare a log and two machines can diff one. The number is the order, and it says where one run ended
+and the next began, because a log is appended rather than rewritten - a job record is written whole
+because a resume reads the whole of it.
+
+A line with no subject, or with no detail, writes what it has rather than a `null` placeholder. A
+detail with no subject is a caller's bug and is refused, because the detail is about the subject.
+
 ## Exports
 
 `export` renders a delivery into `exports/` and writes the record of what it made beside the film.

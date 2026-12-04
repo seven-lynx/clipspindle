@@ -17,6 +17,7 @@ import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
 import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
+import { LOG_EVENTS } from '../src/logs.js';
 import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
@@ -189,6 +190,24 @@ test('the doc states each profile as the bundle the module holds', () => {
 
 test('the doc names the lock a run leaves in jobs/', () => {
   assert.ok(section('Profiles').includes(SLOT_FILE), `the section names ${SLOT_FILE}`);
+});
+
+// A log is the one file the tool writes that a person reads line by line, so the doc works one and
+// the suite reads it back as a line: the events are the module's closed list, and the worked line's
+// four fields are the four a line carries.
+test('the doc and the module name the same log events', () => {
+  assert.deepEqual(tableNames(section('Logs')), [...LOG_EVENTS]);
+});
+
+test('the doc prints a line the module would write', () => {
+  const [, line] = section('Logs').match(/^```text\n([\s\S]*?)^```$/m) ?? [];
+  assert.ok(line, 'the section works one line of a log');
+
+  const [seq, event, subject, detail] = line.trim().split(/\s{2,}/);
+  assert.match(seq, /^\d{2}$/, 'the number is padded to two digits');
+  assert.ok(LOG_EVENTS.includes(event), `"${event}" is an event the module knows`);
+  assert.equal(subject, 'scene-01', 'the third field is the subject');
+  assert.match(detail, /^assets\/generated\//, 'the fourth field is the detail');
 });
 
 // A header that calls the doc silent about what the doc now states - or names a paid debt as the

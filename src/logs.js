@@ -1,10 +1,10 @@
 // The log a run leaves behind: `logs/<job>.log`, one line per thing that happened, in the order it
 // happened.
 //
-// `docs/formats.md` lists `logs/` among the directories a project grows, and says of a `failed`
-// scene that "the reason is in its log". That is the promise this module keeps. The doc still works
-// no example of a line, so the shape below is a debt this module records on its own: a section that
-// prints one line of `logs/<job>.log` is what it waits for. `src/init.js` leaves the directory to the
+// `docs/formats.md` lists `logs/` among the directories a project grows, says of a `failed` scene that
+// "the reason is in its log", and prints one line of one under `## Logs`: the closed events, the number
+// that orders them, and the two absences that stop a line rather than pad it. That section and this
+// module are held to each other by `test/formats.test.js`. `src/init.js` leaves the directory to the
 // step that writes into it, which is this one.
 //
 // Four decisions hold the module together:

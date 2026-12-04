@@ -16,7 +16,15 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Document the profiles and the lock a run takes —
+- **pending** · 2026-12-04 · Document the line a log is made of — `docs/formats.md` grows `## Logs`,
+  working one line of `logs/<job>.log` and stating the closed `LOG_EVENTS` list, that nothing in a
+  line is a timestamp, that a log is appended rather than rewritten, and that an absent subject or
+  detail stops a line rather than padding it. `test/formats.test.js` holds the event table against
+  `LOG_EVENTS` and splits the worked line into its four fields, so a line naming an event the module
+  never heard of fails. `src/logs.js` stops calling the shape a debt. Prose and doc only: no
+  behaviour changes. Proved by `test/formats.test.js`.
+
+- **65097f4** · 2026-12-04 · Document the profiles and the lock a run takes —
   `docs/formats.md` grows `## Profiles` in three subsections: the closed catalog of resource
   profiles in `PROFILE_NAMES` order, the three settings each name is a bundle of with a value per
   profile, and `jobs/gpu.lock` - one job name per line, stale by a finished record rather than by
