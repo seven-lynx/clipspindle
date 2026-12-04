@@ -99,6 +99,27 @@ test('the doc and the module name the same backends', () => {
   assert.deepEqual(tableNames(section('Backends')), [...BACKEND_NAMES]);
 });
 
+// A header that calls the doc silent about what the doc now states is the one claim this suite cannot
+// otherwise see: every list passes, and a reader believes the comment rather than the table. Each
+// entry is the module, the doc text that closed its debt, and the wording it used while the debt was
+// open. The file is read as bytes rather than imported, because what is pinned is the prose.
+const PAID = [
+  ['src/project.js', '## Aspect ratios', /names no list/],
+  ['src/jobs.js', `## ${RECORD}`, /works no example of the record/],
+  ['src/backends/local.js', '## Backends', /no field for a model/],
+  ['src/logs.js', 'logs/', /JOB_DIRECTORY/],
+  ['src/assemble.js', 'rough-cut', /names no list|the YAML subset header/],
+];
+
+test('no header calls a debt the doc has taken on', () => {
+  for (const [file, carried, retired] of PAID) {
+    const text = read(file);
+    assert.doesNotMatch(text, retired, `${file} no longer says the doc names nothing`);
+    assert.ok(text.includes(carried), `${file} names "${carried}", the doc text that closed its debt`);
+    assert.doesNotMatch(text, /the same debt/, `${file} borrows no paid debt as a precedent`);
+  }
+});
+
 // The claim is no longer "the caller carries it" but "here is where it is stated". Read as prose
 // rather than as lines - the claim is what is pinned, and a reflow is not a change - and held
 // against `src/backends/select.js`, the module that reads the two leaves and refuses by their

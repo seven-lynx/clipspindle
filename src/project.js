@@ -33,9 +33,9 @@ export const ROUGH_CUT_FILE = 'edit/rough-cut.yaml';
  * The ratios an export may ask for.
  *
  * The list is closed for the same reason `VISUAL_TYPES` is: the assembler either knows how to fill
- * a frame this shape or it does not. `docs/formats.md` names no list, and this step owns no doc, so
- * the list lives here until a doc step gives it a section to answer to - the same debt the YAML
- * subset header records.
+ * a frame this shape or it does not. `docs/formats.md`'s `## Aspect ratios` carries the same six, in
+ * the order written here, and `test/formats.test.js` holds the two copies against each other - so a
+ * ratio added to one and not the other fails the suite rather than going quiet.
  */
 export const ASPECT_RATIOS = Object.freeze(['16:9', '9:16', '1:1', '4:5', '4:3', '3:4']);
 

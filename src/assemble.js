@@ -59,9 +59,9 @@ export const DRAWN_TYPES = Object.freeze(['title_card', 'placeholder']);
  * The transitions a cut may name.
  *
  * Closed for the reason `ASPECT_RATIOS` in `src/project.js` is: a transition this list does not hold
- * is one the renderer has no way to draw. `docs/formats.md` demonstrates both of these in its
- * example and names no list, and this step owns no doc, so the list lives here until a doc step gives
- * it a section to answer to - the same debt the YAML subset header records.
+ * is one the renderer has no way to draw. `docs/formats.md` demonstrates both in its rough-cut
+ * example and has no list of its own, so the closed list is a debt this module records on its own:
+ * `## Transition types`, beside the visual types it is shaped after, is the section it waits for.
  */
 export const TRANSITIONS = Object.freeze(['cut', 'fade']);
 

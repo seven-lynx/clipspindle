@@ -16,7 +16,23 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Say where the pair comes from — the doc half of the slice, and the
+- **pending** · 2026-12-04 · Say what the doc states — five headers stopped calling a debt the doc
+  has paid, and kept the ones that are still debts. `src/project.js` no longer says
+  `docs/formats.md` "names no list" of aspect ratios: `## Aspect ratios` carries the same six in the
+  order `ASPECT_RATIOS` holds them, and `test/formats.test.js` holds the two copies against each
+  other. `src/jobs.js` no longer says the doc "works no example of the record" - `## Job record`
+  works `jobs/<job>.yaml`, which the same suite reads in the shape `writeJob` writes.
+  `src/backends/local.js` no longer says `project.yaml` has no field for a model or a runtime:
+  `generation.local.model` and `generation.local.runtime` are fields, given a section by
+  `## Backends` and read by `src/backends/select.js`. `src/logs.js` keeps what is still true - no
+  section prints a line of `logs/<job>.log` - and stops citing `JOB_DIRECTORY` in `src/jobs.js` as
+  the model of an unpaid debt. `src/assemble.js` keeps `TRANSITIONS`' own debt and names the section
+  it waits for, `## Transition types`, instead of pointing at the YAML subset header, which records
+  no debt any more. `test/formats.test.js` grows the case that reads the five modules as bytes: the
+  retired wording fails the suite, so a later session cannot re-introduce the claim the rest of the
+  file disproves. Proved by `test/formats.test.js`.
+
+- **98750e1** · 2026-12-04 · Say where the pair comes from — the doc half of the slice, and the
   half a reader trusts: `docs/formats.md`'s `## Backends` stops calling the pair a `local` run
   needs debt, and says where it comes from instead. `generation.local.model.file` is a project
   path resolved against the directory, `generation.local.runtime.command` a name on `PATH` or a

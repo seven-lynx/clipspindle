@@ -2,9 +2,10 @@
 // happened.
 //
 // `docs/formats.md` lists `logs/` among the directories a project grows, and says of a `failed`
-// scene that "the reason is in its log". That is the promise this module keeps. The doc works no
-// example of a line and `src/init.js` leaves the directory to the step that writes into it, which is
-// this one - the same debt `JOB_DIRECTORY` in `src/jobs.js` records.
+// scene that "the reason is in its log". That is the promise this module keeps. The doc still works
+// no example of a line, so the shape below is a debt this module records on its own: a section that
+// prints one line of `logs/<job>.log` is what it waits for. `src/init.js` leaves the directory to the
+// step that writes into it, which is this one.
 //
 // Four decisions hold the module together:
 //

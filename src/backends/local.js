@@ -29,8 +29,10 @@
 //                            thing a regeneration is compared against survives the attempt.
 //
 // The module reads no flag and no `process.argv`: the caller names the project directory, the model
-// and the program. `project.yaml` has no field for a model or a runtime yet, so that debt is
-// recorded here - the same way `ASPECT_RATIOS` records the one `docs/formats.md` has not taken on.
+// and the program. Both are the project's now - `generation.local.model` and
+// `generation.local.runtime` are `project.yaml` fields, given a section by `docs/formats.md`'s
+// `## Backends` and read by `src/backends/select.js` - and an explicit option still wins over the
+// file, which is the precedence that section states.
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
