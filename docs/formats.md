@@ -478,6 +478,42 @@ delivery has nothing to resume.
 `output.subtitles: true`, the cut turns captions on, and there is at least one cue. Those are three
 absences with three meanings, and none of them is a file written empty.
 
+## Preview and render
+
+One renderer is called twice: `preview` draws the whole cut at a size a person can scrub, and `export`
+draws a delivery. It reads no flag and no working directory of its own - the caller names the project
+directory and the program - which is why the command line and the page share it rather than each
+holding a pipeline of its own.
+
+### The preview
+
+`edit/preview.mp4` is where a preview lands, beside the cut it was made from, at `480` pixels on its
+long edge and encoded `veryfast` at `crf 30`. It is not a deliverable and writes no record: nothing in
+the project claims the file is one, and the next preview replaces it rather than accumulating beside
+it.
+
+### The program and its argv
+
+`ffmpeg` is the default program, looked up on `PATH` the way a person who installed it expects; a
+project may name another command, with its own leading arguments, for a build that lives elsewhere.
+
+The argv is built from the plan rather than from the flags: one input per scene - a colour for a drawn
+scene, a still looped for its length for an image - one input per audio track, a `-filter_complex`
+graph that fits every frame to the ratio and draws the fades and the overlays, `-map [v]`, and the
+output last. A film with no audio track is encoded `-an`; one with a track maps `[a]` at `aac` `192k`.
+The video is `libx264` in `yuv420p`, `+faststart`, closed at the length the plan reports with `-t`, so
+a music bed longer than the film cannot make a longer film. A delivery encodes `medium` at `crf 20`.
+
+A render that fails removes the output it started, so the file a person opens is always a film that
+finished. An export from an earlier run is left where it is, because comparing the next attempt
+against it is the point of exporting again.
+
+### The delivery record
+
+A finished export writes it, and it is stated once, under `## Exports`: the film, the record beside it
+and the caption file are one delivery, and this section is where the film is drawn rather than where
+its record is read.
+
 ## The YAML subset
 
 The three files are YAML in a subset, and the subset is closed. A construct outside it is refused

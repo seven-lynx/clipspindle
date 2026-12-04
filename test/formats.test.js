@@ -19,6 +19,13 @@ import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { LOG_EVENTS } from '../src/logs.js';
 import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
+import {
+  DEFAULT_RENDERER,
+  DELIVERY_QUALITY,
+  PREVIEW_FILE,
+  PREVIEW_LONG_EDGE,
+  PREVIEW_QUALITY,
+} from '../src/render.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
 import { parse, REFUSED_CONSTRUCTS, READ_CONSTRUCTS, toValue } from '../src/yaml.js';
@@ -208,6 +215,26 @@ test('the doc prints a line the module would write', () => {
   assert.ok(LOG_EVENTS.includes(event), `"${event}" is an event the module knows`);
   assert.equal(subject, 'scene-01', 'the third field is the subject');
   assert.match(detail, /^assets\/generated\//, 'the fourth field is the detail');
+});
+
+// One renderer, two callers, and three things the doc has to say about it: where a preview lands, how
+// big it is drawn, and what program and argv a render is made of. The delivery record it writes is the
+// one claim this section must not repeat - `## Exports` states it, and this one names it.
+test('the doc states the preview path and the program a render calls', () => {
+  const text = section('Preview and render');
+
+  assert.ok(text.includes(PREVIEW_FILE), `the section names ${PREVIEW_FILE}`);
+  assert.ok(text.includes(String(PREVIEW_LONG_EDGE)), 'the section names the edge a preview draws at');
+  assert.ok(text.includes(PREVIEW_QUALITY.preset), 'the section names the preview preset');
+  assert.ok(text.includes(`crf ${PREVIEW_QUALITY.crf}`), 'the section names the preview crf');
+  assert.ok(text.includes(DEFAULT_RENDERER), `the section names ${DEFAULT_RENDERER}`);
+  assert.ok(text.includes(`crf ${DELIVERY_QUALITY.crf}`), 'the section names the delivery crf');
+  assert.match(text, /## Exports/, 'the record is named where it is stated');
+  assert.doesNotMatch(
+    text,
+    /^\|\s*`schema_version`\s*\|/m,
+    'the delivery record is stated once, under `## Exports`',
+  );
 });
 
 // A header that calls the doc silent about what the doc now states - or names a paid debt as the

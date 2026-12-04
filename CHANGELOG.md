@@ -16,7 +16,17 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Document the line a log is made of — `docs/formats.md` grows `## Logs`,
+- **pending** · 2026-12-04 · Document the preview path and what a render call looks like —
+  `docs/formats.md` grows `## Preview and render` in three subsections: the preview at
+  `edit/preview.mp4`, drawn 480 pixels on its long edge at `veryfast` / `crf 30` and writing no
+  record; the program and the argv `renderArgv` builds from the plan rather than from the flags; and
+  the delivery record, named where it is stated rather than printed a second time.
+  `test/formats.test.js` holds the section to `PREVIEW_FILE`, `PREVIEW_LONG_EDGE`, both qualities
+  and `DEFAULT_RENDERER`, and fails if the record's key table appears outside `## Exports`.
+  `src/render.js` stops calling the three a debt. Prose and doc only: no behaviour changes.
+  Proved by `test/formats.test.js`.
+
+- **d00a618** · 2026-12-04 · Document the line a log is made of — `docs/formats.md` grows `## Logs`,
   working one line of `logs/<job>.log` and stating the closed `LOG_EVENTS` list, that nothing in a
   line is a timestamp, that a log is appended rather than rewritten, and that an absent subject or
   detail stops a line rather than padding it. `test/formats.test.js` holds the event table against
