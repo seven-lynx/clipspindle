@@ -16,7 +16,19 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Document the brief the planner reads — `docs/formats.md` grows
+- **pending** · 2026-12-04 · Give the merge commit its entry — `gate --merge` landed the slice as a
+  merge commit, and the changelog check counts every commit, including one the forge makes: that is
+  the only kind no turn can write into, because it does not exist until it is made. This entry
+  records `8cdc72c` beside the six it carries and stamps the last of them, so `main` passes the gate
+  it landed under. No source or doc changes. Proved by `test/changelog.test.js`.
+
+- **8cdc72c** · 2026-12-04 · Merge pull request #2 from seven-lynx/feat/clipspindle — the merge that
+  put segment 10 and the nine before it on `main`, as a merge commit rather than a squash, because a
+  squash rewrites the hashes the stamped entries claim. Nine segments, thirty-eight steps, all
+  gated. Its own entry is written after it rather than in it, for the reason above.
+  Proved by `test/formats.test.js`, which holds the six sections it carries.
+
+- **91d62d2** · 2026-12-04 · Document the brief the planner reads — `docs/formats.md` grows
   `## The brief` ahead of `## project.yaml`, because it is the first file a person writes: the
   four parts `init` writes, `## What this is` as the one section that becomes scenes, how one
   sentence of it is one scene, how `target_duration_seconds` is shared out, and the three briefs
