@@ -262,6 +262,21 @@ than guessed at.
 | `graphic` | A logo, a diagram or an overlay the user supplied, usually layered over another scene. |
 | `placeholder` | The deliberately empty scene: it renders its on-screen text and carries no media yet. |
 
+## Transition types
+
+A scene's `transition_in` is one of these and nothing else. The list is closed for the reason the
+visual types are: a transition it does not hold is one the renderer has no way to draw, so a cut that
+names one is refused rather than rendered as something else.
+
+| Transition | What it does |
+|---|---|
+| `cut` | The next scene starts where the last one ended: the transition every scene after the first joins with. |
+| `fade` | The next scene arrives over the fade length, and the two scenes overlap by it: the transition the first scene opens with, because there is nothing before it to cut from. |
+
+A film with a fade in it is therefore that much shorter than the cut's start times say, which is why
+`duration_seconds` in the delivery record reports what the film really is rather than what the
+schedule promised.
+
 ## Asset states
 
 A scene's `visual.status` is one of these and nothing else. It says what stands between the scene

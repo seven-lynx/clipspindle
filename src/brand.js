@@ -37,8 +37,7 @@
 //
 // The kit's shape is this module's to state, and no doc owns it yet: `docs/formats.md` demonstrates
 // `project.yaml`, the storyboard and the cut, and the step that writes a brand-kit section is what
-// gives these fields something to answer to. Until then they are a debt recorded here, the way
-// `TRANSITIONS` records its own.
+// gives these fields something to answer to. Until then they are a debt recorded here.
 //
 // This module reads no flag and no `process.argv`. The caller names the project directory; the CLI is
 

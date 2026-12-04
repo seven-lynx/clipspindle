@@ -16,7 +16,18 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Keep only the debts that are debts — the three headers that cited a
+- **pending** · 2026-12-04 · Document the transitions a cut may name — `docs/formats.md` grows
+  `## Transition types`, beside `## Visual types`: the closed list `TRANSITIONS` holds, in its
+  order, with `cut` as the one every scene after the first joins with and `fade` as the one the
+  first opens with out of nothing, and the note that a fade overlaps two scenes so
+  `duration_seconds` reports the film rather than the schedule. `test/formats.test.js` holds the
+  section's table against `TRANSITIONS` through `tableCells`, so a name one copy has and the other
+  never heard of fails in either direction. `src/assemble.js` stops calling the list a debt the doc
+  records nowhere, and `src/overlays.js` and `src/brand.js` stop citing it as the precedent for a
+  debt of their own - theirs are still open. Prose and doc only: no behaviour changes. Proved by
+  `test/formats.test.js`.
+
+- **ff52e74** · 2026-12-04 · Keep only the debts that are debts — the three headers that cited a
   paid debt as the precedent for one still owed now name the section each waits for instead.
   `src/profiles.js` drops `JOB_DIRECTORY` and waits for `## Profiles`: the three names, the
   settings each one is a bundle of, and the lock file a run leaves in `jobs/`. `src/render.js`

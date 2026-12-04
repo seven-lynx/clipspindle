@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { BACKEND_NAMES } from '../src/backends/select.js';
+import { TRANSITIONS } from '../src/assemble.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
@@ -87,6 +88,12 @@ test('the doc and the module name the same visual types', () => {
 
 test('the doc and the module name the same asset states', () => {
   assert.deepEqual(tableNames(section('Asset states')), [...ASSET_STATES]);
+});
+
+// A transition is a bare word like a visual type, but held to the module's order rather than to a
+// snake_case shape: the list is the order a cut reaches them in, and `tableCells` reads it.
+test('the doc and the module name the same transitions', () => {
+  assert.deepEqual(tableCells(section('Transition types')), [...TRANSITIONS]);
 });
 
 test('the doc and the module name the same aspect ratios', () => {

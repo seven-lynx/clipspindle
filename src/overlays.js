@@ -29,8 +29,8 @@
 //
 // The frame is geometry, and no doc owns it yet: the export-preset step is what gives caption-safe
 // areas a section to answer to. Until then the numbers below are the ones this build places against,
-// recorded as a debt the way `TRANSITIONS` records its own - so the next step changes a constant here
-// rather than hunting a number in a renderer.
+// recorded as a debt here, so the next step changes a constant rather than hunting a number in a
+// renderer.
 //
 // This module reads no flag and no `process.argv`. The caller names the project directory; the CLI is
 // one caller of it, and a future GUI is a second caller rather than a second pipeline.
