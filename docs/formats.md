@@ -344,6 +344,57 @@ machine that has the field and not the file, or the command and not the program,
 question - it answers with the field to fix, `generation.local.model.file` for weights that are not
 there and `generation.local.runtime.command` for a command it cannot find.
 
+## Exports
+
+`export` renders a delivery into `exports/` and writes the record of what it made beside the film.
+The directory is created by the step that writes into it, for the reason `init` leaves it out of a
+new project: a directory nothing reads yet is a promise the tool cannot keep.
+
+### Formats
+
+`--format` is one of these and nothing else, and each value is the ratio that name fills. A format
+this table does not hold is refused with the ones it does, rather than rendered into a frame nothing
+was planned for.
+
+| Format | What it fills |
+|---|---|
+| `vertical` | `9:16`, the shape `init` writes and the one the product-ad template starts in. |
+| `landscape` | `16:9`, a guide or a walkthrough watched on a desktop. |
+| `square` | `1:1`, a feed post, with the least room for captions. |
+
+### The record
+
+`exports/<format>.yaml` keeps the settings the render actually used, in this order, with no line for
+anything the run did not state. It is read off the render rather than off the flags, so a record and
+the film beside it cannot disagree, and it carries no timestamp: exporting the same cut twice writes
+the same bytes.
+
+| Key | What it holds |
+|---|---|
+| `schema_version` | The version of the project format the record was written under. |
+| `format` | The name from the table above that the delivery was asked for. |
+| `aspect_ratio` | The ratio that name fills. |
+| `resolution` | The frame the render drew, as a width and a height. |
+| `fps` | The frame rate the film was drawn at. |
+| `renderer` | The command that drew it, not its whole argv. |
+| `software` | The name and version of this tool, read from `package.json` rather than passed in. |
+| `path` | Where the film sits, project-relative. |
+| `duration_seconds` | What the film really is rather than what the cut's start times promised: a fade overlaps two scenes and makes the film that much shorter. |
+| `scenes` | One line per scene, in the film's order, each with the `id` it had and the `duration_seconds` it drew. |
+
+A `captions` line joins the record only when a caption file was written, because an export with
+captions off and an export whose captions were empty are two different runs.
+
+A second export of the same cut writes over the first record rather than appending to it: the record
+is the run's, not a history of runs. A job record keeps its steps because a resume needs them; a
+delivery has nothing to resume.
+
+### The caption file
+
+`exports/<format>.srt` is written beside the film, and it is owed only when the project says
+`output.subtitles: true`, the cut turns captions on, and there is at least one cue. Those are three
+absences with three meanings, and none of them is a file written empty.
+
 ## The YAML subset
 
 The three files are YAML in a subset, and the subset is closed. A construct outside it is refused

@@ -16,7 +16,17 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Document the transitions a cut may name — `docs/formats.md` grows
+- **pending** · 2026-12-04 · Document the delivery record and the caption beside it —
+  `docs/formats.md` grows `## Exports` in three subsections: the formats `--format` may name, in
+  `EXPORT_FORMATS` order with the ratio each fills; the record `exports/<format>.yaml` keeps, its
+  ten keys in `recordOf`'s order and no line for what the run did not state; and the caption file
+  `exports/<format>.srt`, owed on three absences rather than written empty.
+  `test/formats.test.js` holds the formats against `Object.keys(EXPORT_FORMATS)` and the record's
+  keys against `recordOf`, read out of `src/export.js` as bytes the way the `PAID` table is, so a
+  key added, dropped or reordered in either place fails. `src/export.js` stops calling both a debt.
+  Doc and prose only: no behaviour changes. Proved by `test/formats.test.js`.
+
+- **bfaf50d** · 2026-12-04 · Document the transitions a cut may name — `docs/formats.md` grows
   `## Transition types`, beside `## Visual types`: the closed list `TRANSITIONS` holds, in its
   order, with `cut` as the one every scene after the first joins with and `fade` as the one the
   first opens with out of nothing, and the note that a fade overlaps two scenes so

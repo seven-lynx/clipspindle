@@ -15,6 +15,7 @@ import test from 'node:test';
 
 import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
+import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
@@ -82,6 +83,27 @@ function examples(text) {
   return [...text.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
 }
 
+/**
+ * The keys `recordOf` returns, in the order the object literal lists them.
+ *
+ * Read out of `src/export.js` as bytes for the reason the `PAID` table is: `recordOf` is private, and
+ * the claim being pinned is the record's shape rather than the function's call. A key that is only
+ * written when the run stated it - `captions` - is spread in rather than listed, so it is a line the
+ * doc states as conditional instead of a row here.
+ */
+function exportRecordKeys() {
+  const text = read('src/export.js');
+  const body = text.slice(text.indexOf('function recordOf('));
+  const start = body.indexOf('return {');
+  const end = body.indexOf('\n  };', start);
+  return body
+    .slice(start + 'return {'.length, end)
+    .split('\n')
+    .map((line) => line.trim())
+    .map((line) => line.match(/^([a-z_]+)[,:]/)?.[1])
+    .filter(Boolean);
+}
+
 test('the doc and the module name the same visual types', () => {
   assert.deepEqual(tableNames(section('Visual types')), [...VISUAL_TYPES]);
 });
@@ -104,6 +126,23 @@ test('the doc and the module name the same aspect ratios', () => {
 // and the two claims a table cannot carry have a test of their own, read as prose.
 test('the doc and the module name the same backends', () => {
   assert.deepEqual(tableNames(section('Backends')), [...BACKEND_NAMES]);
+});
+
+// The formats are a table of names and the ratios they fill; the delivery record is the second
+// example the tool writes rather than a person, so it is read as a record the way `jobs/<job>.yaml`
+// is - its keys, in the order `recordOf` returns them.
+test('the doc and the module name the same export formats', () => {
+  assert.deepEqual(tableNames(subsection('Exports', 'Formats')), Object.keys(EXPORT_FORMATS));
+});
+
+test('the doc works the delivery record in the keys recordOf writes', () => {
+  assert.deepEqual(tableNames(subsection('Exports', 'The record')), exportRecordKeys());
+});
+
+test('the doc says when a delivery owes a caption file', () => {
+  const text = section('Exports').replace(/\s+/g, ' ');
+  assert.ok(text.includes(`<format>${CAPTION_EXTENSION}`), 'the section names the caption file');
+  assert.match(text, /three absences with three meanings/);
 });
 
 // A header that calls the doc silent about what the doc now states - or names a paid debt as the
