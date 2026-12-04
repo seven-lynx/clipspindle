@@ -37,6 +37,7 @@ import { PROJECT_FILE, ROUGH_CUT_FILE } from '../src/project.js';
 import {
   DEFAULT_RENDERER,
   DELIVERY_QUALITY,
+  DRAWN_TEXT,
   FADE_SECONDS,
   IMAGE_EXTENSIONS,
   PREVIEW_FILE,
@@ -135,6 +136,21 @@ function kitted(t) {
 function cardOnly(t) {
   const dir = cut(t);
   writeBrandKit({ dir, kit: { end_card: KIT.end_card } });
+  return dir;
+}
+
+/** A font file in the project, at the project-relative path a kit names its type by. */
+function fontFile(dir) {
+  const relative = 'assets/graphics/brand/inter.ttf';
+  mkdirSync(join(dir, 'assets/graphics/brand'), { recursive: true });
+  writeFileSync(join(dir, relative), 'not really a font');
+  return relative;
+}
+
+/** The same cut, with a kit that states the colours and the type its cards are drawn in. */
+function typed(t) {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { ...KIT, fonts: [{ family: 'Inter', path: fontFile(dir) }] } });
   return dir;
 }
 
@@ -479,6 +495,98 @@ test('a kit that states no background draws the colour this build has always use
     renderArgv({ plan: stated }).args.indexOf(`color=c=${KIT.colors.background}:s=720x1280:r=24:d=4`),
     'the kit changes a value in one place, not the shape of the command',
   );
+});
+
+test('a card states its words in the rectangle the overlays measured', (t) => {
+  const dir = typed(t);
+  const plan = planRender({ dir });
+  const script = filterText(plan);
+  const [card] = plan.titles;
+
+  assert.equal(card.scene, 'scene-03', 'the closing card is a layer of the plan');
+  assert.deepEqual(
+    card.rect,
+    { x: 43, y: 1082, width: 634, height: 70 },
+    'the safe margin, the foot of the band and one line of it',
+  );
+  assert.ok(script.includes('drawtext=text=Try it today:fontfile='), script);
+  assert.ok(script.includes('inter.ttf'), 'the type the kit names its file for');
+  assert.ok(
+    script.includes(
+      `fontsize=${card.rect.height}:fontcolor=${KIT.colors.text}:x=${card.rect.x}:y=${card.rect.y}:expansion=none`,
+    ),
+    'the size, the colour and the corner are the ones the plan measured rather than constants',
+  );
+});
+
+test('a project with no kit draws the card in the colour this build has always used', (t) => {
+  const plan = planRender({ dir: cut(t) });
+  const script = filterText(plan);
+
+  assert.equal(plan.ok, true, 'a card is the film\'s, not the kit\'s');
+  assert.ok(
+    script.includes(`drawtext=text=Try it today:fontsize=70:fontcolor=${DRAWN_TEXT}:x=43:y=1082:expansion=none`),
+    script,
+  );
+  assert.equal(script.includes('fontfile='), false, 'and in the type the renderer keeps, because no kit named one');
+});
+
+test('a card that wraps is one drawtext per line, stacked down its rectangle', (t) => {
+  const dir = typed(t);
+  updateScene(dir, 'scene-03', { on_screen_text: 'Spring is here. Start free today.' });
+  const script = filterText(planRender({ dir }));
+
+  assert.ok(script.includes('drawtext=text=Spring is here.'), script);
+  assert.ok(script.includes(':x=43:y=1012:expansion=none,drawtext=text=Start free today.'), script);
+  assert.ok(script.includes(':x=43:y=1082:expansion=none'), 'the second line sits one line lower than the first');
+});
+
+test('a card that does not fit is reported and not drawn at all', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-03', { on_screen_text: 'Supercalifragilisticexpialidocious' });
+
+  const plan = planRender({ dir });
+
+  assert.deepEqual(codes(plan), ['overlay-overflow']);
+  assert.equal(plan.titles[0].placed, false);
+  assert.equal(plan.titles[0].rect, null, 'there is no rectangle to draw it in');
+  assert.equal(filterText(plan).includes('drawtext'), false, 'so no half of it is drawn');
+});
+
+test('a preview draws the card inside the preview rather than below it', (t) => {
+  const preview = planRender({ dir: typed(t), longEdge: PREVIEW_LONG_EDGE });
+  const [card] = preview.titles;
+  const script = filterText(preview);
+
+  assert.equal(preview.frame.resolution, '270x480');
+  assert.ok(
+    card.rect.y + card.rect.height <= preview.frame.height,
+    `the words land on the frame: ${JSON.stringify(card.rect)}`,
+  );
+  assert.ok(script.includes(`x=${card.rect.x}:y=${card.rect.y}:expansion=none`), script);
+});
+
+test('a kit that names fonts and no type is reported rather than drawn empty', (t) => {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { fonts: [{ family: 12 }] } });
+
+  const plan = planRender({ dir });
+
+  assert.equal(plan.ok, false);
+  assert.deepEqual(codes(plan), ['overlay-font-missing']);
+  assert.equal(plan.findings[0].file, 'brands/default.yaml', 'the kit that has no type to name');
+  assert.equal(plan.findings[0].field, 'fonts');
+});
+
+test('a word a graph would read as its own is drawn as the word it is', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-03', { on_screen_text: "It's 100%: free, today" });
+
+  const script = filterText(planRender({ dir }));
+
+  assert.ok(script.includes(String.raw`text=It\\\'s 100%\\: free\,:fontsize=70`), script);
+  assert.ok(script.includes(',drawtext=text=today:fontsize=70'), 'the second line is its own drawtext');
+  assert.ok(script.includes(':x=43:y=1082:expansion=none[s2]'), script);
 });
 
 test('a film with no audio is muxed with no audio track at all', (t) => {

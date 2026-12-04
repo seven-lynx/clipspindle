@@ -463,7 +463,19 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-04 · Wear the kit's colours — a drawn scene is no longer one constant:
+- **pending** · 2026-12-04 · Draw the cards' words — the words a `title_card` states reach the
+  screen: `planRender` carries the `titles` `planOverlays` already returns, each placed rectangle
+  scaled into the frame this film is drawn in, so a preview draws the card on the preview rather
+  than below it, and `filterText` draws one `drawtext` per placed line inside it, one line height
+  tall, in the kit's `text` colour or `DRAWN_TEXT` when it states none. `titleFont` takes
+  `fontfile=` from the kit's first font that names a file, else `font=` from the first that names a
+  family, and `escapeGraph` escapes a value for both levels a renderer reads a graph at: an
+  apostrophe, a colon or a comma in a card is a parse error without it, which was asked of a
+  renderer rather than guessed. A kit that names fonts and neither a file nor a family is
+  `overlay-font-missing`, refused rather than drawn empty, and a card too long for the safe area
+  is still reported and left undrawn. Proved by `test/render.test.js`.
+
+- **04d7ce8** · 2026-12-04 · Wear the kit's colours — a drawn scene is no longer one constant:
   `brandColor` on `src/render.js` reads a role off `plan.brand.colors` and falls back when the kit
   states none, so `renderArgv` fills a card with the background the kit wrote and
   `DRAWN_BACKGROUND` is what a project without one is drawn on. One substitution for every

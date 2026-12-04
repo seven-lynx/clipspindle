@@ -3,7 +3,7 @@
 //
 // `assemble` schedules the cut and `overlays` places what goes on top; this module is the one reader
 // that turns both into something a renderer can execute, and the one caller of the program that does
-// it. Five decisions hold it together:
+// it. Six decisions hold it together:
 //
 //   a plan, then a program   the plan is data - `planRender` reads the project and says what the film
 //                            is, with no program and no side effect - and `renderArgv` turns that data
@@ -21,6 +21,12 @@
 //                            that leaves the project, and a caption that would be cropped are
 //                            findings - and a plan with one is not `ok`, so the render refuses
 //                            before the slow part rather than at minute two of an encode.
+//   a card is drawn          the words a title card carries are placed by `src/overlays.js` and drawn
+//                            here, one `drawtext` per line, in the rectangle that module measured and in
+//                            the type the kit names - or in the renderer's own default for a project
+//                            that names none, because a card is the film's rather than the kit's. A kit
+//                            that names fonts and neither a file nor a family has no type to draw one
+//                            in, so the plan reports it rather than the card going out empty.
 //   the fade has a length  a `fade` overlaps the two scenes it joins for `FADE_SECONDS`, at most half
 //                            of the shorter one, so a scene of one second is not swallowed by its own
 //                            transition. A film with a fade in it is therefore that much shorter than
@@ -82,6 +88,15 @@ export const FADE_SECONDS = 0.5;
  * the value a project that wrote no kit, or a kit that names no background, has always been drawn on.
  */
 export const DRAWN_BACKGROUND = 'black';
+
+/**
+ * The colour a card's words are drawn in when the kit states no `text` role of its own.
+ *
+ * `DRAWN_BACKGROUND`'s other half: a project that never wrote a kit has its cards drawn the way this
+ * build always has, and a kit that is silent about the text role draws them in the same colour rather
+ * than in one nobody named. Both go through `brandColor`, so the kit changes a value in one place.
+ */
+export const DRAWN_TEXT = 'white';
 
 /**
  * The extensions a still image can carry, so a still is held for its scene's length rather than
@@ -248,6 +263,46 @@ export function scaleFrame(frame, longEdge) {
 }
 
 /**
+ * A rectangle `src/overlays.js` measured, as the same rectangle in the frame this film is drawn in.
+ *
+ * That module places a card against the project's `output.resolution` while a preview is drawn at
+ * `PREVIEW_LONG_EDGE` on its long edge, so its own numbers would put a line below the preview's frame.
+ * The two frames hold one shape - `scaleFrame` scales a film rather than cropping it - so the rectangle
+ * is the same placement at another size, not a second opinion about where text sits.
+ */
+function scaleRect(rect, from, to) {
+  const across = to.width / from.width;
+  const down = to.height / from.height;
+
+  return {
+    x: Math.round(rect.x * across),
+    y: Math.round(rect.y * down),
+    width: Math.round(rect.width * across),
+    height: Math.round(rect.height * down),
+  };
+}
+
+/**
+ * The finding that says a kit names fonts and states no type to draw a card in.
+ *
+ * The one case in which a card has no words on screen: a kit that names no font at all leaves the type
+ * to the renderer's own, which is what a project that never wrote a kit has always had, while a kit
+ * that names fonts and gives neither a file nor a family has said something about the type and said
+ * nothing usable - the `src/brand.js` rule that absence is a fact, read the other way round.
+ */
+function missingFont(relative) {
+  return {
+    code: 'overlay-font-missing',
+    file: relative,
+    scene: null,
+    field: 'fonts',
+    message:
+      `${relative}: fonts names neither a file nor a family - a card is drawn in the type a kit names, ` +
+      'so the card is reported rather than drawn empty',
+  };
+}
+
+/**
  * The finding that says a scene's media is not where the storyboard says, by scene label.
  *
  * `validateProject` has already resolved every path against the project directory and decided
@@ -314,9 +369,13 @@ function summarise({ scenes, frame, duration_seconds, captions, findings }) {
 
 /**
  * The film the project in `dir` describes, as data: the frame it fills, its scenes in cut order at the
- * times the cut gave them, the narration and music underneath, the captions a person wrote, the brand kit
- * the project keeps - applied to that frame by `applyBrand`, or `null` for a project that wrote none - and
- * every fault that keeps one of those from being drawn.
+ * times the cut gave them, the narration and music underneath, the cards the cut places and the
+ * captions a person wrote, the brand kit the project keeps - applied to that frame by `applyBrand`, or
+ * `null` for a project that wrote none - and every fault that keeps one of those from being drawn.
+ *
+ * The cards are the overlays report's own, with each placed rectangle scaled into the frame this film
+ * is drawn in: `titles` is what `filterText` draws, so a preview draws the words inside the preview
+ * rather than at the numbers the project's resolution measured.
  *
  * Nothing is rendered and nothing is written - the plan is what a caller reports, what `renderArgv`
  * executes and what `src/export.js` records. `aspect_ratio` defaults to the project's own, so a
@@ -484,6 +543,22 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     for (const finding of brand.findings) addFinding(finding);
   }
 
+  // The cards ride the same report, moved into the frame this film is drawn in: the rectangle
+  // `src/overlays.js` measured against the project's resolution is that module's answer, and
+  // `filterText` draws it rather than measuring the words a second time.
+  const titles = overlays.titles.map((layer) => ({
+    ...layer,
+    rect: layer.rect === null ? null : scaleRect(layer.rect, overlays.frame, frame),
+  }));
+
+  // A card with no type to draw it in is the one absence a renderer cannot paint over, and a kit that
+  // names fonts yet neither a file nor a family is the only way to reach it. Reported once, here, so a
+  // film with three cards says `overlay-font-missing` once rather than once per card.
+  const font = titleFont(brand);
+  if (font === null && brand !== null && brand.fonts.length > 0 && titles.some((layer) => layer.placed)) {
+    addFinding(missingFont(brand.relative));
+  }
+
   const captions = { enabled: overlays.captions.enabled, cues: overlays.captions.cues };
   const duration_seconds = round(at);
   const absolute = resolve(loaded.dir, path);
@@ -494,6 +569,7 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     scenes,
     joins,
     audio,
+    titles,
     captions,
     brand,
     subtitles: loaded.project?.output?.subtitles === true,
@@ -538,16 +614,94 @@ function audioTracks(plan) {
 }
 
 /**
+ * A value as the filter graph carries it, escaped for both levels ffmpeg reads it at.
+ *
+ * `-filter_complex` is split into filters first - `,`, `;` and a bracket end one - and the filter then
+ * splits its own options on `:`, so a value is read twice and each read has its own special characters:
+ * `\`, `'` and `:` in the filter's words, and `\`, `'`, `;`, `,`, `[` and `]` in the graph's. A value
+ * quoted once is unquoted by the first read and split by the second, which is how an apostrophe in a
+ * card became a parse error until the graph was handed to a renderer and asked.
+ *
+ * Every value this module puts in a graph goes through here, so the two reads are escaped where the
+ * graph is built rather than remembered in each option.
+ */
+function escapeGraph(value) {
+  const filter = value.replace(/[\\':]/g, (character) => `\\${character}`);
+  return filter.replace(/[\\';,[\]]/g, (character) => `\\${character}`);
+}
+
+/**
+ * The type a card is drawn in, as the option `drawtext` takes - or `null` for a kit that names no font.
+ *
+ * The first font that names a file wins, made absolute the way every other input is, because the
+ * renderer runs in the project directory but a caller running the same argv elsewhere would find a
+ * relative path only by luck. Its separators become forward slashes on the way in: the graph reads a
+ * backslash as an escape at both levels it parses, so a Windows path travels as `C:/dir/file.ttf` and
+ * arrives as the file it names - which a renderer on this machine was asked, rather than assumed. A
+ * family with no file is a type the renderer may already have, which `docs/formats.md` calls not a
+ * fault, so it is named rather than refused.
+ */
+function titleFont(brand) {
+  const fonts = Array.isArray(brand?.fonts) ? brand.fonts : [];
+  const filed = fonts.find((font) => typeof font.path === 'string' && font.path !== '');
+  if (filed !== undefined) {
+    const path = resolve(brand.dir, filed.path).split('\\').join('/');
+    return `fontfile=${escapeGraph(path)}`;
+  }
+
+  const named = fonts.find((font) => typeof font.family === 'string' && font.family !== '');
+  return named === undefined ? null : `font=${escapeGraph(named.family)}`;
+}
+
+/**
+ * The `drawtext` a placed layer becomes: one per line, in the rectangle `src/overlays.js` measured.
+ *
+ * A line rather than a layer because a newline cannot travel inside a filtergraph option - the graph
+ * would have to carry a raw one - and because each line then lands on the row that module reserved for
+ * it: the rectangle is as many lines high as the layer holds, so one line of it is one line height,
+ * at whichever size the rectangle was measured. `expansion=none` because a card is words a person
+ * wrote - a `%` in one is a percent sign, not the start of a template.
+ */
+function drawtexts(layer, { color, font }) {
+  const size = Math.round(layer.rect.height / layer.lines.length);
+
+  return layer.lines.map((line, index) =>
+    `drawtext=${[
+      `text=${escapeGraph(line)}`,
+      ...(font === null ? [] : [font]),
+      `fontsize=${size}`,
+      `fontcolor=${escapeGraph(color)}`,
+      `x=${layer.rect.x}`,
+      `y=${layer.rect.y + index * size}`,
+      'expansion=none',
+    ].join(':')}`,
+  );
+}
+
+/**
  * The filter graph a plan is drawn by: one chain per scene, the joins between them, and the audio mix.
  *
  * Every scene is fitted into the frame rather than cropped to it, and forced to the same pixel format
  * and rate, because `concat` and `xfade` refuse inputs that disagree about either. The first scene
  * fades up from black when the cut opens with a fade; every later fade is an `xfade`, and every later
  * cut is a `concat`. The last label is `[v]`, which is what `renderArgv` maps.
+ *
+ * A card is drawn on the scene that carries it rather than on the finished film, so its words are up
+ * for exactly the seconds that scene is and a fade takes them up with the frame they sit on - no time
+ * arithmetic, and nothing to go wrong when a fade shortens the film.
  */
 export function filterText(plan) {
   const { frame } = plan;
   const lines = [];
+  const color = brandColor(plan, 'text', DRAWN_TEXT);
+  const font = titleFont(plan.brand);
+  const cards = new Map();
+
+  // One card per scene: a drawn scene states one `on_screen_text`, and a layer that did not fit keeps
+  // no rectangle to be drawn in - its `overlay-overflow` finding is the whole of what it says.
+  for (const layer of plan.titles ?? []) {
+    if (layer.placed && layer.rect !== null && !cards.has(layer.scene)) cards.set(layer.scene, layer);
+  }
 
   plan.scenes.forEach((scene, index) => {
     const chain = [
@@ -559,6 +713,9 @@ export function filterText(plan) {
       'setpts=PTS-STARTPTS',
       'format=yuv420p',
     ];
+
+    const card = cards.get(scene.id);
+    if (card !== undefined) chain.push(...drawtexts(card, { color, font }));
 
     if (index === 0 && scene.transition_in === 'fade') {
       chain.push(`fade=t=in:st=0:d=${round(Math.min(FADE_SECONDS, scene.duration_seconds / 2))}`);
