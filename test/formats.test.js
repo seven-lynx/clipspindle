@@ -17,6 +17,7 @@ import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
 import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
+import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
 import { parse, REFUSED_CONSTRUCTS, READ_CONSTRUCTS, toValue } from '../src/yaml.js';
@@ -104,6 +105,18 @@ function exportRecordKeys() {
     .filter(Boolean);
 }
 
+/**
+ * Every row of every table in a section, as its cells, in order, with the backticks taken off.
+ *
+ * `tableCells` reads a row's first cell because a list names one thing per row; a profile's settings
+ * are a value per profile, so the row is the surface and its cells are the claim.
+ */
+function tableRows(text) {
+  return [...text.matchAll(/^\|(.+)\|$/gm)]
+    .map((match) => match[1].split('|').map((cell) => cell.trim().replace(/^`|`$/g, '')))
+    .filter((cells) => !cells.every((cell) => /^:?-+:?$/.test(cell)));
+}
+
 test('the doc and the module name the same visual types', () => {
   assert.deepEqual(tableNames(section('Visual types')), [...VISUAL_TYPES]);
 });
@@ -143,6 +156,39 @@ test('the doc says when a delivery owes a caption file', () => {
   const text = section('Exports').replace(/\s+/g, ' ');
   assert.ok(text.includes(`<format>${CAPTION_EXTENSION}`), 'the section names the caption file');
   assert.match(text, /three absences with three meanings/);
+});
+
+// A profile is a name and a bundle of settings, so the doc carries two tables: the catalog, read by
+// its first cell, and a value per profile, read by the row. The second is what holds the doc to
+// `RESOURCE_PROFILES` - a retry count that drifted in one copy and not the other is otherwise only
+// visible in a run nobody made.
+test('the doc and the module name the same profiles', () => {
+  assert.deepEqual(
+    tableCells(subsection('Profiles', 'The profiles')),
+    [...PROFILE_NAMES],
+  );
+});
+
+test('the doc states each profile as the bundle the module holds', () => {
+  const [head, ...rows] = tableRows(subsection('Profiles', 'The settings'));
+  assert.deepEqual(head.slice(1), [...PROFILE_NAMES], 'the columns are the profiles, in order');
+
+  const stated = Object.fromEntries(PROFILE_NAMES.map((name) => [name, {}]));
+  for (const [setting, ...values] of rows) {
+    values.forEach((value, index) => {
+      stated[head[index + 1]][setting] = value === 'true' ? true : value === 'false' ? false : Number(value);
+    });
+  }
+
+  for (const name of PROFILE_NAMES) {
+    const { summary, ...bundle } = RESOURCE_PROFILES[name];
+    assert.ok(summary.length > 0, `src/profiles.js summarises ${name}`);
+    assert.deepEqual(stated[name], bundle, `docs/formats.md states ${name} as the module holds it`);
+  }
+});
+
+test('the doc names the lock a run leaves in jobs/', () => {
+  assert.ok(section('Profiles').includes(SLOT_FILE), `the section names ${SLOT_FILE}`);
 });
 
 // A header that calls the doc silent about what the doc now states - or names a paid debt as the

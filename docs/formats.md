@@ -344,6 +344,52 @@ machine that has the field and not the file, or the command and not the program,
 question - it answers with the field to fix, `generation.local.model.file` for weights that are not
 there and `generation.local.runtime.command` for a command it cannot find.
 
+## Profiles
+
+`generation.profile` names a bundle of resource settings, not a guarantee about a machine: a profile
+is a promise made to the person running the tool, and what fits on the disk and the GPU in front of
+them is the backend's to say. An 8 GB target makes one GPU-heavy job at a time the default.
+
+### The profiles
+
+The list is closed for the reason the templates are: a profile the tool does not know is not a run it
+can schedule, so it is refused with the three there are rather than guessed at. `low-memory` is what
+a project that states none is read as, at the value `init` writes.
+
+| Profile | What it asks of the machine |
+|---|---|
+| `low-memory` | One GPU-heavy job at a time, the model unloaded when the run ends, one retry. |
+| `balanced` | One GPU-heavy job at a time, the model kept warm, two retries. |
+| `quality` | One GPU-heavy job at a time, the model kept warm, three retries. |
+
+### The settings
+
+Each name is a bundle of three settings, and the project wins over two of them:
+
+| Setting | `low-memory` | `balanced` | `quality` |
+|---|---|---|---|
+| `max_parallel_jobs` | 1 | 1 | 1 |
+| `attempts` | 2 | 3 | 4 |
+| `unload_model_after_job` | true | false | false |
+
+A `project.yaml` that states `max_parallel_jobs` or `unload_model_after_job` gets what it states, and
+one that states neither inherits the profile's. `attempts` is not a project setting: a retry is the
+run's promise about a failed step rather than a value a file carries, and a step that was cancelled is
+never retried - a person asking a job to stop gets a stopped job, not one with another attempt to go.
+
+### The lock file
+
+`jobs/gpu.lock` is how one GPU-heavy job at a time is kept between two processes: a file rather than a
+variable, because the command line and the page are separate processes, and a file outlives the one
+that made it. It holds one bare job name per line and no YAML: the lock is not project data - it is
+one process telling the next which job is in flight - so it holds nothing a person edits.
+
+A run takes the lock and writes its job name; it releases the lock when the run ends, leaving the
+other names where they were. A lock naming a job whose record in `jobs/<job>.yaml` is finished is
+stale rather than held, and staleness is read from the record a job left rather than from a timestamp:
+the caller is told which names have gone stale instead of the reader trusting the file. A release
+that finds no lock is not a failure, because a run that never took the machine owes nothing back.
+
 ## Exports
 
 `export` renders a delivery into `exports/` and writes the record of what it made beside the film.

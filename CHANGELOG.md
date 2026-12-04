@@ -16,7 +16,17 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Document the delivery record and the caption beside it —
+- **pending** · 2026-12-04 · Document the profiles and the lock a run takes —
+  `docs/formats.md` grows `## Profiles` in three subsections: the closed catalog of resource
+  profiles in `PROFILE_NAMES` order, the three settings each name is a bundle of with a value per
+  profile, and `jobs/gpu.lock` - one job name per line, stale by a finished record rather than by
+  a clock. It says which settings a project overrides, that `attempts` is not one of them, and that
+  a cancelled step is never retried. `test/formats.test.js` gains `tableRows` and holds the catalog
+  against `PROFILE_NAMES`, each profile's bundle against `RESOURCE_PROFILES`, and the lock against
+  `SLOT_FILE`. `src/profiles.js` stops calling the catalog and the lock a debt. Prose and doc only:
+  no behaviour changes. Proved by `test/formats.test.js`.
+
+- **7fd857a** · 2026-12-04 · Document the delivery record and the caption beside it —
   `docs/formats.md` grows `## Exports` in three subsections: the formats `--format` may name, in
   `EXPORT_FORMATS` order with the ratio each fills; the record `exports/<format>.yaml` keeps, its
   ten keys in `recordOf`'s order and no line for what the run did not state; and the caption file
