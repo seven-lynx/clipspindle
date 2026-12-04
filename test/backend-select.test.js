@@ -1,11 +1,17 @@
 // Which backend a project asks for (`src/backends/select.js`): the closed list of names, the two
 // objects behind them, and the refusals for a project that names none of them.
 //
-// The `local` branch is proved without a model. `createLocalBackend` reports what a machine is
-// missing rather than throwing, so "nothing is set up here" is a state a test can assert - and a
-// model file plus a program are supplied only to check that the pair a caller hands over is the pair
-// the backend reports, which is the same reason `test/local-backend.test.js` points `runtime` at a
-// tiny program instead of at a real generator.
+// The `local` branch answers three ways now. A project that states `generation.local` is read from
+// the file, and the tests write the weights inside the temporary project so a `model.file` resolved
+// against `dir` and one resolved against a working directory are told apart by what `inspect` says.
+// A project that states neither leaf, with no option to stand in for it, is refused with the dotted
+// field: a run that invented a model would be the same invention as a guessed backend. A caller's
+// own `{ model, runtime }` outranks the file, whole rather than field by field, which is why one test
+// hands over a pair the file it was given contradicts.
+//
+// The weights are two bytes and the program is `process.execPath`, for the reason
+// `test/local-backend.test.js` points `runtime` at a tiny program instead of a real generator: the
+// selector's question is which pair reached the backend, not what the pair makes.
 
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -26,6 +32,9 @@ function workspace(t) {
 /** The one setting the selector reads, as `readProject` hands it over. */
 const naming = (backend) => ({ generation: { video_backend: backend } });
 
+/** The same setting, plus the pair a `local` run needs, as `generation.local`. */
+const stating = (local) => ({ generation: { video_backend: 'local', local } });
+
 test('the backends a project may name are two, and the list is closed', () => {
   assert.deepEqual(BACKEND_NAMES, ['local', 'mock']);
   assert.ok(Object.isFrozen(BACKEND_NAMES), 'a caller cannot append a name to the list');
@@ -43,17 +52,111 @@ test('a project that names mock gets a backend that answers the whole contract',
   assert.equal(state.available, true, 'a placeholder needs nothing from the machine');
 });
 
-test('a project that names local, with nothing set up, is told what is missing', async (t) => {
-  const backend = backendFor(naming('local'), { dir: workspace(t) });
-  const state = await backend.inspect();
+test('a project that names local and states no pair is refused with the fields it lacks', (t) => {
+  const dir = workspace(t);
 
-  assert.equal(state.backend, 'local');
-  assert.equal(state.available, false, 'no model and no program is a state, not a throw');
-  assert.deepEqual(state.missing, ['model', 'runtime'], 'in the order a run would need them');
-  assert.match(state.reason, /no model file was named/);
+  assert.throws(() => backendFor(naming('local'), { dir }), BackendError, 'no generation.local at all');
+  assert.throws(() => backendFor(stating({}), { dir }), BackendError, 'a block that states nothing');
+  assert.throws(
+    () => backendFor(naming('local'), { dir }),
+    /project\.yaml: a local run needs generation\.local\.model\.file \(the weights, as a project path\) and generation\.local\.runtime\.command \(the program that runs them\)/,
+    'the dotted fields, not "no model file was named"',
+  );
 });
 
-test('a model and a program are the caller to name, and they pass through untouched', async (t) => {
+test('a project that states the pair is read from the project, not the caller', async (t) => {
+  const dir = workspace(t);
+  writeFileSync(join(dir, 'weights.bin'), 'weights\n');
+
+  const backend = backendFor(
+    stating({ model: { name: 'tiny', file: 'weights.bin' }, runtime: { command: process.execPath } }),
+    { dir },
+  );
+
+  const state = await backend.inspect();
+  assert.equal(state.available, true, 'the file resolved against the project, not a working directory');
+  assert.equal(state.model, 'tiny', 'the name the project gave, not the default');
+});
+
+test('a model file outside the project is taken as written', async (t) => {
+  const dir = workspace(t);
+  const weights = join(workspace(t), 'weights.bin');
+  writeFileSync(weights, 'weights\n');
+
+  const backend = backendFor(
+    stating({ model: { name: 'tiny', file: weights }, runtime: { command: process.execPath } }),
+    { dir },
+  );
+
+  assert.equal((await backend.inspect()).available, true, 'an absolute path stays absolute');
+});
+
+test('an explicit pair wins over the file, both halves at once', async (t) => {
+  const dir = workspace(t);
+  const weights = join(dir, 'weights.bin');
+  writeFileSync(weights, 'weights\n');
+
+  const backend = backendFor(
+    stating({
+      model: { name: 'stated', file: 'absent.bin' },
+      runtime: { command: 'no-such-program-anywhere' },
+    }),
+    { dir, model: { name: 'tiny', file: weights }, runtime: { command: process.execPath } },
+  );
+
+  const state = await backend.inspect();
+  assert.equal(state.available, true, "the caller's pair, not the file's");
+  assert.equal(state.model, 'tiny', 'nobody is half-overruled by the file they overruled');
+});
+
+test('half a pair is refused with the field that is missing, and only that one', async (t) => {
+  const dir = workspace(t);
+  const weights = join(dir, 'weights.bin');
+  writeFileSync(weights, 'weights\n');
+
+  const namesOnly = (field) => (error) =>
+    error instanceof BackendError &&
+    error.message.includes(field) &&
+    !error.message.includes(field === 'model.file' ? 'runtime.command' : 'model.file');
+
+  assert.throws(
+    () => backendFor(stating({ model: { name: 'tiny', file: 'weights.bin' } }), { dir }),
+    namesOnly('runtime.command'),
+    'the weights, and no program to run them',
+  );
+  assert.throws(
+    () => backendFor(stating({ runtime: { command: process.execPath } }), { dir }),
+    namesOnly('model.file'),
+    'a program, and no weights',
+  );
+
+  const backend = backendFor(stating({ runtime: { command: process.execPath } }), {
+    dir,
+    model: { name: 'tiny', file: weights },
+  });
+  assert.equal(
+    (await backend.inspect()).available,
+    true,
+    'an option for the half the file lacks is a pair, not half of one',
+  );
+});
+
+test('a pair whose file is not on this machine is a state, not a refusal', async (t) => {
+  const backend = backendFor(
+    stating({
+      model: { name: 'tiny', file: 'assets/models/tiny.bin' },
+      runtime: { command: process.execPath },
+    }),
+    { dir: workspace(t) },
+  );
+
+  const state = await backend.inspect();
+  assert.equal(state.available, false, 'the project stated the pair; whether it is here is a fact');
+  assert.deepEqual(state.missing, ['model']);
+  assert.match(state.reason, /is not a file/);
+});
+
+test('a caller who states both needs nothing from the file, and the pair passes untouched', async (t) => {
   const dir = workspace(t);
   const weights = join(dir, 'model.bin');
   writeFileSync(weights, 'weights\n');

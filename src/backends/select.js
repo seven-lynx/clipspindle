@@ -15,12 +15,18 @@
 //                             than handed `DEFAULTS.generation.video_backend`: `status` prints
 //                             `unset` for a setting no file stated, and a run that quietly chose one
 //                             would be the same invention one layer down.
-//   a model is not guessed    `createLocalBackend` needs a model file and a program to run it, and
-//                             `project.yaml` has no field for either - the debt `./local.js`
-//                             records. Both pass through from the caller; neither is invented here.
-//                             A project that names `local` on a machine with nothing set up gets a
-//                             backend whose own `inspect` says what is missing, which is exactly
-//                             what `generateProject` refuses the run with.
+//   the file states the pair  `generation.local` names the model and the program a `local` run uses,
+//                             and this module reads them off the project it is handed: `model.file`
+//                             resolves against `dir`, the way every project path does, and
+//                             `runtime.command` goes as written, because whether there is such a
+//                             program is the backend's question - a second `PATH` walk here would
+//                             be a second answer. An explicit option wins over the file, whole
+//                             rather than field by field, which is the precedence
+//                             `docs/formats.md` promises a flag over a setting, one layer down. A
+//                             project that states neither, and a caller who states no option, is
+//                             refused with the dotted field it lacks: a run that invented a model
+//                             would be the same invention `absence is a refusal` turns down a field
+//                             over.
 //   the directory is named    `dir` is required, for the reason every factory requires it: the
 //                             engine resolves nothing against a working directory of its own.
 //   this file is a sibling    `./index.js` is imported by both factories, so a selector inside it
@@ -29,6 +35,8 @@
 //
 // This module reads no file of its own choosing and no `process.argv`. It is handed the project a
 // caller has already read; `src/` stays the engine, and the CLI is one caller of it.
+
+import { resolve } from 'node:path';
 
 import { PROJECT_FILE } from '../project.js';
 import { BackendError } from './index.js';
@@ -51,16 +59,60 @@ function show(value) {
 }
 
 /**
+ * The pair a `local` run needs: the caller's option where there is one, the project's own where
+ * there is not.
+ *
+ * `model.file` is a project path, so it resolves against `dir` - relative to the project when it
+ * carries no root, as written when it does, the ruling `../project.js` already applies to the media a
+ * scene names. `runtime.command` is handed on as written: a command with no separator is a name on
+ * `PATH`, and `./local.js` is where that walk lives, so resolving it here would be a second answer
+ * to "is that a program".
+ *
+ * Both halves are taken whole rather than field by field, so a caller who states one is never
+ * half-overruled by the file it was handed. Throws `BackendError` naming every field the project
+ * lacks that no option supplied - both in one sentence, the way `validateProject` reports all its
+ * findings at once, because a person asked to fix one, re-run, and be told about the second has been
+ * asked twice for one repair.
+ */
+function localPair(project, { dir, model, runtime }) {
+  const stated = project?.generation?.local;
+  const file = stated?.model?.file;
+  const command = stated?.runtime?.command;
+
+  const lacks = [];
+  if (model === null && (typeof file !== 'string' || file === '')) {
+    lacks.push('generation.local.model.file (the weights, as a project path)');
+  }
+  if (runtime === null && (typeof command !== 'string' || command === '')) {
+    lacks.push('generation.local.runtime.command (the program that runs them)');
+  }
+
+  if (lacks.length > 0) {
+    throw new BackendError(
+      `${PROJECT_FILE}: a ${LOCAL_NAME} run needs ${lacks.join(' and ')} - ` +
+        'or each passed as an option of its own',
+    );
+  }
+
+  return {
+    model: model ?? { name: stated?.model?.name, file: resolve(dir, file) },
+    runtime: runtime ?? { command, args: stated?.runtime?.args },
+  };
+}
+
+/**
  * The backend `project` asks for, built against `dir`.
  *
- * `{ model, runtime }` are the two things `createLocalBackend` needs and a project file cannot
- * state; they are passed through untouched, and a caller that has neither gets a backend that
- * reports itself unavailable rather than an exception. The `mock` branch takes no options at all,
- * because a placeholder needs nothing from a machine.
+ * `{ model, runtime }` are a caller's own answer to what a `local` run needs: an argument that
+ * outranks the file, the way a command-line flag outranks a setting everywhere else. Omitted, both
+ * come from `generation.local`, which is where a project states them, and `model.file` is resolved
+ * against `dir` on the way. Supplied, both are used untouched. The `mock` branch takes no options at
+ * all, because a placeholder needs nothing from a machine.
  *
- * Throws `BackendError` for a project that names nothing, or a name outside `BACKEND_NAMES`, and
- * `TypeError` for a missing `dir` - the split `./index.js` draws: a project a person can repair is a
- * refusal, and an argument a developer got wrong is a bug.
+ * Throws `BackendError` for a project that names nothing, a name outside `BACKEND_NAMES`, or a
+ * `local` project that states neither leaf with no option to stand in for it, and `TypeError` for a
+ * missing `dir` - the split `./index.js` draws: a project a person can repair is a refusal, and an
+ * argument a developer got wrong is a bug.
  */
 export function backendFor(project, { dir, model = null, runtime = null } = {}) {
   if (typeof dir !== 'string' || dir === '') {
@@ -82,5 +134,7 @@ export function backendFor(project, { dir, model = null, runtime = null } = {}) 
     );
   }
 
-  return named === MOCK_NAME ? createMockBackend({ dir }) : createLocalBackend({ dir, model, runtime });
+  if (named === MOCK_NAME) return createMockBackend({ dir });
+
+  return createLocalBackend({ dir, ...localPair(project, { dir, model, runtime }) });
 }

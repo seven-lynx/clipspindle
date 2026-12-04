@@ -16,7 +16,22 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Name the model and the program a local run needs — `project.yaml` gains
+- **pending** · 2026-12-03 · Read the pair from the project the selector is handed —
+  `backendFor` no longer needs its caller to name the model and the program: with
+  `{ model, runtime }` omitted it reads `generation.local`, resolving `model.file` against the
+  project directory - relative when it carries no root, as written when it does, the ruling
+  `src/project.js` applies to media already - and handing `runtime.command` on as written, because
+  a name on `PATH` is the backend's question to walk, not this module's. An explicit option still
+  wins, whole rather than field by field, so a caller is never half-overruled by the file it was
+  handed. A project that names `local` and states neither leaf, with no option to stand in for it,
+  is refused with the dotted fields it lacks - both in one sentence, the way `validateProject`
+  reports its findings - instead of reaching a backend that could only say
+  `no model file was named`, a sentence a person cannot act on.
+  `src/backends/select.js` carries it, header to branch; `test/gui.test.js` follows the refusal one
+  layer up, where the page shows the engine's words about the field rather than the machine's about
+  a missing file. Proved by `test/backend-select.test.js` and `test/gui.test.js`.
+
+- **36e5ed0** · 2026-12-03 · Name the model and the program a local run needs — `project.yaml` gains
   `generation.local`, the pair a `local` run needs, stated once: `model.name`, `model.file` as a
   project path, `runtime.command` as a name on `PATH` or a path, and `runtime.args`. Three of the
   leaves are settings, so `SETTING_PATHS` grows by them in the doc's order and `status` reports each

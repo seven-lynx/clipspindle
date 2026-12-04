@@ -303,11 +303,11 @@ test('a directory that is not a project is a 400 carrying the engine reason', as
   assert.match(answer.body.error, /no project\.yaml/);
 });
 
-test('a project that names local is refused with what its machine is missing', async (t) => {
+test('a project that names local and states no pair is refused with the field it lacks', async (t) => {
   const base = await listening(t, naming(t, 'local'));
 
   const answer = await ask(base, '/api/job', {});
   assert.equal(answer.code, 400);
-  assert.match(answer.body.error, /local cannot run here: no model file was named/);
+  assert.match(answer.body.error, /a local run needs generation\.local\.model\.file/);
 });
 
