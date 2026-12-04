@@ -128,6 +128,16 @@ function kitted(t) {
   return dir;
 }
 
+/**
+ * The same cut, with a kit that places its card but states no colour at all: a kit can say where the
+ * film ends without saying anything about how it is drawn.
+ */
+function cardOnly(t) {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { end_card: KIT.end_card } });
+  return dir;
+}
+
 /** The cut's file, with blocks appended the way a person edits their own edit data. */
 function append(dir, yaml) {
   const path = join(dir, ROUGH_CUT_FILE);
@@ -443,6 +453,32 @@ test('the argv names the inputs, the graph and the film, in that order', (t) => 
   assert.ok(args.includes(String(plan.duration_seconds)), 'the film ends where the plan says');
   assert.equal(args.at(-1), plan.path, 'the output is the last thing named');
   assert.equal(script, filterText(plan), 'the graph beside the argv is the graph the plan draws');
+});
+
+test('a drawn scene is filled with the background the kit states', (t) => {
+  const plan = planRender({ dir: kitted(t) });
+  const { args } = renderArgv({ plan });
+
+  assert.equal(plan.brand.colors.background, KIT.colors.background, 'the plan carries the role');
+  assert.ok(
+    args.includes(`color=c=${KIT.colors.background}:s=720x1280:r=24:d=4`),
+    'the closing card stands on the colour the kit wrote, not on a constant',
+  );
+});
+
+test('a kit that states no background draws the colour this build has always used', (t) => {
+  const silent = planRender({ dir: cardOnly(t) });
+  const stated = planRender({ dir: kitted(t) });
+  const fallback = 'color=c=black:s=720x1280:r=24:d=4';
+
+  assert.deepEqual(silent.brand.colors, {}, 'the kit is here and says nothing about a colour');
+  assert.deepEqual(silent.findings, [], 'a kit that names no colour is not a fault');
+  assert.ok(renderArgv({ plan: silent }).args.includes(fallback), 'the drawn scene still has a fill');
+  assert.equal(
+    renderArgv({ plan: silent }).args.indexOf(fallback),
+    renderArgv({ plan: stated }).args.indexOf(`color=c=${KIT.colors.background}:s=720x1280:r=24:d=4`),
+    'the kit changes a value in one place, not the shape of the command',
+  );
 });
 
 test('a film with no audio is muxed with no audio track at all', (t) => {

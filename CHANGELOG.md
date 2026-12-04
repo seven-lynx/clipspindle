@@ -463,7 +463,15 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-04 · Carry the kit into the plan — `planRender` reads the kit a project
+- **pending** · 2026-12-04 · Wear the kit's colours — a drawn scene is no longer one constant:
+  `brandColor` on `src/render.js` reads a role off `plan.brand.colors` and falls back when the kit
+  states none, so `renderArgv` fills a card with the background the kit wrote and
+  `DRAWN_BACKGROUND` is what a project without one is drawn on. One substitution for every
+  painter, so the words a card carries in the next step read the text role the same way, and a kit
+  that states no colour keeps the argv it always produced rather than a different one. Proved by
+  `test/render.test.js`.
+
+- **927efff** · 2026-12-04 · Carry the kit into the plan — `planRender` reads the kit a project
   keeps with the overlays it already reads: `applyBrand` for `DEFAULT_KIT` when `brands/` holds
   one and `null` when it holds none, guarded by `listBrandKits` so a project that never wrote a
   kit renders as it always did, applied to the frame the film is drawn in rather than to the

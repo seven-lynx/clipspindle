@@ -75,7 +75,11 @@ export const PREVIEW_LONG_EDGE = 480;
 export const FADE_SECONDS = 0.5;
 
 /**
- * The colour a drawn scene - a title card, a placeholder - is filled with until text is burnt in.
+ * The colour a drawn scene - a title card, a placeholder - is filled with when the kit states no
+ * background of its own.
+ *
+ * The kit wins where it speaks: `brand.colors.background` is what a card is painted in, and this is
+ * the value a project that wrote no kit, or a kit that names no background, has always been drawn on.
  */
 export const DRAWN_BACKGROUND = 'black';
 
@@ -610,14 +614,30 @@ function programOf(renderer) {
 }
 
 /**
+ * The colour a layer of the film is drawn in: the kit's own for that role, or `fallback` when the kit
+ * states none.
+ *
+ * `plan.brand` is `null` for a project that wrote no kit, and `brand.colors` holds only the roles a
+ * kit states - absence is a fact `src/brand.js` reports rather than fills in - so the substitution
+ * happens here, once, for every painter: the background a card is filled with below, and the colour
+ * the words on it are drawn in. A kit that says nothing about a role draws the value this build has
+ * always used, which is what keeps a plan without a kit rendering byte for byte as it did.
+ */
+function brandColor(plan, role, fallback) {
+  const stated = plan.brand?.colors?.[role];
+  return typeof stated === 'string' && stated !== '' ? stated : fallback;
+}
+
+/**
  * The argv and filter graph a renderer is run with, derived from the plan and from nothing else.
  *
- * The inputs are the scenes in cut order - a drawn scene as a colour source of its own length, a
- * still held for its scene, a clip as it is - then the narration and the music. The graph rides in the
- * argv as one argument, because that is the form every ffmpeg since the first one reads: the
- * `-filter_complex_script` file form was removed in ffmpeg 8, and a graph handed over as a path is a
- * render that fails on the machine a person actually has. A film long enough for the platform's
- * argument limit is a debt this line accepts, and one a many-scene render will pay.
+ * The inputs are the scenes in cut order - a drawn scene as a colour source of its own length, painted
+ * in the background the kit states, a still held for its scene, a clip as it is - then the narration
+ * and the music. The graph rides in the argv as one argument, because that is the form every ffmpeg
+ * since the first one reads: the `-filter_complex_script` file form was removed in ffmpeg 8, and a
+ * graph handed over as a path is a render that fails on the machine a person actually has. A film long
+ * enough for the platform's argument limit is a debt this line accepts, and one a many-scene render
+ * will pay.
  *
  * `-t` closes the output at the length the plan reports, which is what keeps a music bed longer than
  * the film from making a longer film. The script is returned as well as placed, so the graph can be
@@ -626,6 +646,7 @@ function programOf(renderer) {
 export function renderArgv({ plan, renderer = DEFAULT_RENDERER, quality = DELIVERY_QUALITY } = {}) {
   const program = programOf(renderer);
   const tracks = audioTracks(plan);
+  const background = brandColor(plan, 'background', DRAWN_BACKGROUND);
   const args = ['-y', '-hide_banner', '-loglevel', 'error'];
 
   for (const scene of plan.scenes) {
@@ -634,7 +655,7 @@ export function renderArgv({ plan, renderer = DEFAULT_RENDERER, quality = DELIVE
         '-f',
         'lavfi',
         '-i',
-        `color=c=${DRAWN_BACKGROUND}:s=${plan.frame.resolution}:r=${plan.frame.fps}:d=${scene.duration_seconds}`,
+        `color=c=${background}:s=${plan.frame.resolution}:r=${plan.frame.fps}:d=${scene.duration_seconds}`,
       );
       continue;
     }
