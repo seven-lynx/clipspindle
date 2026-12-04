@@ -329,7 +329,19 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Apply a kit to a frame - `brand --name <kit>` is the verb `applyBrand`
+- **pending** · 2026-12-04 · Write a kit from a file - `brand --write <kit> --file
+  <kit.yaml>` reads the file with the subset the project's own files go through, hands the tree to
+  the engine, and prints the file it landed in: `brands/dusk.yaml: written - dusk`. The writing is
+  still the engine's, which `test/cli.test.js` holds by comparing the bytes with `writeBrandKit`
+  on a second project: `brands/` appears with the project's first kit, the blocks are ordered by
+  `KIT_FIELDS`, a block this build does not know following rather than dropped, and the kit reads
+  back through `readBrandKit` as the tree the file held. A file the subset will not read exits 1
+  in a `BrandError` naming the path and the line, a file that is not a kit of named blocks exits 1
+  in `checked`'s words, and `--write` alone, `--file` alone or either with `--name` is a usage
+  error before any file is opened. `bin/clipspindle.js` gains `kitFrom` beside `patchFrom`, and the
+  two flags in the usage block. Proved by `test/cli.test.js`.
+
+- **85043ad** · 2026-12-04 · Apply a kit to a frame - `brand --name <kit>` is the verb `applyBrand`
   was waiting for: it opens the kit the project holds under that name, places its end card in the
   frame `output.resolution` states, and prints the report in the engine's words - the file and the
   kit, a row per colour role, the logo and each font with the file it names, and the card's words,

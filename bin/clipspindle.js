@@ -6,7 +6,7 @@
 // `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
 // `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
 // `writeTimeline`, `variant` onto `readVariants`, `recordVariant` and `planVariant`, `brand` onto
-// `listBrandKits`, `readBrandKit` and `applyBrand`, `preview` onto `previewProject`, `export` onto
+// `listBrandKits`, `readBrandKit`, `applyBrand` and `writeBrandKit`, `preview` onto `previewProject`, `export` onto
 // `exportProject` - so this file stays short on purpose. The engine is the product, `gui/` is a
 // second caller of it, and neither one is a second pipeline.
 //
@@ -30,7 +30,14 @@ import { readFileSync } from 'node:fs';
 import { AssembleError, assembleProject } from '../src/assemble.js';
 import { BackendError } from '../src/backends/index.js';
 import { backendFor } from '../src/backends/select.js';
-import { BRAND_DIRECTORY, BrandError, applyBrand, listBrandKits, readBrandKit } from '../src/brand.js';
+import {
+  BRAND_DIRECTORY,
+  BrandError,
+  applyBrand,
+  listBrandKits,
+  readBrandKit,
+  writeBrandKit,
+} from '../src/brand.js';
 import {
   DEFAULT_FORMAT,
   EXPORT_FORMATS,
@@ -75,7 +82,8 @@ Commands:
   variant [dir]       Read the alternates edit/variants.yaml holds, apply one with --name, or record
                       one from a patch file with --record.
   brand [dir]         Read the kits brands/ holds - one row per kit with the file it lives in and the
-                      blocks it states - or apply one to the frame with --name.
+                      blocks it states - apply one to the frame with --name, or write one from a file
+                      with --write.
   preview [dir]       Render the cut at preview size, to edit/preview.mp4.
   export [dir]        Render a delivery version of the cut, into exports/.
 
@@ -91,6 +99,8 @@ Options:
                       memory - its findings, what it moved or placed, and the summary that counts it.
   --record <name>     variant: record an alternate under this name, from the targets --patch names.
   --patch <file>      variant: the YAML file whose block of targets a recorded alternate takes.
+  --write <name>      brand: write a kit under this name, from the blocks --file states.
+  --file <file>       brand: the YAML file whose blocks a written kit takes.
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
   --json              plan, validate, status, generate, job, assemble, timeline, variant, brand,
@@ -241,6 +251,34 @@ function patchFrom(path) {
     return text.trim() === '' ? null : toValue(parse(text));
   } catch (error) {
     if (error instanceof YamlError) throw new VariantsError(`${show(path)}: ${error.message}`, error);
+    throw error;
+  }
+}
+
+/**
+ * The kit a `--file` states, read with the same reader the project's own files go through.
+ *
+ * The split is `patchFrom`'s, for its reason: a file the YAML subset will not read is the person's
+ * file rather than the project's, so the `YamlError` leaves as a `BrandError` naming the path, which
+ * `REFUSALS` holds - the run exits 1 and the sentence carries the line number. A path that is not
+ * there is the other mistake, so that one is a `UsageError` naming the flag. An empty file parses to
+ * `null`, and `writeBrandKit` is what refuses it, in `checked`'s own words.
+ */
+function kitFrom(path) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new UsageError(`--file names the file a kit is read from - there is no ${show(path)}`);
+    }
+    throw error;
+  }
+
+  try {
+    return text.trim() === '' ? null : toValue(parse(text));
+  } catch (error) {
+    if (error instanceof YamlError) throw new BrandError(`${show(path)}: ${error.message}`, error);
     throw error;
   }
 }
@@ -813,9 +851,9 @@ const COMMANDS = {
     },
   },
   brand: {
-    summary: 'Read the kits brands/ holds, or apply one to the frame with --name.',
+    summary: 'Read the kits brands/ holds, apply one to the frame with --name, or write one with --write.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, ['name'], 'brand', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['name', 'write', 'file'], 'brand', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -826,10 +864,39 @@ const COMMANDS = {
 
       const dir = positionals[0] ?? process.cwd();
 
+      // One flag does one thing, and writing a kit is the pair: `--write` without a file has nothing to
+      // read, `--file` without a name writes nothing, and `--name` applies rather than writes - so a line
+      // asking for two of them is refused before any of it is attempted, the way `parseFlags` refuses a
+      // flag the verb does not take. None of the three opens a file: a mistyped line costs no I/O.
+      if (flags.write !== undefined && flags.file === undefined) {
+        throw new UsageError('--write names the kit a file is written as; --file says which file');
+      }
+      if (flags.file !== undefined && flags.write === undefined) {
+        throw new UsageError('--file is the kit --write writes - a file writes nothing without a name');
+      }
+      if (flags.write !== undefined && flags.name !== undefined) {
+        throw new UsageError('brand applies a kit with --name or writes one with --write, never both');
+      }
+
+      // Writing is the one thing this verb writes, and the write is the engine's: the file is the block
+      // `brands/<name>.yaml` holds, so `writeBrandKit` orders it and this row prints the file it landed
+      // in - the "written" line `timeline --scenes` and `variant --record` print, for the same reason.
+      if (flags.write !== undefined) {
+        const written = writeBrandKit({ dir, name: flags.write, kit: kitFrom(flags.file) });
+
+        if (flags.json) {
+          process.stdout.write(`${JSON.stringify(written, null, 2)}\n`);
+          return 0;
+        }
+
+        process.stdout.write(`${written.relative}: written - ${written.name}\n`);
+        return 0;
+      }
+
       // Which kits there are is `listBrandKits`' answer and what each one states is `readBrandKit`'s,
       // so the rows and the `--json` report are the engine's own over the same files: this row adds
-      // the padding and the exit code, the way `variant` adds them to `readVariants`. Nothing here
-      // writes - a kit is recorded by the engine and, once this verb takes `--write`, by a flag.
+      // the padding and the exit code, the way `variant` adds them to `readVariants`. Nothing on this
+      // path writes - the one write is the `--write` branch above.
       if (flags.name === undefined) {
         const kits = listBrandKits({ dir }).map((name) => readBrandKit({ dir, name }));
 

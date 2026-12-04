@@ -7,8 +7,9 @@
 // Each verb is then compared with the engine function the interface's route answers with - `status`
 // for `GET /api/project`, `readJob` and `readLog` for `GET /api/job`, `runJob` under the selector's
 // backend for `POST /api/job`, `assembleProject`, `timelineOf`, `readVariants`, `recordVariant`,
-// `planVariant` - on a second identical project when the verb writes, and on the same one when it only
-// reads, so "the same behaviour" is shown rather than asserted. Nothing here needs ffmpeg: the two
+// `planVariant`, `readBrandKit`, `writeBrandKit`, `applyBrand` - on a second identical project when the
+// verb writes, and on the same one when it only reads, so "the same behaviour" is shown rather than
+// asserted. Nothing here needs ffmpeg: the two
 // verbs that render are held to the refusal a machine without a program gets, which is what proves
 // they reached the engine.
 
@@ -669,18 +670,160 @@ test('brand --name applies a kit to the frame the project states, and writes not
   assert.equal(broken.status, 1);
   assert.match(broken.stderr, /brands\/broken\.yaml: colors is not a block - colors names fields, not one value/);
 
-  // The flags that write a kit are the next step's, so a caller who asks for one is told the command
-  // line is wrong: exit 2, before any project is opened.
-  for (const flag of ['--write', '--file']) {
-    const both = clipspindle(['brand', '--name', 'sunset', flag, 'dusk'], dir);
-    assert.equal(both.status, 2, `${flag} is not a flag brand takes`);
-    assert.match(both.stderr, new RegExp(`no ${flag} here; brand takes --name, --json`));
+  // A written kit is the pair `--write` and `--file`, so a line that states half of it, or asks to
+  // apply and write at once, is told the command line is wrong: exit 2, before any file is opened.
+  // The write itself is the next test's.
+  const files = workspace(t);
+  const typed = join(files, 'dusk.yaml');
+  writeFileSync(typed, 'colors:\n  background: "#101010"\n');
+
+  const halves = [
+    [['brand', '--write', 'dusk'], /--write names the kit a file is written as; --file says which file/],
+    [['brand', '--file', typed], /--file is the kit --write writes - a file writes nothing without a name/],
+    [
+      ['brand', '--name', 'sunset', '--write', 'dusk', '--file', typed],
+      /brand applies a kit with --name or writes one with --write, never both/,
+    ],
+  ];
+
+  for (const [args, sentence] of halves) {
+    const refused = clipspindle(args, dir);
+    assert.equal(refused.status, 2, args.join(' '));
+    assert.match(refused.stderr, sentence);
   }
 
-  // The flag is in the usage text, so the surface a person reads names it beside the verb.
+  // The flags are in the usage text, so the surface a person reads names them beside the verb.
   const help = clipspindle(['--help'], dir);
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /^  --name <name> +variant, brand: apply the named alternate/m);
+  assert.match(help.stdout, /^  --write <name> +brand: write a kit under this name/m);
+  assert.match(help.stdout, /^  --file <file> +brand: the YAML file whose blocks a written kit takes/m);
+});
+
+test('brand --write writes the kit the engine writes, and keeps what the file held', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+  const file = join(files, 'dusk.yaml');
+
+  // A kit is written the way a person writes one: the blocks `brands/<name>.yaml` holds, in a file of
+  // its own, outside the project - `--file` is read as typed rather than as a path inside the project.
+  // `motion` is a block this build does not know, so the same run shows what becomes of one.
+  writeFileSync(
+    file,
+    [
+      'motion:',
+      '  ease: gentle',
+      'end_card:',
+      '  text: Try it today.',
+      'colors:',
+      '  background: "#0b1f3a"',
+      '  text: "#ffffff"',
+      'logo: assets/graphics/brand/logo.svg',
+      '',
+    ].join('\n'),
+  );
+
+  assert.equal(existsSync(join(dir, BRAND_DIRECTORY)), false, 'the project holds no kit yet');
+
+  const written = clipspindle(['brand', '--write', 'dusk', '--file', file], dir);
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(
+    written.stdout.trim(),
+    'brands/dusk.yaml: written - dusk',
+    'the file it landed in, and the kit it now holds',
+  );
+
+  // The first kit a project is given makes `brands/`, and what it holds is the tree the file held -
+  // which is what makes a kit a person writes the shape the engine takes.
+  const kit = readBrandKit({ dir, name: 'dusk' }).kit;
+  assert.deepEqual(
+    kit,
+    {
+      colors: { background: '#0b1f3a', text: '#ffffff' },
+      logo: 'assets/graphics/brand/logo.svg',
+      end_card: { text: 'Try it today.' },
+      motion: { ease: 'gentle' },
+    },
+    'the blocks the file stated, and no others',
+  );
+
+  // The order is `writeBrandKit`'s: the fields `KIT_FIELDS` names, in its order, and then the one this
+  // build does not know - a block is added to a kit rather than dropped from it.
+  assert.deepEqual(Object.keys(kit), ['colors', 'logo', 'end_card', 'motion'], 'known fields first');
+
+  // The write is the engine's, so the file is compared with `writeBrandKit` on a second identical
+  // project rather than trusted: the same tree goes in and the same bytes come out.
+  const other = planned(t);
+  writeBrandKit({ dir: other, name: 'dusk', kit });
+  assert.equal(
+    readFileSync(join(dir, BRAND_DIRECTORY, 'dusk.yaml'), 'utf8'),
+    readFileSync(join(other, BRAND_DIRECTORY, 'dusk.yaml'), 'utf8'),
+    'a run of the verb and a call of the engine leave the same file',
+  );
+
+  // One report printed two ways. Writing the same kit again is the same file - it does not move - so
+  // the engine is asked the same project, the rule the other brand tests follow.
+  const data = clipspindle(['brand', '--write', 'dusk', '--file', file, '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(
+    JSON.parse(data.stdout),
+    writeBrandKit({ dir, name: 'dusk', kit }),
+    'brand --write --json is the object writeBrandKit answers with',
+  );
+
+  // And a kit the verb wrote is a kit the verb reads: one row, naming the file and its blocks.
+  const read = clipspindle(['brand'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^  dusk  brands\/dusk\.yaml  colors, logo, end_card, motion$/m);
+});
+
+test('brand --write refuses a kit it cannot write, in the engine words', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+
+  // One file per refusal, named after what it states, so the sentence that comes back can be traced.
+  const stated = (name, body) => {
+    const path = join(files, name);
+    writeFileSync(path, body);
+    return path;
+  };
+  const refuse = (args) => clipspindle(['brand', ...args], dir);
+
+  // A file the YAML subset will not read is a refusal naming the path and the line that carried it -
+  // the split `--patch` draws, so a person's file is one sentence rather than a stack trace.
+  const unreadable = refuse(['--write', 'dusk', '--file', stated('flow.yaml', 'colors:\n  background: [a]\n')]);
+  assert.equal(unreadable.status, 1);
+  assert.match(unreadable.stderr, /flow\.yaml": line 2: a flow sequence is outside the subset/);
+
+  // A kit is a block of named blocks; a list, a block that is one value, or a file that states nothing
+  // is `checked`'s refusal, and it names the file the kit would have been written to.
+  const listed = refuse(['--write', 'dusk', '--file', stated('list.yaml', '- a colour\n')]);
+  assert.equal(listed.status, 1);
+  assert.match(
+    listed.stderr,
+    /brands\/dusk\.yaml is not a kit - a kit names colors, a logo, fonts and an end card/,
+  );
+
+  const oneValue = refuse(['--write', 'dusk', '--file', stated('colors.yaml', 'colors: not-a-block\n')]);
+  assert.equal(oneValue.status, 1);
+  assert.match(oneValue.stderr, /brands\/dusk\.yaml: colors is not a block - colors names fields, not one value/);
+
+  const blank = refuse(['--write', 'dusk', '--file', stated('blank.yaml', '\n')]);
+  assert.equal(blank.status, 1);
+  assert.match(blank.stderr, /brands\/dusk\.yaml is not a kit/, 'an empty file states no kit');
+
+  // A name that is not a word is `kitName`'s refusal, which is the project's rather than the line's.
+  const badName = refuse(['--write', 'dusk kit', '--file', stated('name.yaml', 'logo: assets/logo.svg\n')]);
+  assert.equal(badName.status, 1);
+  assert.match(badName.stderr, /"dusk kit" is not a kit name - a kit is one word under brands\//);
+
+  // A path typed at a prompt is the other kind of mistake: usage, and the flag is named.
+  const missing = refuse(['--write', 'dusk', '--file', join(files, 'nowhere.yaml')]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /--file names the file a kit is read from - there is no ".*nowhere\.yaml"/);
+
+  // Nothing any of them was given reached the project - not even the directory a kit would live in.
+  assert.equal(existsSync(join(dir, BRAND_DIRECTORY)), false, 'a refused kit writes nothing');
 });
 
 test('job prints the record and the log, and cancel asks a run to stop', (t) => {
