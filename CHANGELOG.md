@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Document the backends a project may name — `docs/formats.md` gains
+- **pending** · 2026-12-03 · Document the YAML subset the reader accepts — `docs/formats.md` gains
+  `## The YAML subset` and the two tables under it: `### Read`, the eleven constructs the reader
+  keeps and what it has to keep about each one (key order, the column a comment sits at, the escapes
+  that read back as the same characters), and `### Refused`, the fourteen it turns down with the
+  reason told in the round trip's terms - a construct the writer would not print back character for
+  character is one the reader names instead of normalising, so `"b\/c"` is refused and the line
+  ending is the one deliberate exception. `src/yaml.js` stops keeping the two lists in a header
+  comment and exports them as `READ_CONSTRUCTS` and `REFUSED_CONSTRUCTS`, frozen, which is what the
+  doc has to be checked against. `test/formats.test.js` imports both and holds each table against
+  its array in order, so a construct added to one side and not the other fails the suite, with the
+  `subsection` helper that reads one `### ` half of a `## ` section, and a closure test for the pair
+  (frozen, no repeats, no name in both) - the parity the visual types and the asset states already
+  have. Proved by `test/formats.test.js` and `test/yaml.test.js`.
+
+- **8f9456f** · 2026-12-03 · Document the backends a project may name — `docs/formats.md` gains
   `## Backends`: the closed list behind `generation.video_backend`, `local` and `mock`, in the
   module's order and for the reason the visual types are closed, with a row each for an asset a
   model on this machine makes and for a placeholder made without one, a paragraph saying a project

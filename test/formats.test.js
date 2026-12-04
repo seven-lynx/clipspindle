@@ -1,8 +1,8 @@
 // The two halves of one fact. `docs/formats.md` is what a person reads; the modules that enforce a
 // closed list the doc also carries - `src/formats.js`, `src/project.js`, `src/jobs.js`,
-// `src/backends/select.js` - are what a caller checks against. This suite fails when they disagree -
-// a name the module has and the doc forgot, or a name the doc has and the module never heard of - so
-// neither copy can drift alone.
+// `src/backends/select.js`, and the reader in `src/yaml.js` - are what a caller checks against. This
+// suite fails when they disagree - a name the module has and the doc forgot, or a name the doc has
+// and the module never heard of - so neither copy can drift alone.
 //
 // The doc is parsed, not restated: the tables are the surface, and their row order is the order the
 // module exports, because every list is written in the order a thing moves through it. The job
@@ -17,7 +17,7 @@ import { BACKEND_NAMES } from '../src/backends/select.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
-import { parse, toValue } from '../src/yaml.js';
+import { parse, REFUSED_CONSTRUCTS, READ_CONSTRUCTS, toValue } from '../src/yaml.js';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -59,6 +59,21 @@ function tableNames(text) {
  */
 function tableCells(text) {
   return [...text.matchAll(/^\|\s*`([^`]+)`\s*\|/gm)].map((match) => match[1]);
+}
+
+/**
+ * The text under one `### ` subsection of a `## ` section, up to the next heading of either depth.
+ *
+ * One section carrying two lists - what the reader reads and what it refuses - cannot be read with a
+ * single pass of `tableCells` without the two running together, so the heading splits them.
+ */
+function subsection(heading, name) {
+  const text = section(heading);
+  const start = text.indexOf(`### ${name}`);
+  assert.notEqual(start, -1, `docs/formats.md has a "### ${name}" subsection under "${heading}"`);
+  const rest = text.slice(start + name.length + 5);
+  const end = rest.indexOf('\n##');
+  return end === -1 ? rest : rest.slice(0, end);
 }
 
 /** The body of every ```yaml block, in the order the blocks are written. */
@@ -112,6 +127,31 @@ test('the ratio list is closed: six names, written width:height, no repeats, fro
   assert.ok(Object.isFrozen(ASPECT_RATIOS), 'a caller cannot append a ratio to the list');
   assert.equal(new Set(ASPECT_RATIOS).size, ASPECT_RATIOS.length, 'no ratio is listed twice');
   for (const ratio of ASPECT_RATIOS) assert.match(ratio, /^\d+:\d+$/, `${ratio} is width:height`);
+});
+
+// The reader's two lists are the widest closed list the doc carries: not a value of one setting but
+// the grammar all three files are written in, which is why it is read the same way - the doc's table
+// against the module's array. The names are phrases rather than snake_case identifiers, so this is
+// `tableCells`' case; a table read with `tableNames` would come back empty and pass.
+test('the doc and the module read the same constructs', () => {
+  assert.deepEqual(tableCells(subsection('The YAML subset', 'Read')), [...READ_CONSTRUCTS]);
+});
+
+test('the doc and the module refuse the same constructs', () => {
+  assert.deepEqual(tableCells(subsection('The YAML subset', 'Refused')), [...REFUSED_CONSTRUCTS]);
+});
+
+test('both construct lists are frozen, free of repeats, and never name one thing twice', () => {
+  for (const list of [READ_CONSTRUCTS, REFUSED_CONSTRUCTS]) {
+    assert.ok(Object.isFrozen(list), 'a caller cannot append a construct to the list');
+    assert.equal(new Set(list).size, list.length, 'no construct is listed twice');
+    for (const name of list) assert.match(name, /^[a-z][a-z0-9 ,'-]*$/, `${name} is lowercase words`);
+  }
+  assert.deepEqual(
+    READ_CONSTRUCTS.filter((name) => REFUSED_CONSTRUCTS.includes(name)),
+    [],
+    'a construct is read or refused, never both',
+  );
 });
 
 test('both lists are closed: seven names each, no repeats, frozen against a caller', () => {

@@ -6,6 +6,10 @@ output of it. A run writes two things beside them, and neither is a project file
 it filled, under `jobs/`, and a log of what it said, under `logs/`. The three files are the ones a
 person edits; the rest is what the tool leaves.
 
+All three are read by one reader, and it accepts a subset of YAML rather than the language (see The
+YAML subset): a construct outside that subset is refused with the line that carried it, never
+guessed at and never quietly rewritten.
+
 ```text
 spring-launch/
   project.yaml
@@ -304,3 +308,55 @@ runs it. They are the caller's to hand over, and a project that names the backen
 naming those is refused with what is missing rather than with a stack trace. That is debt, not
 design: the pair is an argument at the seam because no project field carries it, so a project moved
 to another machine is asked for them again.
+
+## The YAML subset
+
+The three files are YAML in a subset, and the subset is closed. A construct outside it is refused
+with the line that carried it, and never guessed at. That is not strictness for its own sake: a
+`generate` run flips a scene's `visual.status` inside a `storyboard.yaml` a person hand-edited, so
+the reader has to give that file back as it found it. `stringify(parse(text))` is the same text,
+down to the quoting the author chose, the blank lines between sections and any comment they left,
+because a file that came back reformatted is a whole-file diff in which nobody can see the one word
+that changed.
+
+The one exception is the line ending, and it is deliberate: `\r\n` is read as `\n`, so a tree
+checked out with `core.autocrlf` on Windows does not diff every line of every project file.
+
+### Read
+
+| Construct | Written as | What the reader keeps |
+|---|---|---|
+| `block mappings` | `key: value`, one space after the colon | The key order, and the column each key starts at. |
+| `block sequences` | `- value`; `- key: value` when the dash carries the item's first key | The item order, and whether the dash carried the key. |
+| `nested blocks` | a mapping or a sequence inside either one | Which of the two each level is, and the column it sits at. |
+| `plain scalars` | `unquoted text` | The characters as written: one that carries `: ` or ` #` has to be quoted, because the subset reads those as structure. |
+| `double-quoted scalars` | `"text"` | The quotes, and the escapes that read back as the same two characters: `\"`, `\\`, `\n`, `\t`, `\r`, `\0`. |
+| `single-quoted scalars` | `'text'`, with `''` for an apostrophe | The quotes, so a value that carries one comes back with one. |
+| `integers and decimals` | `42`, `-1`, `0.5` | The number as written; nothing else that looks numeric is coerced, and a leading zero is refused rather than trimmed. |
+| `booleans` | `true`, `false` | The boolean, in the lowercase the writer prints. |
+| `comments` | `# a line of its own` | The line, in the place and at the column the author put it. |
+| `blank lines` | an empty line | The line, wherever the author left one. |
+| `windows line endings` | `\r\n` | Read as `\n` and written back as `\n`, the exception below. |
+
+### Refused
+
+| Construct | Written as | Why it is refused |
+|---|---|---|
+| `tab indentation` | a tab where the indent goes | A tab is not a column, and the writer indents with spaces: a line it could not place is a line it would have to move. |
+| `trailing whitespace` | a line ending in a space | The writer does not print it, so the reader refuses rather than trims. |
+| `document markers` | `---`, `...` | One document per file, so a marker says nothing the file does not already say. |
+| `flow collections` | `{}`, `[]` | A block that also fits on one line is a second way to write the same thing, and two ways to write one thing are two ways to diff it. |
+| `block scalars` | `\|`, `>` | A value that spans lines has no line of its own in these files. |
+| `anchors, aliases and tags` | `&`, `*`, `!` | Every value is written where it is read, so an alias would be a reference a person has to follow. |
+| `reserved indicators` | `%`, `@`, `?`, and a backtick | Outside the subset: the refusal names the one it met rather than taking it as text. |
+| `duplicate keys` | one key twice in a block | The second would have to win, and the first is what the author wrote. |
+| `a key with no value` | a bare `key:` with no indented block under it | Absent is absent: a field with nothing to say takes no line, so a line with nothing after the colon is a value nobody stated. |
+| `null` | `null`, `~` | Nothing in these files is written as a null; a value that is not there is a key that is not there. |
+| `a comment after a value` | `key: value # note` | The value and the note would have to be told apart on the way out, and only the author knows where the value ended. |
+| `two spaces after a colon` | `key:  value` | The one space is the shape the writer prints, so a second would be a difference it had to erase. |
+| `an unterminated or unknown-escaped quote` | `"text`, `"a\q"` | The reader will not guess where a string ends, or what an escape was meant to be. |
+| `a scalar the writer would print differently` | `"b\/c"`, and anything else the writer would not repeat exactly | Refusing is what keeps the round trip honest: better to name the line than to hand back a file that changed. |
+
+The two lists above are the reader's own, in its order, and the refusal a person meets names a
+construct the way this page names it. That is what the lists are for - the reader's error is the
+sentence the table promised, so a construct can only be added by adding the row that explains it.
