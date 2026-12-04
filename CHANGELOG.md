@@ -16,11 +16,35 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
+- **pending** · 2026-12-03 · Record the storyboard interface and stamp the variation entry —
+  `CHANGELOG.md` gains the group the GUI phase opens, with the entry for the commit that built the
+  interface, and fills in the hash the previous turn had to leave open - a hash cannot be written
+  before the commit that answers to it exists. Two debts are written down rather than fixed: the
+  closed backend list has no section in `docs/formats.md`, and `project.yaml` cannot name the model
+  or the program a `local` run needs. Proved by `test/changelog.test.js`.
+
 - **611a4e1** · 2026-12-03 · Add a changelog and backfill every commit — `CHANGELOG.md` records
   every commit that landed before it, newest first and grouped by the phase each one served: what
   changed, which files carry it, and the test that proves it. `test/changelog.test.js` reads the
   file as a tracked file and holds it to its own shape, so an entry cannot lose its hash, its
   proof or the house line length without the gate saying so. Proved by `test/changelog.test.js`.
+
+### 5. GUI
+
+- **219f704** · 2026-12-03 · Build the storyboard and job-status interface — `gui/server.js` is
+  five literal routes over the engine, so the page has no pipeline of its own: `GET /api/project`
+  is `status`, `GET /api/job` is `readJob` and `readLog`, `POST /api/job` is `runJob`,
+  `POST /api/cancel` is `requestCancel`. There is no static handler to resolve a path, so a request
+  cannot reach anything outside `gui/`. `gui/app.js` draws the settings, the scenes and their asset
+  states from that one report and polls the job while a run is in flight, because the record and the
+  log are written per step; `gui/index.html` holds the shell and the design tokens. `backendFor` in
+  the new `src/backends/select.js` turns `generation.video_backend` into a backend, closing the list
+  to `local` and `mock` and refusing a project that names neither instead of defaulting one - a
+  sibling of `src/backends/index.js`, which both factories import and a selector inside it would
+  cycle. `project.yaml` still has no field for a model or a runtime, so `local` reports what its
+  machine is missing, and `docs/formats.md` has no section for the closed list; `gui/server.js`
+  binds the loopback and has no token. All three are debts its headers record. Proved by
+  `test/gui.test.js` and `test/backend-select.test.js`.
 
 ### 4. Reliability and templates
 
