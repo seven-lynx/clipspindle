@@ -6,14 +6,24 @@
 // `generation.video_backend` saying `mock` the way `test/gui.test.js` says it: a test has no GPU.
 // Each verb is then compared with the engine function the interface's route answers with - `status`
 // for `GET /api/project`, `readJob` and `readLog` for `GET /api/job`, `runJob` under the selector's
-// backend for `POST /api/job`, `assembleProject`, `timelineOf` - on a second identical project when
-// the verb writes, and on the same one when it only reads, so "the same behaviour" is shown rather
-// than asserted. Nothing here needs ffmpeg: the two verbs that render are held to the refusal a
-// machine without a program gets, which is what proves they reached the engine.
+// backend for `POST /api/job`, `assembleProject`, `timelineOf`, `readVariants`, `recordVariant`,
+// `planVariant`, `readBrandKit`, `writeBrandKit`, `applyBrand` - on a second identical project when the
+// verb writes, and on the same one when it only reads, so "the same behaviour" is shown rather than
+// asserted. Nothing here needs ffmpeg: the two
+// verbs that render are held to the refusal a machine without a program gets, which is what proves
+// they reached the engine.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -21,11 +31,13 @@ import { fileURLToPath } from 'node:url';
 
 import { assembleProject } from '../src/assemble.js';
 import { backendFor } from '../src/backends/select.js';
+import { BRAND_DIRECTORY, applyBrand, listBrandKits, readBrandKit, writeBrandKit } from '../src/brand.js';
 import { DEFAULT_JOB, readJob, runJob } from '../src/jobs.js';
 import { readLog } from '../src/logs.js';
 import { readProject } from '../src/project.js';
 import { status } from '../src/status.js';
 import { timelineOf } from '../src/timeline.js';
+import { VARIANTS_FILE, planVariant, readVariants, recordVariant } from '../src/variants.js';
 
 const BIN = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
 
@@ -40,6 +52,8 @@ const VERBS = [
   'cancel',
   'assemble',
   'timeline',
+  'variant',
+  'brand',
   'preview',
   'export',
 ];
@@ -49,6 +63,21 @@ function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'clipspindle-cli-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+/**
+ * Every file under a project and what it holds, so a verb that claims to write nothing can be held to
+ * it: a variant is a second reading of the scenes, not a second project.
+ */
+function snapshot(dir) {
+  const tree = {};
+
+  for (const name of readdirSync(dir, { recursive: true }).sort()) {
+    const path = join(dir, name);
+    tree[name] = statSync(path).isFile() ? readFileSync(path, 'utf8') : null;
+  }
+
+  return tree;
 }
 
 /**
@@ -215,6 +244,588 @@ test('timeline --scenes is the order and the times a script asked for', (t) => {
   assert.match(read.stdout, /^  1  scene-03  0s  /m);
 });
 
+test('variant reads the alternates the project holds, and the engine holds the same ones', (t) => {
+  const dir = planned(t);
+
+  // No file is the state `readVariants` reports rather than a fault, so the verb says so and exits 0.
+  const none = clipspindle(['variant'], dir);
+  assert.equal(none.status, 0, none.stderr);
+  assert.equal(
+    none.stdout.trim(),
+    'edit/variants.yaml: no variant yet - a project records one when it wants a second reading of a scene',
+  );
+
+  // The alternates are the engine's: two entries in one file, so a second hook costs an entry rather
+  // than a second project.
+  recordVariant({ dir, name: 'alt-hook', patch: { hook: { narration: 'Meet a calmer inbox, in one place.' } } });
+  recordVariant({ dir, name: 'alt-cta', patch: { 'call-to-action': { on_screen_text: 'Start free' } } });
+
+  const read = clipspindle(['variant'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^edit\/variants\.yaml: 2 variants$/m);
+  assert.match(read.stdout, /^  alt-hook  hook$/m);
+  assert.match(read.stdout, /^  alt-cta   call-to-action$/m, 'the names are padded to one column to type from');
+
+  // One report, printed two ways - the reason `status --json` is held to `status()`.
+  const report = clipspindle(['variant', '--json'], dir);
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(JSON.parse(report.stdout), readVariants({ dir }), 'variant is the report the engine makes');
+
+  // A file the engine will not read is the project saying no: `VariantsError` in `REFUSALS` is what
+  // makes the exit code 1 and the sentence the engine's rather than a stack trace.
+  writeFileSync(join(dir, VARIANTS_FILE), 'variants: not-a-block\n');
+  const broken = clipspindle(['variant'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /edit\/variants\.yaml: variants is not a block - each variant is a name under it/);
+
+  // A directory that is not a project refuses the same way, and names the file it lacks.
+  const outside = clipspindle(['variant'], workspace(t));
+  assert.equal(outside.status, 1);
+  assert.match(outside.stderr, /no project\.yaml$/m);
+});
+
+test('variant --name applies one alternate, prints what moved, and writes nothing', (t) => {
+  const dir = planned(t);
+
+  recordVariant({
+    dir,
+    name: 'alt-hook',
+    patch: { hook: { narration: 'Meet a calmer inbox, in one place.' }, 'scene-02': { duration_seconds: 12 } },
+  });
+
+  const before = snapshot(dir);
+
+  const applied = clipspindle(['variant', '--name', 'alt-hook'], dir);
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.match(applied.stdout, /^  scene-01  narration$/m, 'a row names the scene and the field it moved');
+  assert.match(applied.stdout, /^  scene-02  duration_seconds$/m);
+  assert.equal(
+    applied.stdout.trimEnd().split('\n').at(-1),
+    'alt-hook: 2 scenes changed, 2 fields',
+    'the summary that counts them closes the report',
+  );
+  assert.deepEqual(snapshot(dir), before, 'a variant is a reading of the scenes, so the verb writes none');
+
+  // One report printed two ways, and the read rule applies: nothing was written, so the engine is
+  // asked the same project rather than a second identical one.
+  const data = clipspindle(['variant', '--name', 'alt-hook', '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(JSON.parse(data.stdout), planVariant({ dir, name: 'alt-hook' }), 'the engine object, unchanged');
+
+  // A target the storyboard no longer holds is the finding `planVariant` reports, and the run exits 1:
+  // a script has to tell a variant that applied from one that only mostly did.
+  recordVariant({ dir, name: 'alt-stale', patch: { 'scene-07': { narration: 'A scene the cut lost.' } } });
+
+  const partial = clipspindle(['variant', '--name', 'alt-stale'], dir);
+  assert.equal(partial.status, 1);
+  assert.match(partial.stdout, /^edit\/variants\.yaml: variant "alt-stale" names "scene-07", which is neither/m);
+  assert.equal(
+    partial.stdout.trimEnd().split('\n').at(-1),
+    'alt-stale: 0 scenes changed, 0 fields, 1 problem',
+    'the finding is printed before the count, the way validate prints one',
+  );
+
+  // Each refusal is the engine's sentence, through the `VariantsError` that `REFUSALS` holds.
+  const unknown = clipspindle(['variant', '--name', 'alt-cta'], dir);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /no variant "alt-cta" - edit\/variants\.yaml holds alt-hook, alt-stale/);
+
+  const root = workspace(t);
+  clipspindle(['init', 'blank'], root);
+
+  const unplanned = clipspindle(['variant', '--name', 'alt-hook', 'blank'], root);
+  assert.equal(unplanned.status, 1, 'a project with no storyboard has no scenes to read again');
+  assert.match(unplanned.stderr, /storyboard\.yaml is not there - a variant is a second reading of scenes/);
+
+  writeFileSync(join(dir, VARIANTS_FILE), 'variants: not-a-block\n');
+
+  const broken = clipspindle(['variant', '--name', 'alt-hook'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /edit\/variants\.yaml: variants is not a block/);
+});
+
+test('variant --record writes the file the engine writes, and keeps what was recorded', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+  const patchFile = join(files, 'alt-hook.yaml');
+  const patch = {
+    hook: { narration: 'Meet a calmer inbox, in one place.' },
+    'scene-02': { duration_seconds: 12 },
+  };
+
+  // A patch is written the way a person writes one: the block `edit/variants.yaml` holds, in a file of
+  // its own, outside the project - `--patch` is read as typed rather than as a path inside the project.
+  writeFileSync(
+    patchFile,
+    ['hook:', '  narration: Meet a calmer inbox, in one place.', 'scene-02:', '  duration_seconds: 12', ''].join('\n'),
+  );
+
+  const written = clipspindle(['variant', '--record', 'alt-hook', '--patch', patchFile], dir);
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(
+    written.stdout.trim(),
+    'edit/variants.yaml: written - alt-hook changes hook, scene-02',
+    'the file it landed in, the name, and the targets it now names',
+  );
+
+  // The write is the engine's, so the file is compared with `recordVariant` on a second identical
+  // project rather than trusted: the same block goes in and the same bytes come out.
+  const other = planned(t);
+  recordVariant({ dir: other, name: 'alt-hook', patch });
+  assert.equal(
+    readFileSync(join(dir, VARIANTS_FILE), 'utf8'),
+    readFileSync(join(other, VARIANTS_FILE), 'utf8'),
+    'a run of the verb and a call of the engine leave the same file',
+  );
+
+  // A second recording is one more entry, not a rewrite: the alternate the file already held stays,
+  // and holds what it held.
+  const second = join(files, 'alt-cta.yaml');
+  writeFileSync(second, 'call-to-action:\n  on_screen_text: Start free\n');
+
+  const again = clipspindle(['variant', '--record', 'alt-cta', '--patch', second], dir);
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(again.stdout.trim(), 'edit/variants.yaml: written - alt-cta changes call-to-action');
+  assert.deepEqual(Object.keys(readVariants({ dir }).variants), ['alt-hook', 'alt-cta'], 'the first stays');
+  assert.deepEqual(readVariants({ dir }).variants['alt-hook'], patch, 'and holds what it was recorded with');
+
+  // One report printed two ways. Recording the same patch again is the same merge - the file does not
+  // move - so the engine is asked the same project, the rule the other variant tests follow.
+  const data = clipspindle(['variant', '--record', 'alt-hook', '--patch', patchFile, '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(
+    JSON.parse(data.stdout),
+    recordVariant({ dir, name: 'alt-hook', patch }),
+    'variant --record --json is the object recordVariant answers with',
+  );
+});
+
+test('variant --record refuses a patch it cannot record, in the engine words', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+
+  // One file per refusal, named after what it states, so the sentence that comes back can be traced.
+  const stated = (name, body) => {
+    const path = join(files, name);
+    writeFileSync(path, body);
+    return path;
+  };
+  const refuse = (args) => clipspindle(['variant', ...args], dir);
+
+  // A name that is not a word, a target that names no field and a patch that is not a block of targets
+  // are `VariantsError`'s, which `REFUSALS` holds: the engine's sentence, and exit 1.
+  const badName = refuse(['--record', 'alt hook', '--patch', stated('name.yaml', 'hook:\n  narration: hi\n')]);
+  assert.equal(badName.status, 1);
+  assert.match(badName.stderr, /"alt hook" is not a variant name - a variant is one word in edit\/variants\.yaml/);
+
+  const noField = refuse(['--record', 'alt-hook', '--patch', stated('field.yaml', 'hook: narration\n')]);
+  assert.equal(noField.status, 1);
+  assert.match(noField.stderr, /variant "alt-hook" target "hook" names no field/);
+
+  const noTargets = refuse(['--record', 'alt-hook', '--patch', stated('targets.yaml', '- narration\n')]);
+  assert.equal(noTargets.status, 1);
+  assert.match(noTargets.stderr, /a variant needs at least one target to change/);
+
+  // A field no edit may change arrives as the engine's `TypeError` and leaves as the same sentence: a
+  // patch is a file a person wrote, so this is a refusal rather than a stack trace.
+  const noEdit = refuse(['--record', 'alt-hook', '--patch', stated('id.yaml', 'hook:\n  id: scene-09\n')]);
+  assert.equal(noEdit.status, 1);
+  assert.match(noEdit.stderr, /a scene id is not an edit - a rough cut, a job and a log line all refer to it/);
+
+  // A file the YAML subset will not read is a refusal too, naming the path and the line that carried it.
+  const unreadable = refuse(['--record', 'alt-hook', '--patch', stated('flow.yaml', 'hook:\n  narration: [a]\n')]);
+  assert.equal(unreadable.status, 1);
+  assert.match(unreadable.stderr, /flow\.yaml": line 2: a flow sequence is outside the subset/);
+
+  // A path typed at a prompt is the other kind of mistake: usage, and the flag is named.
+  const missing = refuse(['--record', 'alt-hook', '--patch', join(files, 'nowhere.yaml')]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /--patch names the file a variant is read from - there is no ".*nowhere\.yaml"/);
+
+  // Recording is the pair, and applying is not recording.
+  const alone = refuse(['--record', 'alt-hook']);
+  assert.equal(alone.status, 2);
+  assert.match(alone.stderr, /--record names the alternate a patch is recorded as/);
+
+  const unnamed = refuse(['--patch', stated('pair.yaml', 'hook:\n  narration: hi\n')]);
+  assert.equal(unnamed.status, 2);
+  assert.match(unnamed.stderr, /--patch is the file --record reads/);
+
+  const both = refuse([
+    '--name',
+    'alt-hook',
+    '--record',
+    'alt-hook',
+    '--patch',
+    stated('both.yaml', 'hook:\n  narration: hi\n'),
+  ]);
+  assert.equal(both.status, 2);
+  assert.match(both.stderr, /applies an alternate with --name or records one with --record/);
+
+  // Nothing any of them was given reached the project.
+  assert.equal(existsSync(join(dir, VARIANTS_FILE)), false, 'a refused patch records nothing');
+
+  // The two flags are in the usage text, so the surface a person reads names them beside the verb.
+  const help = clipspindle(['--help'], files);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /^  --record <name> +variant: record an alternate/m);
+  assert.match(help.stdout, /^  --patch <file> +variant: the YAML file/m);
+});
+
+test('brand reads the kits the project holds, and the engine holds the same ones', (t) => {
+  const dir = planned(t);
+
+  // No `brands/` is the state `listBrandKits` reports rather than a fault, so the verb says so and
+  // exits 0 - and the report it prints as data is the empty list the engine answered with.
+  const none = clipspindle(['brand'], dir);
+  assert.equal(none.status, 0, none.stderr);
+  assert.equal(
+    none.stdout.trim(),
+    'brands/: no brand kit yet - a project keeps one when it wants the colours, logo and fonts drawn by name',
+  );
+
+  const empty = clipspindle(['brand', '--json'], dir);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.deepEqual(JSON.parse(empty.stdout), [], 'a project that holds no kit holds no kit');
+
+  // The kits are the engine's, so a row is one `readBrandKit` reads back: the file it lives in and the
+  // blocks it states, in the order `listBrandKits` sorts the names.
+  writeBrandKit({
+    dir,
+    name: 'sunset',
+    kit: { colors: { background: '#0b1f3a', text: '#ffffff' }, end_card: { text: 'Try it today.' } },
+  });
+  writeBrandKit({ dir, name: 'dawn', kit: { logo: 'assets/graphics/logo.png' } });
+
+  const read = clipspindle(['brand'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^brands\/: 2 kits$/m);
+  assert.match(read.stdout, /^  dawn    brands\/dawn\.yaml  logo$/m);
+  assert.match(
+    read.stdout,
+    /^  sunset  brands\/sunset\.yaml  colors, end_card$/m,
+    'the names are padded to one column to type from',
+  );
+
+  // Which kits there are and what each one states are both the engine's answers, so the two ways of
+  // printing one report cannot describe `brands/` two ways - the reason `status --json` is held to
+  // `status()`.
+  const report = clipspindle(['brand', '--json'], dir);
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(
+    JSON.parse(report.stdout),
+    listBrandKits({ dir }).map((name) => readBrandKit({ dir, name })),
+    'brand is the listing and the reads the engine makes',
+  );
+
+  // A kit whose blocks are not blocks is the project saying no: `BrandError` in `REFUSALS` is what
+  // makes the exit code 1 and the sentence the engine's rather than a stack trace.
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'broken.yaml'), 'colors: not-a-block\n');
+  const broken = clipspindle(['brand'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(
+    broken.stderr,
+    /brands\/broken\.yaml: colors is not a block - colors names fields, not one value/,
+  );
+
+  // A directory that is not a project refuses the same way, and names the file it lacks.
+  const outside = clipspindle(['brand'], workspace(t));
+  assert.equal(outside.status, 1);
+  assert.match(outside.stderr, /no project\.yaml$/m);
+});
+
+test('brand --name applies a kit to the frame the project states, and writes nothing', (t) => {
+  const dir = planned(t);
+  const project = join(dir, 'project.yaml');
+
+  // A logo and a font in the directory `style.brand_assets` names, the way a person drops them in, so
+  // the kit below is one a frame can draw rather than one that reports two files that are not there.
+  writeFileSync(join(dir, 'assets/graphics/brand/logo.svg'), 'not really a logo');
+  writeFileSync(join(dir, 'assets/graphics/brand/inter.ttf'), 'not really a font');
+
+  writeBrandKit({
+    dir,
+    name: 'sunset',
+    kit: {
+      colors: { background: '#0b1f3a', text: '#ffffff', accent: '#f5a524' },
+      logo: 'assets/graphics/brand/logo.svg',
+      fonts: [{ family: 'Inter', path: 'assets/graphics/brand/inter.ttf' }],
+      end_card: { text: 'Spring is here. Start free today.', held_seconds: 4 },
+    },
+  });
+
+  const before = snapshot(dir);
+
+  const applied = clipspindle(['brand', '--name', 'sunset'], dir);
+  assert.equal(applied.status, 0, applied.stderr);
+
+  // The rows are held to `applyBrand`'s own report, so the print is compared with the engine rather than
+  // with a literal a second reading of the kit would have to agree with.
+  const report = applyBrand({ dir, name: 'sunset' });
+  const rows = applied.stdout.trimEnd().split('\n');
+  const { rect } = report.end_card;
+
+  assert.equal(rows[0], 'brands/sunset.yaml: sunset', 'the head names the file the kit lives in');
+  assert.deepEqual(
+    rows.slice(1, 4),
+    ['  colors.background  #0b1f3a', '  colors.text  #ffffff', '  colors.accent  #f5a524'],
+    'a colour is printed by the role it tints, in the order a frame draws them',
+  );
+  assert.equal(rows[4], '  logo  assets/graphics/brand/logo.svg  present', 'the logo and the file it names');
+  assert.equal(rows[5], '  fonts[0]  Inter  assets/graphics/brand/inter.ttf  present', 'each font with its file');
+  assert.equal(
+    rows[6],
+    `  end_card  "Spring is here. Start free today."  lines ${report.end_card.lines.length}  ` +
+      `rect ${rect.x},${rect.y} ${rect.width}x${rect.height}  held 4s`,
+    'the card says its words, the lines they fill, the rectangle they were placed in, and how long it is up',
+  );
+  assert.deepEqual(rows.slice(7), [report.summary], 'a kit that reports no problem prints no finding');
+  assert.equal(rows.at(-1), 'sunset: 3 colours, a logo, 1 font, end card placed');
+
+  assert.deepEqual(snapshot(dir), before, 'a kit is applied in memory, so the verb writes none');
+
+  /**
+   * The project's `output.resolution`, rewritten the way a person edits their settings. The quote is
+   * optional because `init` writes whichever form the value needs.
+   */
+  function restate(from, to) {
+    const text = readFileSync(project, 'utf8');
+    const stated = new RegExp(`^( *)resolution: "?${from}"?$`, 'm');
+    assert.match(text, stated, `the fixture states ${from}`);
+    writeFileSync(project, text.replace(stated, `$1resolution: ${to}`));
+  }
+
+  // One report printed two ways, and the read rule applies: nothing was written, so the engine is asked
+  // the same project rather than a second identical one.
+  const data = clipspindle(['brand', '--name', 'sunset', '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(JSON.parse(data.stdout), report, 'the engine object, unchanged');
+
+  // The frame is the project's own, so the same kit placed in a landscape project is a different
+  // rectangle: one kit applied at whichever frame a caller draws, rather than a kit per format.
+  restate('720x1280', '1280x720');
+
+  const wide = clipspindle(['brand', '--name', 'sunset', '--json'], dir);
+  assert.equal(wide.status, 0, wide.stderr);
+  assert.deepEqual(
+    JSON.parse(wide.stdout).end_card.rect,
+    applyBrand({ dir, name: 'sunset' }).end_card.rect,
+    'the frame the project states is the frame the card is placed in',
+  );
+  assert.notDeepEqual(JSON.parse(wide.stdout).end_card.rect, rect, 'a wider frame places the words elsewhere');
+
+  restate('1280x720', '720x1280');
+
+  // The read path is what it was: `--name` applies one kit, and a verb with no flag still lists them.
+  const read = clipspindle(['brand'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^brands\/: 1 kit$/m);
+  assert.match(read.stdout, /^  sunset  brands\/sunset\.yaml  colors, logo, fonts, end_card$/m);
+
+  // A logo deleted between the run that wrote the kit and the export is the finding `applyBrand`
+  // reports: the rows still print - the colours and the card still apply - and the run exits 1, because
+  // a script has to tell a kit that applied from one that only mostly did.
+  rmSync(join(dir, 'assets/graphics/brand/logo.svg'));
+
+  const degraded = clipspindle(['brand', '--name', 'sunset'], dir);
+  assert.equal(degraded.status, 1, 'a kit a frame cannot draw whole is not a kit that applied');
+
+  const lines = degraded.stdout.trimEnd().split('\n');
+  assert.equal(
+    lines.at(-2),
+    'brands/sunset.yaml: logo "assets/graphics/brand/logo.svg" is not a file',
+    'the finding is printed before the count, in the engine sentence',
+  );
+  assert.equal(lines.at(-1), applyBrand({ dir, name: 'sunset' }).summary, 'and the summary still closes it');
+
+  const verdict = clipspindle(['brand', '--name', 'sunset', '--json'], dir);
+  assert.equal(verdict.status, 1, 'the same verdict, whichever way a caller asked it to print');
+  assert.deepEqual(JSON.parse(verdict.stdout), applyBrand({ dir, name: 'sunset' }));
+
+  // A name no kit carries is `openKit`'s refusal, naming the kits there are - `BrandError` in `REFUSALS`
+  // is what makes the exit code 1 and the sentence the engine's rather than a stack trace.
+  const unknown = clipspindle(['brand', '--name', 'spring'], dir);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /no brand kit "spring" - brands\/ holds sunset$/m);
+
+  // A project that states no usable resolution is `overlayFrame`'s refusal through `OverlayError` in
+  // `REFUSALS`: a card is placed against a frame, so the project has to state one.
+  restate('720x1280', 'huge');
+
+  const unframed = clipspindle(['brand', '--name', 'sunset'], dir);
+  assert.equal(unframed.status, 1);
+  assert.match(
+    unframed.stderr,
+    /project\.yaml: output\.resolution "huge" is not WIDTHxHEIGHT - a caption is placed against a frame/,
+    'the sentence a person can act on',
+  );
+  assert.doesNotMatch(unframed.stderr, /^\s+at /m, 'a refusal is a sentence, not a stack trace');
+
+  restate('huge', '720x1280');
+
+  // A kit whose blocks are not blocks is `checked`'s refusal, and reaches the caller the same way.
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'broken.yaml'), 'colors: not-a-block\n');
+
+  const broken = clipspindle(['brand', '--name', 'broken'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(broken.stderr, /brands\/broken\.yaml: colors is not a block - colors names fields, not one value/);
+
+  // A written kit is the pair `--write` and `--file`, so a line that states half of it, or asks to
+  // apply and write at once, is told the command line is wrong: exit 2, before any file is opened.
+  // The write itself is the next test's.
+  const files = workspace(t);
+  const typed = join(files, 'dusk.yaml');
+  writeFileSync(typed, 'colors:\n  background: "#101010"\n');
+
+  const halves = [
+    [['brand', '--write', 'dusk'], /--write names the kit a file is written as; --file says which file/],
+    [['brand', '--file', typed], /--file is the kit --write writes - a file writes nothing without a name/],
+    [
+      ['brand', '--name', 'sunset', '--write', 'dusk', '--file', typed],
+      /brand applies a kit with --name or writes one with --write, never both/,
+    ],
+  ];
+
+  for (const [args, sentence] of halves) {
+    const refused = clipspindle(args, dir);
+    assert.equal(refused.status, 2, args.join(' '));
+    assert.match(refused.stderr, sentence);
+  }
+
+  // The flags are in the usage text, so the surface a person reads names them beside the verb.
+  const help = clipspindle(['--help'], dir);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /^  --name <name> +variant, brand: apply the named alternate/m);
+  assert.match(help.stdout, /^  --write <name> +brand: write a kit under this name/m);
+  assert.match(help.stdout, /^  --file <file> +brand: the YAML file whose blocks a written kit takes/m);
+});
+
+test('brand --write writes the kit the engine writes, and keeps what the file held', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+  const file = join(files, 'dusk.yaml');
+
+  // A kit is written the way a person writes one: the blocks `brands/<name>.yaml` holds, in a file of
+  // its own, outside the project - `--file` is read as typed rather than as a path inside the project.
+  // `motion` is a block this build does not know, so the same run shows what becomes of one.
+  writeFileSync(
+    file,
+    [
+      'motion:',
+      '  ease: gentle',
+      'end_card:',
+      '  text: Try it today.',
+      'colors:',
+      '  background: "#0b1f3a"',
+      '  text: "#ffffff"',
+      'logo: assets/graphics/brand/logo.svg',
+      '',
+    ].join('\n'),
+  );
+
+  assert.equal(existsSync(join(dir, BRAND_DIRECTORY)), false, 'the project holds no kit yet');
+
+  const written = clipspindle(['brand', '--write', 'dusk', '--file', file], dir);
+  assert.equal(written.status, 0, written.stderr);
+  assert.equal(
+    written.stdout.trim(),
+    'brands/dusk.yaml: written - dusk',
+    'the file it landed in, and the kit it now holds',
+  );
+
+  // The first kit a project is given makes `brands/`, and what it holds is the tree the file held -
+  // which is what makes a kit a person writes the shape the engine takes.
+  const kit = readBrandKit({ dir, name: 'dusk' }).kit;
+  assert.deepEqual(
+    kit,
+    {
+      colors: { background: '#0b1f3a', text: '#ffffff' },
+      logo: 'assets/graphics/brand/logo.svg',
+      end_card: { text: 'Try it today.' },
+      motion: { ease: 'gentle' },
+    },
+    'the blocks the file stated, and no others',
+  );
+
+  // The order is `writeBrandKit`'s: the fields `KIT_FIELDS` names, in its order, and then the one this
+  // build does not know - a block is added to a kit rather than dropped from it.
+  assert.deepEqual(Object.keys(kit), ['colors', 'logo', 'end_card', 'motion'], 'known fields first');
+
+  // The write is the engine's, so the file is compared with `writeBrandKit` on a second identical
+  // project rather than trusted: the same tree goes in and the same bytes come out.
+  const other = planned(t);
+  writeBrandKit({ dir: other, name: 'dusk', kit });
+  assert.equal(
+    readFileSync(join(dir, BRAND_DIRECTORY, 'dusk.yaml'), 'utf8'),
+    readFileSync(join(other, BRAND_DIRECTORY, 'dusk.yaml'), 'utf8'),
+    'a run of the verb and a call of the engine leave the same file',
+  );
+
+  // One report printed two ways. Writing the same kit again is the same file - it does not move - so
+  // the engine is asked the same project, the rule the other brand tests follow.
+  const data = clipspindle(['brand', '--write', 'dusk', '--file', file, '--json'], dir);
+  assert.equal(data.status, 0, data.stderr);
+  assert.deepEqual(
+    JSON.parse(data.stdout),
+    writeBrandKit({ dir, name: 'dusk', kit }),
+    'brand --write --json is the object writeBrandKit answers with',
+  );
+
+  // And a kit the verb wrote is a kit the verb reads: one row, naming the file and its blocks.
+  const read = clipspindle(['brand'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^  dusk  brands\/dusk\.yaml  colors, logo, end_card, motion$/m);
+});
+
+test('brand --write refuses a kit it cannot write, in the engine words', (t) => {
+  const dir = planned(t);
+  const files = workspace(t);
+
+  // One file per refusal, named after what it states, so the sentence that comes back can be traced.
+  const stated = (name, body) => {
+    const path = join(files, name);
+    writeFileSync(path, body);
+    return path;
+  };
+  const refuse = (args) => clipspindle(['brand', ...args], dir);
+
+  // A file the YAML subset will not read is a refusal naming the path and the line that carried it -
+  // the split `--patch` draws, so a person's file is one sentence rather than a stack trace.
+  const unreadable = refuse(['--write', 'dusk', '--file', stated('flow.yaml', 'colors:\n  background: [a]\n')]);
+  assert.equal(unreadable.status, 1);
+  assert.match(unreadable.stderr, /flow\.yaml": line 2: a flow sequence is outside the subset/);
+
+  // A kit is a block of named blocks; a list, a block that is one value, or a file that states nothing
+  // is `checked`'s refusal, and it names the file the kit would have been written to.
+  const listed = refuse(['--write', 'dusk', '--file', stated('list.yaml', '- a colour\n')]);
+  assert.equal(listed.status, 1);
+  assert.match(
+    listed.stderr,
+    /brands\/dusk\.yaml is not a kit - a kit names colors, a logo, fonts and an end card/,
+  );
+
+  const oneValue = refuse(['--write', 'dusk', '--file', stated('colors.yaml', 'colors: not-a-block\n')]);
+  assert.equal(oneValue.status, 1);
+  assert.match(oneValue.stderr, /brands\/dusk\.yaml: colors is not a block - colors names fields, not one value/);
+
+  const blank = refuse(['--write', 'dusk', '--file', stated('blank.yaml', '\n')]);
+  assert.equal(blank.status, 1);
+  assert.match(blank.stderr, /brands\/dusk\.yaml is not a kit/, 'an empty file states no kit');
+
+  // A name that is not a word is `kitName`'s refusal, which is the project's rather than the line's.
+  const badName = refuse(['--write', 'dusk kit', '--file', stated('name.yaml', 'logo: assets/logo.svg\n')]);
+  assert.equal(badName.status, 1);
+  assert.match(badName.stderr, /"dusk kit" is not a kit name - a kit is one word under brands\//);
+
+  // A path typed at a prompt is the other kind of mistake: usage, and the flag is named.
+  const missing = refuse(['--write', 'dusk', '--file', join(files, 'nowhere.yaml')]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /--file names the file a kit is read from - there is no ".*nowhere\.yaml"/);
+
+  // Nothing any of them was given reached the project - not even the directory a kit would live in.
+  assert.equal(existsSync(join(dir, BRAND_DIRECTORY)), false, 'a refused kit writes nothing');
+});
+
 test('job prints the record and the log, and cancel asks a run to stop', (t) => {
   const dir = generated(t);
 
@@ -272,6 +883,15 @@ test('a flag a verb does not take, and a job name that is not a file, are usage'
   const scenes = clipspindle(['timeline', '--scenes', 'scene-01@later'], dir);
   assert.equal(scenes.status, 2);
   assert.match(scenes.stderr, /"scene-01@later" states no start a film can begin at/);
+
+  // A flag one verb takes is not a flag every verb takes, and the refusal names the verb.
+  const named = clipspindle(['status', '--name', 'alt-hook'], dir);
+  assert.equal(named.status, 2);
+  assert.match(named.stderr, /no --name here; status takes --json/);
+
+  const unvalued = clipspindle(['variant', '--name'], dir);
+  assert.equal(unvalued.status, 2);
+  assert.match(unvalued.stderr, /--name needs a value/);
 });
 
 test('the usage text names every verb, so the table is the surface a script reads', (t) => {

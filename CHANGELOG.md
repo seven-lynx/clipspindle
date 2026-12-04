@@ -16,7 +16,7 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Give the merge commit its entry — `gate --merge` landed the slice as a
+- **9a30133** · 2026-12-04 · Give the merge commit its entry — `gate --merge` landed the slice as a
   merge commit, and the changelog check counts every commit, including one the forge makes: that is
   the only kind no turn can write into, because it does not exist until it is made. This entry
   records `8cdc72c` beside the six it carries and stamps the last of them, so `main` passes the gate
@@ -328,6 +328,111 @@ promotes the heading below to a version and a date.
   `test/gui.test.js` and `test/backend-select.test.js`.
 
 ### 4. Reliability and templates
+
+- **pending** · 2026-12-04 · Document the brands directory — `docs/formats.md` grows `## Brands`
+  between `## Variants` and `## Job record`, because a kit is the fourth file a person writes:
+  the file `brands/<name>.yaml` as `BRAND_DIRECTORY` and `KIT_EXTENSION` spell it, `DEFAULT_KIT`
+  as the name a caller who names none gets, the blocks `KIT_FIELDS` orders, the roles
+  `COLOR_ROLES` closes with `COLOR_PATTERN` as the one form a colour may take, and one worked
+  example a person copies - three colours by role, a logo, a font and an end card.
+  `test/formats.test.js` reads the section by heading and holds it to the engine in both
+  directions: the example written through `writeBrandKit` is the text the doc prints byte for
+  byte, and read back through `readBrandKit` it is the tree the example states, with the block
+  order read out of `src/brand.js` rather than restated. `test/yaml.test.js` counts the corpus it
+  reads as six examples rather than five, and `src/brand.js` stops calling the section a debt and
+  names it. Proved by `test/formats.test.js` and `test/yaml.test.js`.
+
+- **4c145a5** · 2026-12-04 · Write a kit from a file - `brand --write <kit> --file
+  <kit.yaml>` reads the file with the subset the project's own files go through, hands the tree to
+  the engine, and prints the file it landed in: `brands/dusk.yaml: written - dusk`. The writing is
+  still the engine's, which `test/cli.test.js` holds by comparing the bytes with `writeBrandKit`
+  on a second project: `brands/` appears with the project's first kit, the blocks are ordered by
+  `KIT_FIELDS`, a block this build does not know following rather than dropped, and the kit reads
+  back through `readBrandKit` as the tree the file held. A file the subset will not read exits 1
+  in a `BrandError` naming the path and the line, a file that is not a kit of named blocks exits 1
+  in `checked`'s words, and `--write` alone, `--file` alone or either with `--name` is a usage
+  error before any file is opened. `bin/clipspindle.js` gains `kitFrom` beside `patchFrom`, and the
+  two flags in the usage block. Proved by `test/cli.test.js`.
+
+- **85043ad** · 2026-12-04 · Apply a kit to a frame - `brand --name <kit>` is the verb `applyBrand`
+  was waiting for: it opens the kit the project holds under that name, places its end card in the
+  frame `output.resolution` states, and prints the report in the engine's words - the file and the
+  kit, a row per colour role, the logo and each font with the file it names, and the card's words,
+  the lines they fill and the rectangle they were placed in - then each finding's own sentence and
+  the summary that counts what it placed. Nothing is written, which `test/cli.test.js` holds by
+  comparing the project's bytes before and after, and a landscape project places the same card in a
+  different rectangle, so a second export size asks again rather than making a second kit. The exit
+  code is `applyBrand`'s `ok`: a logo deleted between the run that wrote the kit and the export
+  exits 1 with the finding printed before the count, and `--json` prints the same object with the
+  same verdict. `OverlayError` joins `REFUSALS` beside `BrandError`, which turns a project stating
+  no usable resolution into `overlayFrame`'s sentence at exit 1 rather than a stack trace - for
+  `preview` and `export` too, which reach the same frame. The flags that write a kit, `--write` and
+  `--file`, stay the next step's: until they land `parseFlags` refuses one at exit 2, before any
+  project is opened. `README.md` still describes the read alone, which the slice's docs step owns.
+  Proved by `test/cli.test.js`.
+
+- **875603a** · 2026-12-04 · Read the kits a project holds — `brand [dir]` is the first command to
+  reach `src/brand.js`, which has held a kit since `1257e3e` and said in its header that the CLI is
+  one caller of it: `listBrandKits` says which kits `brands/` holds and `readBrandKit` says what
+  each one states, so a row per kit names the file it lives in and the blocks that kit declares,
+  padded into a column to type back into a flag. A project that has kept none says so and exits 0,
+  because `listBrandKits` answers an empty list there rather than a fault. `--json` prints the same
+  reads as the array `listBrandKits` maps over `readBrandKit`, and `BrandError` joins `REFUSALS`, so
+  a kit whose `colors` is one value exits 1 in the engine's sentence rather than as a stack trace.
+  README's command table gains the row and its project tree names `brands/`, which
+  `test/package.test.js` holds to the usage block in both directions. `applyBrand` and
+  `writeBrandKit` stay engine-only: the flags that reach them - `--name` and `--write` - are the
+  next two steps. Proved by `test/cli.test.js`.
+
+- **9b97f06** · 2026-12-04 · Document the variants file — `docs/formats.md` gains `## Variants`
+  between `## edit/rough-cut.yaml` and `## Job record`: the file `VARIANTS_FILE` names, one name per
+  alternate under a single `variants` root, the two role targets in `VARIANT_TARGETS` order with a
+  scene id for anything else, the eight fields `EDITABLE_SCENE_FIELDS` states with `id` out of the
+  list, and `variant-target-missing` as a report rather than a refusal. `test/formats.test.js` holds
+  both tables against the modules, counts the fourth block and writes the example into a project to
+  read back through `readVariants` and apply through `planVariant`, so the file it prints is one the
+  engine takes; `test/yaml.test.js` counts five blocks and round-trips the new one. The debt the
+  entry for `1257e3e` recorded is paid, and nothing behaves differently. Proved by
+  `test/formats.test.js`.
+
+- **f44ea8c** · 2026-12-04 · Record an alternate from the command line — `variant [dir] --record
+  <name> --patch <file>` is the first command to reach `recordVariant`: the file is read with
+  `src/yaml.js` and the parsed block handed to the engine, so the patch a person writes is the shape
+  `edit/variants.yaml` already holds and there is no second grammar to keep in step. It prints
+  `edit/variants.yaml: written - <name> changes <targets>`, the "written" line `timeline --scenes`
+  prints, and `--json` prints the `recordVariant` object. A field no edit may change arrives as the
+  engine's `TypeError` and leaves as the same sentence under `VariantsError` - a patch is a file a
+  person wrote, so a stack trace is not an answer, and the engine keeps its `TypeError` for a
+  developer. A `--patch` path that is not there, `--record` without `--patch`, `--patch` without
+  `--record`, and `--name` beside `--record` are `UsageError`s naming the flag; a file the subset
+  will not read is a refusal carrying the line, never a trace. `bin/`'s header list, `USAGE` and
+  README's row name the third thing the verb does. Proved by `test/cli.test.js`.
+
+- **2652e6d** · 2026-12-04 · Apply a variant to the scenes — `variant [dir] --name <variant>` is
+  the first command to reach `planVariant`: it prints the findings the engine reports, then one row
+  per field the alternate moved, then the summary that counts them, in the order `validate` prints
+  its report. It exits 1 when anything was reported rather than applied, because a script has to
+  tell a variant that applied from one that only mostly did. The verb writes no file - a variant is
+  the project's own scenes with the alternates applied, so the file it reads is the only one it
+  touches - and `test/cli.test.js` holds that by reading the whole tree before and after. `--json`
+  prints the `planVariant` object unchanged, held against the engine on the same project because
+  nothing moved; `--name` joins `USAGE`, the header's list and README's table row, so `parseFlags`
+  still refuses a `--name` a verb does not take, with the verb's name in the sentence. The three
+  refusals - a name no variant carries, a project with no storyboard and a file the YAML subset
+  will not read - are `VariantsError`'s, through the row step 01 put in `REFUSALS`. Proved by
+  `test/cli.test.js`.
+
+- **796cb50** · 2026-12-04 · Read the variants a project holds — `variant [dir]` is the first
+  command to reach `src/variants.js`, which has held variation mode since `1257e3e` and said in
+  its own header that the CLI is one caller of it: `readVariants` prints `edit/variants.yaml`
+  with one row per variant and the targets it names, and a project that has recorded none says
+  so and exits 0, because the engine calls that a state rather than a fault. `--json` prints the
+  engine's report unchanged. `VariantsError` joins `REFUSALS` in `bin/clipspindle.js`, so a file
+  the YAML subset will not read exits 1 with the engine's sentence instead of a stack trace.
+  README's command table gains the row and its project tree names the file, which
+  `test/package.test.js` already holds to the usage block in both directions. `planVariant` and
+  `recordVariant` are still engine-only: the flags that reach them are the next two steps.
+  Proved by `test/cli.test.js`.
 
 - **1257e3e** · 2026-12-03 · Add variation mode and reusable brand settings — `src/brand.js` holds a
   kit as one file per name under `brands/`: `writeBrandKit`, `readBrandKit` and `listBrandKits`

@@ -1,20 +1,42 @@
 // The two halves of one fact. `docs/formats.md` is what a person reads; the modules that enforce a
 // closed list the doc also carries - `src/formats.js`, `src/project.js`, `src/jobs.js`,
-// `src/backends/select.js`, and the reader in `src/yaml.js` - are what a caller checks against. This
-// suite fails when they disagree - a name the module has and the doc forgot, or a name the doc has
-// and the module never heard of - so neither copy can drift alone.
+// `src/storyboard.js`, `src/variants.js`, `src/brand.js`, `src/backends/select.js`, and the reader in
+// `src/yaml.js` -
+// are what a caller checks against. This suite fails when they disagree - a name the module has and
+// the doc forgot, or a name the doc has and the module never heard of - so neither copy can drift
+// alone.
 //
 // The doc is parsed, not restated: the tables are the surface, and their row order is the order the
 // module exports, because every list is written in the order a thing moves through it. The job
 // record is the one worked example a person does not write, so it is read as a record - its four
 // keys, the keys a step may add, and the states those steps are in - rather than as a table.
+//
+// The variants file is read from both ends: its two tables are the closed lists a variant may name,
+// and its one worked example is written into a project and applied through `planVariant`, so the file
+// the doc prints is one the engine takes rather than a shape that only reads well.
+//
+// The kit is read from both ends too, and one way further: the doc states the blocks a kit is written
+// in and one worked example, and the example is written through `writeBrandKit` - the bytes it comes
+// back as are compared with the block the doc prints - and read back through `readBrandKit`, so the
+// file a person copies is the file the engine writes.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
+import {
+  BRAND_DIRECTORY,
+  COLOR_PATTERN,
+  COLOR_ROLES,
+  DEFAULT_KIT,
+  KIT_EXTENSION,
+  readBrandKit,
+  writeBrandKit,
+} from '../src/brand.js';
 import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { BRIEF_FILE } from '../src/init.js';
@@ -30,6 +52,8 @@ import {
 } from '../src/render.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
+import { EDITABLE_SCENE_FIELDS } from '../src/storyboard.js';
+import { VARIANT_TARGETS, VARIANTS_FILE, planVariant, readVariants } from '../src/variants.js';
 import { parse, REFUSED_CONSTRUCTS, READ_CONSTRUCTS, toValue } from '../src/yaml.js';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -41,6 +65,24 @@ const FILES = ['project.yaml', 'storyboard.yaml', 'edit/rough-cut.yaml'];
 
 /** The one worked example the tool writes rather than a person: `jobs/<job>.yaml`. */
 const RECORD = 'Job record';
+
+/**
+ * The one file a person writes that a project may do without: `edit/variants.yaml`.
+ *
+ * Not in `FILES`, because a project is three files and `init` writes no alternates. Its section
+ * carries two closed lists and one example, so it is read the way an engine reads it - the tables
+ * against the lists, the example against `readVariants` and `planVariant`.
+ */
+const VARIANTS = 'Variants';
+
+/**
+ * The one worked example that lives in a directory of its own: `brands/<name>.yaml`.
+ *
+ * Not in `FILES`, for the reason `VARIANTS` is not: a project is three files and `init` writes no kit.
+ * Its section carries the blocks a kit is written in and one example, and the example is held the way
+ * the engine holds a kit - written through `writeBrandKit`, read back through `readBrandKit`.
+ */
+const BRANDS = 'Brands';
 
 /**
  * The keys a step may say beyond `id` and `state`, in the order the record writes them.
@@ -94,6 +136,13 @@ function examples(text) {
   return [...text.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
 }
 
+/** Write one file of a project, making the directories above it. */
+function put(dir, rel, text) {
+  const path = join(dir, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+}
+
 /**
  * The keys `recordOf` returns, in the order the object literal lists them.
  *
@@ -113,6 +162,18 @@ function exportRecordKeys() {
     .map((line) => line.trim())
     .map((line) => line.match(/^([a-z_]+)[,:]/)?.[1])
     .filter(Boolean);
+}
+
+/**
+ * The blocks a kit is written in, in the order the file prints them.
+ *
+ * Read out of `src/brand.js` as bytes for the reason `exportRecordKeys` reads `src/export.js`: the
+ * list is private, and what is pinned is the order the doc prints rather than a function's call.
+ */
+function kitFields() {
+  const listed = /const KIT_FIELDS = Object\.freeze\(\[([^\]]*)\]\)/.exec(read('src/brand.js'));
+  assert.ok(listed, 'src/brand.js lists the blocks a kit is written in');
+  return [...listed[1].matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
 }
 
 /**
@@ -363,11 +424,13 @@ test('the doc states the schema version the module exports', () => {
   assert.equal(Number(stated[1]), SCHEMA_VERSION);
 });
 
-test('the doc works one example of each file, and one of the record', () => {
-  assert.equal(examples(doc).length, FILES.length + 1, 'the lede adds no yaml block of its own');
+test('the doc works one example of each file, one of the record and one of a kit', () => {
+  assert.equal(examples(doc).length, FILES.length + 3, 'the lede adds no yaml block of its own');
   for (const file of FILES) {
     assert.equal(examples(section(file)).length, 1, `docs/formats.md works one ${file} example`);
   }
+  assert.equal(examples(section(VARIANTS)).length, 1, 'docs/formats.md works one variants file');
+  assert.equal(examples(section(BRANDS)).length, 1, 'docs/formats.md works one kit');
   assert.equal(examples(section(RECORD)).length, 1, 'docs/formats.md works one job record');
 });
 
@@ -404,6 +467,150 @@ test('the doc tells the three files a person writes apart from the record the to
   for (const file of FILES) {
     assert.doesNotMatch(section(file), /The tool writes it/, `the doc does not hand ${file} to the tool`);
   }
+});
+
+test('the doc and the module name the same variant targets', () => {
+  assert.deepEqual(
+    tableCells(subsection(VARIANTS, 'The targets')),
+    [...VARIANT_TARGETS],
+    'the roles a variant may name by role, in the order the module lists them',
+  );
+});
+
+test('the doc and the module name the same editable scene fields', () => {
+  assert.deepEqual(
+    tableCells(subsection(VARIANTS, 'The fields')),
+    [...EDITABLE_SCENE_FIELDS],
+    'a variant changes what an edit may change, and no field a scene id holds',
+  );
+});
+
+test('the doc says where a variant lives and what a missing target is', () => {
+  const text = section(VARIANTS);
+
+  assert.ok(text.includes(VARIANTS_FILE), `the section names ${VARIANTS_FILE}`);
+  assert.match(text, /`id` is not on the list and no variant may change it/, 'a scene id is no edit');
+  assert.match(text, /`variant-target-missing`/, 'the doc names the finding a lost scene raises');
+  assert.match(text.replace(/\s+/g, ' '), /is reported rather than refused/, 'and calls it a report');
+  assert.ok(
+    read('src/variants.js').includes('variant-target-missing'),
+    'the engine raises the code the doc names',
+  );
+});
+
+// The one worked example that is not one of `FILES`: written into a project the way a person writes
+// it, then read and applied by the engine that takes it. A shape that parses but names a scene no
+// storyboard holds would fail here rather than in someone's project.
+test('the variants file the doc prints is one the engine reads and applies', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-formats-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'project.yaml', examples(section('project.yaml'))[0]);
+  put(dir, 'storyboard.yaml', examples(section('storyboard.yaml'))[0]);
+  put(dir, VARIANTS_FILE, examples(section(VARIANTS))[0]);
+
+  const held = readVariants({ dir });
+  assert.equal(held.relative, VARIANTS_FILE, 'the file it read is the one the doc names');
+  assert.deepEqual(Object.keys(held.variants), ['alt-hook', 'short-cta'], 'the names it holds');
+
+  const planned = planVariant({ dir, name: 'alt-hook' });
+  assert.deepEqual(planned.findings, [], 'every target the example names is one the storyboard holds');
+  assert.equal(planned.ok, true);
+  assert.deepEqual(
+    planned.changes,
+    [
+      { scene: 'scene-01', field: 'narration' },
+      { scene: 'scene-02', field: 'duration_seconds' },
+    ],
+    'a role names a scene by position, an id the scene it names',
+  );
+  assert.equal(planned.storyboard.scenes[0].narration, 'Meet a calmer inbox.');
+  assert.equal(planned.storyboard.scenes[1].duration_seconds, 9);
+  assert.equal(planned.storyboard.scenes.at(-1).duration_seconds, 4, 'a scene the variant skips');
+});
+
+// The kit's section is what a person copies a kit out of, so it is held the way the engine holds one:
+// the constants name where the file lives and what it may state, and the blocks print in the order the
+// writer prints them - `KIT_FIELDS`' order, read from the module rather than restated here.
+test('the doc says where a kit lives and what a kit may state', () => {
+  const text = section(BRANDS);
+
+  assert.ok(
+    text.includes(`\`${BRAND_DIRECTORY}/<name>${KIT_EXTENSION}\``),
+    'the section names the file a kit is, as the two constants spell it',
+  );
+  for (const name of ['DEFAULT_KIT', 'COLOR_ROLES', 'COLOR_PATTERN', 'KIT_FIELDS']) {
+    assert.ok(text.includes(`\`${name}\``), `the section names ${name}, the constant it answers to`);
+  }
+  for (const role of COLOR_ROLES) {
+    assert.ok(text.includes(`\`${role}\``), `the section names the ${role} role`);
+  }
+  assert.match(
+    text.replace(/\s+/g, ' '),
+    /is reported rather than stored/,
+    'a role outside the list is a report, not a swatch',
+  );
+  assert.ok(
+    read('src/brand.js').includes('brand-color-invalid'),
+    'the finding the section names is the one the engine raises',
+  );
+});
+
+test('the doc works a kit in the blocks the module writes, in its order', () => {
+  const [block] = examples(section(BRANDS));
+  assert.ok(block, 'the section works one example of a kit');
+
+  assert.deepEqual(
+    Object.keys(toValue(parse(block))),
+    kitFields(),
+    'the blocks a kit is written in, in the order the file prints them',
+  );
+});
+
+// The one worked example held from both ends: written through `writeBrandKit` it is the text the doc
+// prints, byte for byte, and read back through `readBrandKit` it is the tree the example states. A
+// shape that reads well but names a block the engine does not write fails here rather than in someone's
+// project - the same promise the variants example keeps through `planVariant`.
+test('the kit the doc prints is one the engine writes and reads back', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-formats-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'project.yaml', examples(section('project.yaml'))[0]);
+
+  const [block] = examples(section(BRANDS));
+  const written = writeBrandKit({ dir, kit: toValue(parse(block)) });
+
+  assert.equal(
+    written.relative,
+    `${BRAND_DIRECTORY}/${DEFAULT_KIT}${KIT_EXTENSION}`,
+    'a kit written without a name lands in the file the doc prints',
+  );
+  assert.equal(
+    readFileSync(written.path, 'utf8'),
+    block,
+    'the text the doc prints is the text the engine writes',
+  );
+
+  const held = readBrandKit({ dir });
+  assert.equal(held.relative, written.relative, 'the file it read is the one the doc names');
+  assert.deepEqual(held.kit, toValue(parse(block)), 'the tree the example states, read back by name');
+
+  // What the example states, held to the lists rather than to a second copy of its values: every role
+  // a renderer tints, in the one form it can draw, and the paths a project-relative file is named by.
+  assert.equal(
+    Object.keys(held.kit.colors).length,
+    COLOR_ROLES.length,
+    'the example states every role a kit may tint',
+  );
+  for (const role of COLOR_ROLES) {
+    assert.match(held.kit.colors[role], COLOR_PATTERN, `${role} is a #rrggbb colour`);
+  }
+  assert.match(held.kit.logo, /^assets\//, 'a logo is a project-relative path');
+  assert.ok(held.kit.fonts.length > 0, 'the example names a font');
+  for (const font of held.kit.fonts) {
+    assert.equal(typeof font.family, 'string', 'a font names the family it is drawn in');
+    assert.match(font.path, /^assets\//, 'and the project-relative path its file is at');
+  }
+  assert.equal(typeof held.kit.end_card.text, 'string', 'the card states the words it closes on');
+  assert.ok(held.kit.end_card.held_seconds > 0, 'and a length in seconds, not a string');
 });
 
 // Read over the three files a person writes, and only those: a record's own `state` is a job state

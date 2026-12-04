@@ -5,9 +5,10 @@
 // `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status`,
 // `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
 // `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
-// `writeTimeline`, `preview` onto `previewProject`, `export` onto `exportProject` - so this file
-// stays short on purpose. The engine is the product, `gui/` is a second caller of it, and neither
-// one is a second pipeline.
+// `writeTimeline`, `variant` onto `readVariants`, `recordVariant` and `planVariant`, `brand` onto
+// `listBrandKits`, `readBrandKit`, `applyBrand` and `writeBrandKit`, `preview` onto `previewProject`, `export` onto
+// `exportProject` - so this file stays short on purpose. The engine is the product, `gui/` is a
+// second caller of it, and neither one is a second pipeline.
 //
 // The verb table is the interface's twin. `gui/server.js` answers the same actions over HTTP -
 // project, job, run, cancel, timeline read and write, preview - and each row here reaches the
@@ -24,9 +25,19 @@
 // `main` is async because three verbs are: `generate` awaits a job, and `preview` and `export` await
 // a render. Nothing else about the adapter changes - the engine still reads no `process.argv`.
 
+import { readFileSync } from 'node:fs';
+
 import { AssembleError, assembleProject } from '../src/assemble.js';
 import { BackendError } from '../src/backends/index.js';
 import { backendFor } from '../src/backends/select.js';
+import {
+  BRAND_DIRECTORY,
+  BrandError,
+  applyBrand,
+  listBrandKits,
+  readBrandKit,
+  writeBrandKit,
+} from '../src/brand.js';
 import {
   DEFAULT_FORMAT,
   EXPORT_FORMATS,
@@ -40,6 +51,7 @@ import { InitError, initProject } from '../src/init.js';
 import { DEFAULT_JOB, JOB_ID, JobError, readJob, runJob } from '../src/jobs.js';
 import { requestCancel } from '../src/jobs/cancel.js';
 import { LogError, readLog, renderLog } from '../src/logs.js';
+import { OverlayError } from '../src/overlays.js';
 import { PlanError, planProject } from '../src/planner.js';
 import { ProfileError } from '../src/profiles.js';
 import { ProjectError, readProject } from '../src/project.js';
@@ -48,6 +60,8 @@ import { render, status } from '../src/status.js';
 import { TEMPLATES } from '../src/templates/index.js';
 import { TimelineError, timelineOf, writeTimeline } from '../src/timeline.js';
 import { validate } from '../src/validate.js';
+import { VariantsError, planVariant, readVariants, recordVariant } from '../src/variants.js';
+import { YamlError, parse, toValue } from '../src/yaml.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
 class UsageError extends Error {}
@@ -65,6 +79,11 @@ Commands:
   cancel [dir]        Ask a running job to stop at its next step.
   assemble [dir]      Build edit/rough-cut.yaml from the scenes that have an asset.
   timeline [dir]      Read the cut in film order, or rewrite it with --scenes.
+  variant [dir]       Read the alternates edit/variants.yaml holds, apply one with --name, or record
+                      one from a patch file with --record.
+  brand [dir]         Read the kits brands/ holds - one row per kit with the file it lives in and the
+                      blocks it states - apply one to the frame with --name, or write one from a file
+                      with --write.
   preview [dir]       Render the cut at preview size, to edit/preview.mp4.
   export [dir]        Render a delivery version of the cut, into exports/.
 
@@ -76,10 +95,16 @@ Options:
   --job <name>        generate, job, cancel: the run to fill, read or stop. Default: ${DEFAULT_JOB}.
   --scenes <list>     timeline: write the cut - the ids in the order the film plays them, each with
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
+  --name <name>       variant, brand: apply the named alternate, or the named kit to the frame, in
+                      memory - its findings, what it moved or placed, and the summary that counts it.
+  --record <name>     variant: record an alternate under this name, from the targets --patch names.
+  --patch <file>      variant: the YAML file whose block of targets a recorded alternate takes.
+  --write <name>      brand: write a kit under this name, from the blocks --file states.
+  --file <file>       brand: the YAML file whose blocks a written kit takes.
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
-  --json              plan, validate, status, generate, job, assemble, timeline, preview,
-                      export: print the report as data rather than as text.
+  --json              plan, validate, status, generate, job, assemble, timeline, variant, brand,
+                      preview, export: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -202,6 +227,81 @@ function scenesFrom(list) {
 }
 
 /**
+ * The patch a `--patch` file states, read with the same reader the project's own files go through.
+ *
+ * A file the YAML subset will not read is the person's file rather than the project's, and it is
+ * still a refusal rather than a stack trace: the `YamlError` leaves as a `VariantsError` naming the
+ * path, which `REFUSALS` holds, so the run exits 1 and the sentence carries the line number. A path
+ * that is not there is the other mistake - a path typed at a prompt is the command line's - so that
+ * one is a `UsageError` naming the flag, the split `jobName` draws for `--job`. An empty file parses
+ * to `null`, and `recordVariant` is what refuses it, in its own words.
+ */
+function patchFrom(path) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new UsageError(`--patch names the file a variant is read from - there is no ${show(path)}`);
+    }
+    throw error;
+  }
+
+  try {
+    return text.trim() === '' ? null : toValue(parse(text));
+  } catch (error) {
+    if (error instanceof YamlError) throw new VariantsError(`${show(path)}: ${error.message}`, error);
+    throw error;
+  }
+}
+
+/**
+ * The kit a `--file` states, read with the same reader the project's own files go through.
+ *
+ * The split is `patchFrom`'s, for its reason: a file the YAML subset will not read is the person's
+ * file rather than the project's, so the `YamlError` leaves as a `BrandError` naming the path, which
+ * `REFUSALS` holds - the run exits 1 and the sentence carries the line number. A path that is not
+ * there is the other mistake, so that one is a `UsageError` naming the flag. An empty file parses to
+ * `null`, and `writeBrandKit` is what refuses it, in `checked`'s own words.
+ */
+function kitFrom(path) {
+  let text;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw new UsageError(`--file names the file a kit is read from - there is no ${show(path)}`);
+    }
+    throw error;
+  }
+
+  try {
+    return text.trim() === '' ? null : toValue(parse(text));
+  } catch (error) {
+    if (error instanceof YamlError) throw new BrandError(`${show(path)}: ${error.message}`, error);
+    throw error;
+  }
+}
+
+/**
+ * `recordVariant`, with the one refusal the engine leaves to a caller turned into one a person can act
+ * on.
+ *
+ * A field no edit may change is a `TypeError` inside `src/variants.js`, because that is how the engine
+ * tells a developer's bug from a project's refusal - and a patch is a file a person wrote, so the
+ * sentence has to reach them under `VariantsError` and exit 1 rather than as a stack trace. The engine
+ * keeps its `TypeError`; the adapter is where a written file stops being a developer's argument.
+ */
+function recordAlternate({ dir, name, patch }) {
+  try {
+    return recordVariant({ dir, name, patch });
+  } catch (error) {
+    if (error instanceof TypeError) throw new VariantsError(error.message, error);
+    throw error;
+  }
+}
+
+/**
  * The cut as a person reads it: the file, how long it runs, and a row per scene in film order.
  *
  * The read and the write print the same rows - a written timeline is a read one with a "written"
@@ -225,6 +325,122 @@ function timelineRows(timeline) {
       ? []
       : [`  ${line('unplaced', `${timeline.unplaced.join(', ')} - assemble places a scene whose asset is there`)}`]),
   ];
+}
+
+/**
+ * The alternates a project holds, as a person reads them: the file, and a row per variant naming the
+ * targets it changes.
+ *
+ * A project with no variants file prints the state rather than a heading over nothing, because
+ * `readVariants` reports that as a state and not a fault. The names are padded because a variant is a
+ * word a person types back into a flag, and a column of them is the list to type from.
+ */
+function variantRows(report) {
+  const names = Object.keys(report.variants);
+
+  if (names.length === 0) {
+    return [`${report.relative}: no variant yet - a project records one when it wants a second reading of a scene`];
+  }
+
+  const count = names.length === 1 ? 'variant' : 'variants';
+  const width = names.reduce((widest, name) => Math.max(widest, name.length), 0);
+
+  return [
+    `${report.relative}: ${names.length} ${count}`,
+    ...names.map((name) => `  ${name.padEnd(width)}  ${Object.keys(report.variants[name]).join(', ')}`),
+  ];
+}
+
+/**
+ * The alternate a flag applied, as a person reads it: every target the storyboard no longer holds, a
+ * row per field that moved, and the sentence `planVariant` closes with.
+ *
+ * The order is `validate`'s - findings' messages first, then the rows, then the summary - because a
+ * variant that only mostly applied has to be met by the problem before the count of what it did. The
+ * row pairs are the same shape `timeline` prints, so a scene and a field read the same everywhere.
+ */
+function variantPlan(planned) {
+  return [
+    ...planned.findings.map((finding) => finding.message),
+    ...planned.changes.map((change) => `  ${line(change.scene, change.field)}`),
+    planned.summary,
+  ];
+}
+
+/**
+ * The kits a project holds, as a person reads them: one row per kit naming the file it lives in and
+ * the blocks that kit states.
+ *
+ * A project with no `brands/` prints the state rather than a heading over nothing, because
+ * `listBrandKits` answers an empty list there and not a fault - the ruling `variantRows` follows. The
+ * rows keep the order the listing gives them and the names are padded, because a kit is a word a
+ * person types back into `--name` and a column of them is the list to type from.
+ */
+function brandRows(kits) {
+  if (kits.length === 0) {
+    return [`${BRAND_DIRECTORY}/: no brand kit yet - a project keeps one when it wants the colours, logo and fonts drawn by name`];
+  }
+
+  const count = kits.length === 1 ? 'kit' : 'kits';
+  const width = kits.reduce((widest, kit) => Math.max(widest, kit.name.length), 0);
+
+  return [
+    `${BRAND_DIRECTORY}/: ${kits.length} ${count}`,
+    ...kits.map(
+      (kit) => `  ${kit.name.padEnd(width)}  ${kit.relative}  ${Object.keys(kit.kit).join(', ')}`,
+    ),
+  ];
+}
+
+/**
+ * The end card as one row: the words it says, the lines they fill, the rectangle they are drawn in,
+ * and how long it is held.
+ *
+ * A card with no words says so rather than printing `"null"`, and a card that does not fit states no
+ * rectangle because there is none - the finding that follows is where a reader learns why.
+ */
+function cardRow(card) {
+  const rect =
+    card.rect === null ? null : `rect ${card.rect.x},${card.rect.y} ${card.rect.width}x${card.rect.height}`;
+  const held = card.held_seconds === null ? null : `held ${seconds(card.held_seconds)}`;
+
+  return line(
+    'end_card',
+    card.text === null ? 'no words' : show(card.text),
+    card.lines.length === 0 ? null : `lines ${card.lines.length}`,
+    rect,
+    held,
+  );
+}
+
+/**
+ * A kit applied to a frame, as a person reads it: a row per colour role the kit states, the logo and
+ * each font with the file it names, the end card's words and the rectangle they were placed in, then
+ * every finding's own sentence and the `summary` that counts what it did.
+ *
+ * A row is only ever something the file states. Absence is already a fact in the `summary` - `summarise`
+ * says `no logo` and `no end card` - so nothing is invented for a field the kit left out, and a reader
+ * is never sent looking for a rectangle that was never placed. The `relative` heads the block the way
+ * `variantRows` heads its own, and the pairs sit at the two spaces `timeline` prints, so a kit, a cut
+ * and a variant read the same everywhere.
+ */
+function brandPlan(applied) {
+  const rows = [
+    `${applied.relative}: ${applied.name}`,
+    ...Object.entries(applied.colors).map(([role, value]) => `  ${line(`colors.${role}`, value)}`),
+  ];
+
+  if (applied.logo !== null) rows.push(`  ${line('logo', applied.logo.path, applied.logo.presence)}`);
+
+  applied.fonts.forEach((font, index) => {
+    rows.push(`  ${line(`fonts[${index}]`, font.family, font.path, font.presence)}`);
+  });
+
+  if (applied.end_card !== null) rows.push(`  ${cardRow(applied.end_card)}`);
+
+  // The findings keep the order `applyBrand` reports them in - the colours, the logo, each font, the
+  // card - so one change in a kit moves one line rather than shuffling the report.
+  return [...rows, ...applied.findings.map((finding) => finding.message), applied.summary];
 }
 
 /** The verbs a caller may name, and what each does with the arguments after it. */
@@ -562,6 +778,150 @@ const COMMANDS = {
       return 0;
     },
   },
+  variant: {
+    summary: 'Read the alternates edit/variants.yaml holds, apply one with --name, or record one with --record.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['name', 'record', 'patch'], 'variant', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('variant takes at most one directory: the project whose alternates are read');
+      }
+
+      const dir = positionals[0] ?? process.cwd();
+
+      // One flag does one thing, and recording is the pair: `--record` without a file has nothing to
+      // read, `--patch` without a name records nothing, and `--name` applies rather than writes - so a
+      // line asking for two of them is refused before any of it is attempted, the way `parseFlags`
+      // refuses a flag the verb does not take. Neither check opens a file: a mistyped line costs no I/O.
+      if (flags.record !== undefined && flags.patch === undefined) {
+        throw new UsageError('--record names the alternate a patch is recorded as; --patch says which file');
+      }
+      if (flags.patch !== undefined && flags.record === undefined) {
+        throw new UsageError('--patch is the file --record reads - a patch records nothing without a name');
+      }
+      if (flags.record !== undefined && flags.name !== undefined) {
+        throw new UsageError('variant applies an alternate with --name or records one with --record, never both');
+      }
+
+      // Recording is the one thing this verb writes, and the write is the engine's: the patch is the
+      // block `edit/variants.yaml` holds, so `recordVariant` merges it and this row prints the file it
+      // landed in - the "written" line `timeline --scenes` prints, for the same reason.
+      if (flags.record !== undefined) {
+        const written = recordAlternate({ dir, name: flags.record, patch: patchFrom(flags.patch) });
+
+        if (flags.json) {
+          process.stdout.write(`${JSON.stringify(written, null, 2)}\n`);
+          return 0;
+        }
+
+        process.stdout.write(
+          `${written.relative}: written - ${written.name} changes ${written.targets.join(', ')}\n`,
+        );
+        return 0;
+      }
+
+      // Without `--name` the verb reads the file; with it the verb applies one alternate and prints
+      // what moved. Both readings are the engine's - `readVariants` decides what a variant is, and
+      // `planVariant` decides what applying one means, including that nothing is written - so this row
+      // adds the two ways of printing a report and the exit code, which is what `timeline` adds too.
+      if (flags.name === undefined) {
+        const report = readVariants({ dir });
+
+        process.stdout.write(
+          flags.json ? `${JSON.stringify(report, null, 2)}\n` : `${variantRows(report).join('\n')}\n`,
+        );
+        return 0;
+      }
+
+      const planned = planVariant({ dir, name: flags.name });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(planned, null, 2)}\n`);
+        return planned.ok ? 0 : 1;
+      }
+
+      // The exit code is the verdict, the way it is for `validate`: the alternates that still name a
+      // scene apply, so the report is worth printing, and a script reading the code still learns that
+      // this variant did not apply whole.
+      process.stdout.write(`${variantPlan(planned).join('\n')}\n`);
+      return planned.ok ? 0 : 1;
+    },
+  },
+  brand: {
+    summary: 'Read the kits brands/ holds, apply one to the frame with --name, or write one with --write.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['name', 'write', 'file'], 'brand', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('brand takes at most one directory: the project whose kits are read');
+      }
+
+      const dir = positionals[0] ?? process.cwd();
+
+      // One flag does one thing, and writing a kit is the pair: `--write` without a file has nothing to
+      // read, `--file` without a name writes nothing, and `--name` applies rather than writes - so a line
+      // asking for two of them is refused before any of it is attempted, the way `parseFlags` refuses a
+      // flag the verb does not take. None of the three opens a file: a mistyped line costs no I/O.
+      if (flags.write !== undefined && flags.file === undefined) {
+        throw new UsageError('--write names the kit a file is written as; --file says which file');
+      }
+      if (flags.file !== undefined && flags.write === undefined) {
+        throw new UsageError('--file is the kit --write writes - a file writes nothing without a name');
+      }
+      if (flags.write !== undefined && flags.name !== undefined) {
+        throw new UsageError('brand applies a kit with --name or writes one with --write, never both');
+      }
+
+      // Writing is the one thing this verb writes, and the write is the engine's: the file is the block
+      // `brands/<name>.yaml` holds, so `writeBrandKit` orders it and this row prints the file it landed
+      // in - the "written" line `timeline --scenes` and `variant --record` print, for the same reason.
+      if (flags.write !== undefined) {
+        const written = writeBrandKit({ dir, name: flags.write, kit: kitFrom(flags.file) });
+
+        if (flags.json) {
+          process.stdout.write(`${JSON.stringify(written, null, 2)}\n`);
+          return 0;
+        }
+
+        process.stdout.write(`${written.relative}: written - ${written.name}\n`);
+        return 0;
+      }
+
+      // Which kits there are is `listBrandKits`' answer and what each one states is `readBrandKit`'s,
+      // so the rows and the `--json` report are the engine's own over the same files: this row adds
+      // the padding and the exit code, the way `variant` adds them to `readVariants`. Nothing on this
+      // path writes - the one write is the `--write` branch above.
+      if (flags.name === undefined) {
+        const kits = listBrandKits({ dir }).map((name) => readBrandKit({ dir, name }));
+
+        process.stdout.write(
+          flags.json ? `${JSON.stringify(kits, null, 2)}\n` : `${brandRows(kits).join('\n')}\n`,
+        );
+        return 0;
+      }
+
+      // `applyBrand` reads the project, opens the kit and places its card in the frame the project
+      // states - one kit, applied in memory, so a second export size asks again rather than making a
+      // second kit. The exit code is the verdict, the way it is for `validate` and `variant`: the
+      // report is worth printing either way, and a script reading the code still learns that something
+      // in this kit kept a renderer from drawing all of it.
+      const applied = applyBrand({ dir, name: flags.name });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(applied, null, 2)}\n`);
+        return applied.ok ? 0 : 1;
+      }
+
+      process.stdout.write(`${brandPlan(applied).join('\n')}\n`);
+      return applied.ok ? 0 : 1;
+    },
+  },
   preview: {
     summary: 'Render the cut at preview size, to edit/preview.mp4.',
     async run(argv) {
@@ -640,16 +1000,19 @@ const COMMANDS = {
 const REFUSALS = [
   AssembleError,
   BackendError,
+  BrandError,
   ExportError,
   GenerationError,
   InitError,
   JobError,
   LogError,
+  OverlayError,
   PlanError,
   ProfileError,
   ProjectError,
   RenderError,
   TimelineError,
+  VariantsError,
 ];
 
 /** Run one command line, returning the exit code rather than throwing at the caller. */
