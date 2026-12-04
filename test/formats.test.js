@@ -1,16 +1,23 @@
 // The two halves of one fact. `docs/formats.md` is what a person reads; the modules that enforce a
 // closed list the doc also carries - `src/formats.js`, `src/project.js`, `src/jobs.js`,
-// `src/backends/select.js`, and the reader in `src/yaml.js` - are what a caller checks against. This
-// suite fails when they disagree - a name the module has and the doc forgot, or a name the doc has
-// and the module never heard of - so neither copy can drift alone.
+// `src/storyboard.js`, `src/variants.js`, `src/backends/select.js`, and the reader in `src/yaml.js` -
+// are what a caller checks against. This suite fails when they disagree - a name the module has and
+// the doc forgot, or a name the doc has and the module never heard of - so neither copy can drift
+// alone.
 //
 // The doc is parsed, not restated: the tables are the surface, and their row order is the order the
 // module exports, because every list is written in the order a thing moves through it. The job
 // record is the one worked example a person does not write, so it is read as a record - its four
 // keys, the keys a step may add, and the states those steps are in - rather than as a table.
+//
+// The variants file is read from both ends: its two tables are the closed lists a variant may name,
+// and its one worked example is written into a project and applied through `planVariant`, so the file
+// the doc prints is one the engine takes rather than a shape that only reads well.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 import { BACKEND_NAMES } from '../src/backends/select.js';
@@ -30,6 +37,8 @@ import {
 } from '../src/render.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
+import { EDITABLE_SCENE_FIELDS } from '../src/storyboard.js';
+import { VARIANT_TARGETS, VARIANTS_FILE, planVariant, readVariants } from '../src/variants.js';
 import { parse, REFUSED_CONSTRUCTS, READ_CONSTRUCTS, toValue } from '../src/yaml.js';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -41,6 +50,15 @@ const FILES = ['project.yaml', 'storyboard.yaml', 'edit/rough-cut.yaml'];
 
 /** The one worked example the tool writes rather than a person: `jobs/<job>.yaml`. */
 const RECORD = 'Job record';
+
+/**
+ * The one file a person writes that a project may do without: `edit/variants.yaml`.
+ *
+ * Not in `FILES`, because a project is three files and `init` writes no alternates. Its section
+ * carries two closed lists and one example, so it is read the way an engine reads it - the tables
+ * against the lists, the example against `readVariants` and `planVariant`.
+ */
+const VARIANTS = 'Variants';
 
 /**
  * The keys a step may say beyond `id` and `state`, in the order the record writes them.
@@ -92,6 +110,13 @@ function subsection(heading, name) {
 /** The body of every ```yaml block, in the order the blocks are written. */
 function examples(text) {
   return [...text.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
+}
+
+/** Write one file of a project, making the directories above it. */
+function put(dir, rel, text) {
+  const path = join(dir, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
 }
 
 /**
@@ -364,10 +389,11 @@ test('the doc states the schema version the module exports', () => {
 });
 
 test('the doc works one example of each file, and one of the record', () => {
-  assert.equal(examples(doc).length, FILES.length + 1, 'the lede adds no yaml block of its own');
+  assert.equal(examples(doc).length, FILES.length + 2, 'the lede adds no yaml block of its own');
   for (const file of FILES) {
     assert.equal(examples(section(file)).length, 1, `docs/formats.md works one ${file} example`);
   }
+  assert.equal(examples(section(VARIANTS)).length, 1, 'docs/formats.md works one variants file');
   assert.equal(examples(section(RECORD)).length, 1, 'docs/formats.md works one job record');
 });
 
@@ -404,6 +430,65 @@ test('the doc tells the three files a person writes apart from the record the to
   for (const file of FILES) {
     assert.doesNotMatch(section(file), /The tool writes it/, `the doc does not hand ${file} to the tool`);
   }
+});
+
+test('the doc and the module name the same variant targets', () => {
+  assert.deepEqual(
+    tableCells(subsection(VARIANTS, 'The targets')),
+    [...VARIANT_TARGETS],
+    'the roles a variant may name by role, in the order the module lists them',
+  );
+});
+
+test('the doc and the module name the same editable scene fields', () => {
+  assert.deepEqual(
+    tableCells(subsection(VARIANTS, 'The fields')),
+    [...EDITABLE_SCENE_FIELDS],
+    'a variant changes what an edit may change, and no field a scene id holds',
+  );
+});
+
+test('the doc says where a variant lives and what a missing target is', () => {
+  const text = section(VARIANTS);
+
+  assert.ok(text.includes(VARIANTS_FILE), `the section names ${VARIANTS_FILE}`);
+  assert.match(text, /`id` is not on the list and no variant may change it/, 'a scene id is no edit');
+  assert.match(text, /`variant-target-missing`/, 'the doc names the finding a lost scene raises');
+  assert.match(text.replace(/\s+/g, ' '), /is reported rather than refused/, 'and calls it a report');
+  assert.ok(
+    read('src/variants.js').includes('variant-target-missing'),
+    'the engine raises the code the doc names',
+  );
+});
+
+// The one worked example that is not one of `FILES`: written into a project the way a person writes
+// it, then read and applied by the engine that takes it. A shape that parses but names a scene no
+// storyboard holds would fail here rather than in someone's project.
+test('the variants file the doc prints is one the engine reads and applies', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-formats-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  put(dir, 'project.yaml', examples(section('project.yaml'))[0]);
+  put(dir, 'storyboard.yaml', examples(section('storyboard.yaml'))[0]);
+  put(dir, VARIANTS_FILE, examples(section(VARIANTS))[0]);
+
+  const held = readVariants({ dir });
+  assert.equal(held.relative, VARIANTS_FILE, 'the file it read is the one the doc names');
+  assert.deepEqual(Object.keys(held.variants), ['alt-hook', 'short-cta'], 'the names it holds');
+
+  const planned = planVariant({ dir, name: 'alt-hook' });
+  assert.deepEqual(planned.findings, [], 'every target the example names is one the storyboard holds');
+  assert.equal(planned.ok, true);
+  assert.deepEqual(
+    planned.changes,
+    [
+      { scene: 'scene-01', field: 'narration' },
+      { scene: 'scene-02', field: 'duration_seconds' },
+    ],
+    'a role names a scene by position, an id the scene it names',
+  );
+  assert.equal(planned.storyboard.scenes[0].narration, 'Meet a calmer inbox.');
+  assert.equal(planned.storyboard.scenes[1].duration_seconds, 9);
+  assert.equal(planned.storyboard.scenes.at(-1).duration_seconds, 4, 'a scene the variant skips');
 });
 
 // Read over the three files a person writes, and only those: a record's own `state` is a job state

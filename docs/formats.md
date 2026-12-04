@@ -207,6 +207,88 @@ captions:
   language: "en"
 ```
 
+## Variants
+
+`edit/variants.yaml` holds alternate hooks, calls to action and individual scenes, recorded against
+the project they belong to rather than made by copying it. The file sits beside the cut because both
+are edit decisions about a storyboard that stays as its author left it: one project holds every
+alternate it has, so a third hook is one more entry rather than a third directory to keep in step.
+
+`variant [dir]` reads it, `variant --name` applies one and `variant --record` adds one. A project
+that has written none has no variants - not an empty file, and not a fault - so `variant` says the
+project holds none and exits 0.
+
+A variant is derived: `variant --name` hands back the project's own scenes, in the project's order,
+with the project's ids and lengths, and only the fields the variant names are different. Nothing is
+written, which is what "without duplicating the project" means - a variant costs an entry, not a
+second copy of the brief, the storyboard and the cut, and the copy that drifts.
+
+The file's one root key is `variants`; under it is one name per alternate, in the order the file
+writes them. A name is one word - `alt-hook`, `short-cta` - and each variant is a block of targets.
+
+### The targets
+
+A target is one of the two roles below, or the id of a scene the storyboard holds. The roles come
+first because a role is what a person means when they say which beat they want to try another way:
+
+| Target | Which scene it names |
+|---|---|
+| `hook` | The first scene of the storyboard. |
+| `call-to-action` | The last scene, by the same rule from the other end. |
+
+A role survives a scene being inserted and an id survives a scene being moved, so which one a
+variant names is a statement about the edit: `scene-02` says this scene, `hook` says whatever opens
+the film.
+
+### The fields
+
+A target names the fields it changes, at least one, and each is a field an edit may change - the
+list is `EDITABLE_SCENE_FIELDS` in `src/storyboard.js`, imported rather than stated a second time,
+so a variant changes exactly what `updateScene` changes and a field outside the list is refused:
+
+| Field | What a variant may change |
+|---|---|
+| `duration_seconds` | How long the scene lasts, in seconds. |
+| `purpose` | What the scene is for. |
+| `narration` | The words that are said. |
+| `on_screen_text` | The words that are shown. |
+| `visual.type` | Which of the visual types the scene is. |
+| `visual.prompt` | What a model is asked for. |
+| `visual.source` | The footage the scene points at, by project-relative path. |
+| `visual.status` | What stands between the scene and a usable asset. |
+
+`id` is not on the list and no variant may change it: a scene's id is what the rough cut, a job
+and a log line refer to, so renaming it here would break references the variant cannot see.
+
+A dotted field is one key with a dot in it, because a target's block is flat. The writer quotes a
+key that is not a bare word, so a prompt is written `"visual.prompt": "A slower push in"`.
+
+### A target the storyboard does not hold
+
+A target the storyboard no longer holds is reported rather than refused: `variant-target-missing`
+names the variant, the target and the ids the storyboard does hold, and the variant's other targets
+still apply. `variant --name` exits 1 so a script sees the report: a project that still reads is
+worth reporting on - the cut that lost a scene is the one that needs the report, not one the tool
+will not open.
+
+### The file
+
+```yaml
+variants:
+  alt-hook:
+    hook:
+      narration: "Meet a calmer inbox."
+    scene-02:
+      duration_seconds: 9
+  short-cta:
+    call-to-action:
+      on_screen_text: "Start free tomorrow."
+```
+
+Two alternates, the first naming two targets and the second one. A scene a variant does not name is
+the scene the project wrote, so applying `alt-hook` above changes what `scene-01` says and how long
+`scene-02` runs, and leaves everything else where the storyboard put it.
+
 ## Job record
 
 `jobs/<job>.yaml` is the record of what a run did: one step per scene it was asked for, rewritten

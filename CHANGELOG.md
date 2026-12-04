@@ -329,7 +329,18 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Record an alternate from the command line — `variant [dir] --record
+- **pending** · 2026-12-04 · Document the variants file — `docs/formats.md` gains `## Variants`
+  between `## edit/rough-cut.yaml` and `## Job record`: the file `VARIANTS_FILE` names, one name per
+  alternate under a single `variants` root, the two role targets in `VARIANT_TARGETS` order with a
+  scene id for anything else, the eight fields `EDITABLE_SCENE_FIELDS` states with `id` out of the
+  list, and `variant-target-missing` as a report rather than a refusal. `test/formats.test.js` holds
+  both tables against the modules, counts the fourth block and writes the example into a project to
+  read back through `readVariants` and apply through `planVariant`, so the file it prints is one the
+  engine takes; `test/yaml.test.js` counts five blocks and round-trips the new one. The debt the
+  entry for `1257e3e` recorded is paid, and nothing behaves differently. Proved by
+  `test/formats.test.js`.
+
+- **f44ea8c** · 2026-12-04 · Record an alternate from the command line — `variant [dir] --record
   <name> --patch <file>` is the first command to reach `recordVariant`: the file is read with
   `src/yaml.js` and the parsed block handed to the engine, so the patch a person writes is the shape
   `edit/variants.yaml` already holds and there is no second grammar to keep in step. It prints

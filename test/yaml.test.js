@@ -22,7 +22,11 @@ const examples = () => [...doc.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map((mat
 
 test('every worked example is written back byte for byte', () => {
   const blocks = examples();
-  assert.equal(blocks.length, 4, 'one example of each project file, and the record a run writes');
+  assert.equal(
+    blocks.length,
+    5,
+    'one example of each project file, the variants file and the record a run writes',
+  );
   for (const block of blocks) {
     assert.ok(block.endsWith('\n'), 'an example ends with a newline, as a file does');
     assert.equal(stringify(parse(block)), block);
