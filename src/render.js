@@ -45,7 +45,8 @@ import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 
 import { DRAWN_TYPES } from './assemble.js';
-import { OverlayError, planOverlays } from './overlays.js';
+import { DEFAULT_KIT, BrandError, applyBrand, listBrandKits } from './brand.js';
+import { OverlayError, overlayFrame, planOverlays } from './overlays.js';
 import {
   PROJECT_FILE,
   ROUGH_CUT_FILE,
@@ -309,8 +310,9 @@ function summarise({ scenes, frame, duration_seconds, captions, findings }) {
 
 /**
  * The film the project in `dir` describes, as data: the frame it fills, its scenes in cut order at the
- * times the cut gave them, the narration and music underneath, the captions a person wrote, and every
- * fault that keeps one of those from being drawn.
+ * times the cut gave them, the narration and music underneath, the captions a person wrote, the brand kit
+ * the project keeps - applied to that frame by `applyBrand`, or `null` for a project that wrote none - and
+ * every fault that keeps one of those from being drawn.
  *
  * Nothing is rendered and nothing is written - the plan is what a caller reports, what `renderArgv`
  * executes and what `src/export.js` records. `aspect_ratio` defaults to the project's own, so a
@@ -321,9 +323,10 @@ function summarise({ scenes, frame, duration_seconds, captions, findings }) {
  * a scene holds and how long it lasts. A cut entry whose scene the storyboard no longer holds
  * contributes nothing: `assemble` owns that fact and says so in its own report.
  *
- * Throws `RenderError` for a project with no storyboard, no cut, no frame, and for a cut that names no
- * scene this film can draw; `ProjectError` from `readProject` for a directory that is not a project or
- * a file that will not read; and `TypeError` for a dir that is not a path.
+ * Throws `RenderError` for a project with no storyboard, no cut, no frame, for a cut that names no
+ * scene this film can draw, and for a kit that will not read; `ProjectError` from `readProject` for a
+ * directory that is not a project or a file that will not read; and `TypeError` for a dir that is not a
+ * path.
  */
 export function planRender({ dir, aspect_ratio = null, longEdge = null, path = PREVIEW_FILE } = {}) {
   const loaded = readProject(dir);
@@ -455,6 +458,28 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   }
   for (const finding of overlays.findings) addFinding(finding);
 
+  // The kit is read for the reason the overlays are: `src/brand.js` decides what a kit states and where
+  // its card sits, and a plan that placed a colour or a card a second way would be the opinion its header
+  // refuses. The read is guarded by `listBrandKits`, because a project that wrote no kit has none rather
+  // than a fault while `applyBrand` refuses a name no file carries - `DEFAULT_KIT` is the name
+  // `docs/formats.md` gives a caller who names none. The frame handed over is the one this film is drawn
+  // in rather than the project's resolution, so a preview places the card that fits the preview.
+  let brand = null;
+  if (listBrandKits({ dir: loaded.dir }).length > 0) {
+    try {
+      brand = applyBrand({
+        dir: loaded.dir,
+        name: DEFAULT_KIT,
+        frame: overlayFrame({ output: { resolution: frame.resolution } }),
+      });
+    } catch (error) {
+      if (error instanceof BrandError) throw new RenderError(error.message, error);
+      throw error;
+    }
+
+    for (const finding of brand.findings) addFinding(finding);
+  }
+
   const captions = { enabled: overlays.captions.enabled, cues: overlays.captions.cues };
   const duration_seconds = round(at);
   const absolute = resolve(loaded.dir, path);
@@ -466,6 +491,7 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     joins,
     audio,
     captions,
+    brand,
     subtitles: loaded.project?.output?.subtitles === true,
     duration_seconds,
     path: absolute,

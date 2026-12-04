@@ -329,7 +329,7 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Document the brands directory — `docs/formats.md` grows `## Brands`
+- **5c447d3** · 2026-12-04 · Document the brands directory — `docs/formats.md` grows `## Brands`
   between `## Variants` and `## Job record`, because a kit is the fourth file a person writes:
   the file `brands/<name>.yaml` as `BRAND_DIRECTORY` and `KIT_EXTENSION` spell it, `DEFAULT_KIT`
   as the name a caller who names none gets, the blocks `KIT_FIELDS` orders, the roles
@@ -462,6 +462,15 @@ promotes the heading below to a version and a date.
   fresh record. Proved by `test/reliability.test.js`. Engine only: no command calls it yet.
 
 ### 3. Assembly and export
+
+- **pending** · 2026-12-04 · Carry the kit into the plan — `planRender` reads the kit a project
+  keeps with the overlays it already reads: `applyBrand` for `DEFAULT_KIT` when `brands/` holds
+  one and `null` when it holds none, guarded by `listBrandKits` so a project that never wrote a
+  kit renders as it always did, applied to the frame the film is drawn in rather than to the
+  project's resolution, so a preview places the card that fits it. A kit's findings join the
+  plan's through the dedupe the overlays already use, and a kit that will not read is a
+  `RenderError` in the kit's own sentence rather than a film drawn without it. Proved by
+  `test/render.test.js`.
 
 - **c841e9b** · 2026-12-03 · Add preview and export — `src/render.js` builds one ffmpeg argv
   from the rough cut (`planRender`, `filterText`, `renderArgv`), and `src/export.js` writes

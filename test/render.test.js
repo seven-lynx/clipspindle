@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { assembleProject } from '../src/assemble.js';
+import { BRAND_DIRECTORY, writeBrandKit } from '../src/brand.js';
 import {
   CAPTION_EXTENSION,
   DEFAULT_FORMAT,
@@ -108,6 +109,22 @@ function cut(t) {
   lengths(dir, [5, 7, 4]);
   updateScene(dir, 'scene-03', { on_screen_text: 'Try it today' });
   assembleProject({ dir });
+  return dir;
+}
+
+/**
+ * A project whose kit states the three colours and the card it ends on - the example
+ * `docs/formats.md` prints under "Brands", written by the engine rather than typed into the test.
+ */
+const KIT = {
+  colors: { background: '#0b1f3a', text: '#ffffff', accent: '#f5a524' },
+  end_card: { text: 'Try it today.', held_seconds: 4 },
+};
+
+/** The same cut, with a kit in `brands/` that a person wrote before rendering. */
+function kitted(t) {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: KIT });
   return dir;
 }
 
@@ -268,6 +285,52 @@ test('the plan names the film the cut and the storyboard describe', (t) => {
   assert.equal(plan.relative, PREVIEW_FILE);
   assert.equal(plan.summary, '3 scenes at 720x1280, 16s, captions off');
 });
+test('the kit a project keeps is applied to the frame the film is drawn in', (t) => {
+  const dir = kitted(t);
+  const plan = planRender({ dir });
+
+  assert.equal(plan.brand.relative, 'brands/default.yaml');
+  assert.deepEqual(plan.brand.colors, KIT.colors, 'the colours by role, as the kit states them');
+  assert.ok(plan.brand.end_card.placed, 'the card is placed in the frame this film fills');
+  assert.deepEqual(plan.findings, [], 'a kit that reads as written adds no fault');
+
+  const preview = planRender({ dir, longEdge: PREVIEW_LONG_EDGE });
+
+  assert.equal(Math.max(preview.frame.width, preview.frame.height), PREVIEW_LONG_EDGE);
+  assert.ok(
+    preview.brand.end_card.rect.width < plan.brand.end_card.rect.width,
+    'a preview places the card that fits the preview, not the delivery',
+  );
+});
+
+test('a project that wrote no kit plans none, rather than refusing the render', (t) => {
+  const plan = planRender({ dir: cut(t) });
+
+  assert.equal(plan.brand, null);
+  assert.equal(plan.ok, true);
+});
+
+test('a kit that is not a colour is the plan\'s fault, in the kit\'s own sentence', (t) => {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { colors: { background: 'navy' } } });
+
+  const plan = planRender({ dir });
+
+  assert.deepEqual(codes(plan), ['brand-color-invalid']);
+  assert.equal(plan.ok, false);
+  assert.equal(plan.findings[0].file, 'brands/default.yaml');
+});
+
+test('a kit that will not read refuses the render instead of being ignored', (t) => {
+  const dir = cut(t);
+  mkdirSync(join(dir, BRAND_DIRECTORY), { recursive: true });
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'default.yaml'), 'colors: "not a block"\n');
+
+  assert.throws(() => planRender({ dir }), RenderError);
+  assert.throws(() => planRender({ dir }), /colors is not a block/);
+});
+
+
 
 test('a fade overlaps the scenes it joins, so the film is shorter than the schedule says', (t) => {
   const plan = planRender({ dir: faded(cut(t)) });
