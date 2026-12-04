@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 
 import { assembleProject } from '../src/assemble.js';
 import { backendFor } from '../src/backends/select.js';
+import { BRAND_DIRECTORY, listBrandKits, readBrandKit, writeBrandKit } from '../src/brand.js';
 import { DEFAULT_JOB, readJob, runJob } from '../src/jobs.js';
 import { readLog } from '../src/logs.js';
 import { readProject } from '../src/project.js';
@@ -51,6 +52,7 @@ const VERBS = [
   'assemble',
   'timeline',
   'variant',
+  'brand',
   'preview',
   'export',
 ];
@@ -467,6 +469,68 @@ test('variant --record refuses a patch it cannot record, in the engine words', (
   assert.equal(help.status, 0, help.stderr);
   assert.match(help.stdout, /^  --record <name> +variant: record an alternate/m);
   assert.match(help.stdout, /^  --patch <file> +variant: the YAML file/m);
+});
+
+test('brand reads the kits the project holds, and the engine holds the same ones', (t) => {
+  const dir = planned(t);
+
+  // No `brands/` is the state `listBrandKits` reports rather than a fault, so the verb says so and
+  // exits 0 - and the report it prints as data is the empty list the engine answered with.
+  const none = clipspindle(['brand'], dir);
+  assert.equal(none.status, 0, none.stderr);
+  assert.equal(
+    none.stdout.trim(),
+    'brands/: no brand kit yet - a project keeps one when it wants the colours, logo and fonts drawn by name',
+  );
+
+  const empty = clipspindle(['brand', '--json'], dir);
+  assert.equal(empty.status, 0, empty.stderr);
+  assert.deepEqual(JSON.parse(empty.stdout), [], 'a project that holds no kit holds no kit');
+
+  // The kits are the engine's, so a row is one `readBrandKit` reads back: the file it lives in and the
+  // blocks it states, in the order `listBrandKits` sorts the names.
+  writeBrandKit({
+    dir,
+    name: 'sunset',
+    kit: { colors: { background: '#0b1f3a', text: '#ffffff' }, end_card: { text: 'Try it today.' } },
+  });
+  writeBrandKit({ dir, name: 'dawn', kit: { logo: 'assets/graphics/logo.png' } });
+
+  const read = clipspindle(['brand'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^brands\/: 2 kits$/m);
+  assert.match(read.stdout, /^  dawn    brands\/dawn\.yaml  logo$/m);
+  assert.match(
+    read.stdout,
+    /^  sunset  brands\/sunset\.yaml  colors, end_card$/m,
+    'the names are padded to one column to type from',
+  );
+
+  // Which kits there are and what each one states are both the engine's answers, so the two ways of
+  // printing one report cannot describe `brands/` two ways - the reason `status --json` is held to
+  // `status()`.
+  const report = clipspindle(['brand', '--json'], dir);
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(
+    JSON.parse(report.stdout),
+    listBrandKits({ dir }).map((name) => readBrandKit({ dir, name })),
+    'brand is the listing and the reads the engine makes',
+  );
+
+  // A kit whose blocks are not blocks is the project saying no: `BrandError` in `REFUSALS` is what
+  // makes the exit code 1 and the sentence the engine's rather than a stack trace.
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'broken.yaml'), 'colors: not-a-block\n');
+  const broken = clipspindle(['brand'], dir);
+  assert.equal(broken.status, 1);
+  assert.match(
+    broken.stderr,
+    /brands\/broken\.yaml: colors is not a block - colors names fields, not one value/,
+  );
+
+  // A directory that is not a project refuses the same way, and names the file it lacks.
+  const outside = clipspindle(['brand'], workspace(t));
+  assert.equal(outside.status, 1);
+  assert.match(outside.stderr, /no project\.yaml$/m);
 });
 
 test('job prints the record and the log, and cancel asks a run to stop', (t) => {

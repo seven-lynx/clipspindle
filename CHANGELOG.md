@@ -329,7 +329,20 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-04 · Document the variants file — `docs/formats.md` gains `## Variants`
+- **pending** · 2026-12-04 · Read the kits a project holds — `brand [dir]` is the first command to
+  reach `src/brand.js`, which has held a kit since `1257e3e` and said in its header that the CLI is
+  one caller of it: `listBrandKits` says which kits `brands/` holds and `readBrandKit` says what
+  each one states, so a row per kit names the file it lives in and the blocks that kit declares,
+  padded into a column to type back into a flag. A project that has kept none says so and exits 0,
+  because `listBrandKits` answers an empty list there rather than a fault. `--json` prints the same
+  reads as the array `listBrandKits` maps over `readBrandKit`, and `BrandError` joins `REFUSALS`, so
+  a kit whose `colors` is one value exits 1 in the engine's sentence rather than as a stack trace.
+  README's command table gains the row and its project tree names `brands/`, which
+  `test/package.test.js` holds to the usage block in both directions. `applyBrand` and
+  `writeBrandKit` stay engine-only: the flags that reach them - `--name` and `--write` - are the
+  next two steps. Proved by `test/cli.test.js`.
+
+- **9b97f06** · 2026-12-04 · Document the variants file — `docs/formats.md` gains `## Variants`
   between `## edit/rough-cut.yaml` and `## Job record`: the file `VARIANTS_FILE` names, one name per
   alternate under a single `variants` root, the two role targets in `VARIANT_TARGETS` order with a
   scene id for anything else, the eight fields `EDITABLE_SCENE_FIELDS` states with `id` out of the

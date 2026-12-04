@@ -24,6 +24,7 @@ spring-launch/
   storyboard.yaml   the scenes in order: the words, the timing, exactly one visual each
   assets/           source/, generated/, audio/, graphics/ - media, by project-relative path
   edit/             rough-cut.yaml and variants.yaml: the edit decisions, kept apart from the storyboard
+  brands/           a kit per file: colours, a logo, fonts and the end card, drawn by name
   exports/ jobs/ logs/   written by the steps that fill them, not promised in advance
 ```
 
@@ -95,6 +96,7 @@ Every action has a command, and each one is a thin verb over the engine in `src/
 | `assemble [dir]` | Build `edit/rough-cut.yaml` from the scenes that have an asset. |
 | `timeline [dir]` | Read the cut in film order, or rewrite it with `--scenes`. |
 | `variant [dir]` | Read the alternates `edit/variants.yaml` holds, apply one with `--name`, or record one from a patch file with `--record`. |
+| `brand [dir]` | Read the kits `brands/` holds: one row per kit with its file and the blocks it states. |
 | `preview [dir]` | Render the cut at preview size, to `edit/preview.mp4`. |
 | `export [dir]` | Render a delivery version of the cut, into `exports/`. |
 

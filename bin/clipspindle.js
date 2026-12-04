@@ -5,9 +5,10 @@
 // `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status`,
 // `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
 // `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
-// `writeTimeline`, `variant` onto `readVariants`, `recordVariant` and `planVariant`, `preview` onto
-// `previewProject`, `export` onto `exportProject` - so this file stays short on purpose. The engine
-// is the product, `gui/` is a second caller of it, and neither one is a second pipeline.
+// `writeTimeline`, `variant` onto `readVariants`, `recordVariant` and `planVariant`, `brand` onto
+// `listBrandKits` and `readBrandKit`, `preview` onto `previewProject`, `export` onto
+// `exportProject` - so this file stays short on purpose. The engine is the product, `gui/` is a
+// second caller of it, and neither one is a second pipeline.
 //
 // The verb table is the interface's twin. `gui/server.js` answers the same actions over HTTP -
 // project, job, run, cancel, timeline read and write, preview - and each row here reaches the
@@ -29,6 +30,7 @@ import { readFileSync } from 'node:fs';
 import { AssembleError, assembleProject } from '../src/assemble.js';
 import { BackendError } from '../src/backends/index.js';
 import { backendFor } from '../src/backends/select.js';
+import { BRAND_DIRECTORY, BrandError, listBrandKits, readBrandKit } from '../src/brand.js';
 import {
   DEFAULT_FORMAT,
   EXPORT_FORMATS,
@@ -71,6 +73,8 @@ Commands:
   timeline [dir]      Read the cut in film order, or rewrite it with --scenes.
   variant [dir]       Read the alternates edit/variants.yaml holds, apply one with --name, or record
                       one from a patch file with --record.
+  brand [dir]         Read the kits brands/ holds: one row per kit with the file it lives in and the
+                      blocks that kit states.
   preview [dir]       Render the cut at preview size, to edit/preview.mp4.
   export [dir]        Render a delivery version of the cut, into exports/.
 
@@ -88,7 +92,7 @@ Options:
   --patch <file>      variant: the YAML file whose block of targets a recorded alternate takes.
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
-  --json              plan, validate, status, generate, job, assemble, timeline, variant,
+  --json              plan, validate, status, generate, job, assemble, timeline, variant, brand,
                       preview, export: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
@@ -321,6 +325,31 @@ function variantPlan(planned) {
     ...planned.findings.map((finding) => finding.message),
     ...planned.changes.map((change) => `  ${line(change.scene, change.field)}`),
     planned.summary,
+  ];
+}
+
+/**
+ * The kits a project holds, as a person reads them: one row per kit naming the file it lives in and
+ * the blocks that kit states.
+ *
+ * A project with no `brands/` prints the state rather than a heading over nothing, because
+ * `listBrandKits` answers an empty list there and not a fault - the ruling `variantRows` follows. The
+ * rows keep the order the listing gives them and the names are padded, because a kit is a word a
+ * person types back into `--name` and a column of them is the list to type from.
+ */
+function brandRows(kits) {
+  if (kits.length === 0) {
+    return [`${BRAND_DIRECTORY}/: no brand kit yet - a project keeps one when it wants the colours, logo and fonts drawn by name`];
+  }
+
+  const count = kits.length === 1 ? 'kit' : 'kits';
+  const width = kits.reduce((widest, kit) => Math.max(widest, kit.name.length), 0);
+
+  return [
+    `${BRAND_DIRECTORY}/: ${kits.length} ${count}`,
+    ...kits.map(
+      (kit) => `  ${kit.name.padEnd(width)}  ${kit.relative}  ${Object.keys(kit.kit).join(', ')}`,
+    ),
   ];
 }
 
@@ -731,6 +760,35 @@ const COMMANDS = {
       return planned.ok ? 0 : 1;
     },
   },
+  brand: {
+    summary: 'Read the kits brands/ holds: one row per kit with the file it lives in and the blocks it states.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'brand', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('brand takes at most one directory: the project whose kits are read');
+      }
+
+      const dir = positionals[0] ?? process.cwd();
+
+      // Which kits there are is `listBrandKits`' answer and what each one states is `readBrandKit`'s,
+      // so the rows and the `--json` report are the engine's own over the same files: this row adds
+      // the padding and the exit code, the way `variant` adds them to `readVariants`. Nothing here
+      // writes - a kit is recorded by the engine and, once this verb takes `--write`, by a flag.
+      const kits = listBrandKits({ dir }).map((name) => readBrandKit({ dir, name }));
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(kits, null, 2)}\n`);
+        return 0;
+      }
+
+      process.stdout.write(`${brandRows(kits).join('\n')}\n`);
+      return 0;
+    },
+  },
   preview: {
     summary: 'Render the cut at preview size, to edit/preview.mp4.',
     async run(argv) {
@@ -809,6 +867,7 @@ const COMMANDS = {
 const REFUSALS = [
   AssembleError,
   BackendError,
+  BrandError,
   ExportError,
   GenerationError,
   InitError,
