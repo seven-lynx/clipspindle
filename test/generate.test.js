@@ -7,6 +7,11 @@
 // closing `title_card`. The backends are the mock and a staged one answering the same seven calls,
 // because a machine with no model, a scene that fails and a run that is cancelled are states a real
 // backend reaches only on hardware nobody runs a test on.
+//
+// The third is the `local` backend for real, and it is the one a staged backend cannot stand in for:
+// the pair a run needs - the weights and the program that runs them - is stated in `project.yaml` and
+// nowhere else, so the fixture names it in the file and lets the run find it, and the program is a
+// stub the test writes and this machine's own Node spawns.
 
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -17,6 +22,7 @@ import test from 'node:test';
 import { BACKEND_METHODS, BackendError, CancelledError } from '../src/backends/index.js';
 import { LOCAL_TYPES } from '../src/backends/local.js';
 import { MOCK_TYPES, createMockBackend } from '../src/backends/mock.js';
+import { backendFor } from '../src/backends/select.js';
 import {
   GENERATED_TYPES,
   GenerationError,
@@ -27,9 +33,11 @@ import {
 } from '../src/generate.js';
 import { IMPORT_TYPES, ImportError, SOURCE_DIRECTORY, importScene } from '../src/import.js';
 import { initProject } from '../src/init.js';
+import { readJob, runJob } from '../src/jobs.js';
 import { planProject } from '../src/planner.js';
 import { readProject, validateProject } from '../src/project.js';
 import { updateScene } from '../src/storyboard.js';
+import { parse, stringify, toValue } from '../src/yaml.js';
 
 /** A temporary directory, removed when the test ends. */
 function workspace(t) {
@@ -57,6 +65,63 @@ function planned(t) {
   writeFileSync(join(dir, 'brief.md'), BRIEF);
   // The template seeded a storyboard; the plan this test wants is the one that replaces it.
   planProject({ dir, overwrite: true });
+  return dir;
+}
+
+/** What every fixture program reads first: the task the backend wrote, as JSON. */
+const PREAMBLE = [
+  "import { readFileSync, writeFileSync } from 'node:fs';",
+  '',
+  'const task = JSON.parse(readFileSync(process.argv[2], "utf8"));',
+  '',
+].join('\n');
+
+/**
+ * A program a `local` run can fill a scene with: the contract the backend documents, with the model
+ * it was handed written into what it makes, so a test can see the name reach the program itself.
+ */
+const FILLS = `${PREAMBLE}
+if (typeof task.model !== "string") {
+  process.stderr.write("the task named no model\\n");
+  process.exit(2);
+}
+
+for (const fraction of [0, 0.5, 1]) console.log(JSON.stringify({ fraction }));
+
+writeFileSync(task.output, Buffer.from("the frames of " + task.scene + ", drawn by " + task.model));
+`;
+
+/** A program that fails the way a model does: a line of its own, and an exit code. */
+const REFUSES = `${PREAMBLE}
+process.stderr.write("the model refused to draw this scene\\n");
+process.exit(3);
+`;
+
+/**
+ * The pair a `local` run needs, as `project.yaml` states it: the weights by project path, and the
+ * program by name on `PATH` or by path - here this machine's own node, which is what makes the same
+ * fixture run on every platform with no shell and no shebang.
+ */
+const PAIR = {
+  model: { name: 'wan-2.1-1.3b', file: 'models/local.ckpt' },
+  runtime: { command: process.execPath, args: ['scripts/stub.mjs'] },
+};
+
+/**
+ * A project that names `local`: the weights and the program written into it, and `generation.local`
+ * stating both. The file is the only thing that tells the run which model to ask for, which is the
+ * claim these tests are here to keep.
+ */
+function localProject(t, { program = FILLS } = {}) {
+  const dir = planned(t);
+  mkdirSync(join(dir, 'models'), { recursive: true });
+  writeFileSync(join(dir, 'models/local.ckpt'), 'weights');
+  mkdirSync(join(dir, 'scripts'), { recursive: true });
+  writeFileSync(join(dir, 'scripts/stub.mjs'), program);
+
+  const path = join(dir, 'project.yaml');
+  const stated = toValue(parse(readFileSync(path, 'utf8')));
+  writeFileSync(path, stringify({ ...stated, generation: { ...stated.generation, local: PAIR } }));
   return dir;
 }
 
@@ -406,6 +471,60 @@ test('an unknown scene, a project with no storyboard and a broken backend each r
   );
 
   assert.equal(storyboardText(dir), before, 'a run that refused wrote nothing');
+});
+
+test('a project that names local is filled from the program it names, and the record says which', async (t) => {
+  const dir = localProject(t);
+  const run = await runJob({ dir, backend: backendFor(readProject(dir).project, { dir }) });
+
+  assert.equal(run.state, 'complete', 'the record closes the way the scenes did');
+  assert.deepEqual(
+    run.steps.map((step) => [step.id, step.state]),
+    [
+      ['scene-01', 'done'],
+      ['scene-02', 'done'],
+    ],
+    'the two scenes a model makes, and not the closing card',
+  );
+
+  for (const id of ['scene-01', 'scene-02']) {
+    const { visual } = scene(dir, id);
+    assert.equal(visual.status, 'ready');
+    assert.equal(visual.source, `assets/generated/${id}.mp4`);
+    assert.ok(existsSync(join(dir, visual.source)), `${id}'s asset is on disk`);
+  }
+  assert.equal(
+    readFileSync(join(dir, 'assets/generated/scene-01.mp4'), 'utf8'),
+    'the frames of scene-01, drawn by wan-2.1-1.3b',
+    'the program was handed the model the project names, not a default',
+  );
+
+  const [first] = readJob({ dir }).steps;
+  assert.equal(first.backend, 'local');
+  assert.equal(first.model, PAIR.model.name, 'the project\'s own name, and no invented default');
+  assert.equal(first.path, 'assets/generated/scene-01.mp4');
+  assert.deepEqual(validateProject(readProject(dir)), [], 'every path the storyboard names is a file');
+});
+
+test('a program that exits non-zero leaves the scene failed, with its own last line in the reason', async (t) => {
+  const dir = localProject(t, { program: REFUSES });
+
+  const run = await runJob({ dir, backend: backendFor(readProject(dir).project, { dir }) });
+
+  assert.equal(run.state, 'failed');
+  const [step] = readJob({ dir }).steps;
+  assert.equal(step.id, 'scene-01');
+  assert.equal(step.state, 'failed');
+  assert.match(
+    step.reason,
+    /^scene-01: the program exited 3 - the model refused to draw this scene$/,
+    'the program\'s own words, so a person has something to act on rather than a number',
+  );
+
+  const { visual } = scene(dir, 'scene-01');
+  assert.equal(visual.status, 'failed');
+  assert.equal(visual.source, undefined, 'a failed scene names no asset');
+  assert.equal(existsSync(join(dir, 'assets/generated/scene-01.mp4')), false, 'and nothing partial was kept');
 });
 
 test('the types an import may name are the ones the doc places under assets/source/', () => {
