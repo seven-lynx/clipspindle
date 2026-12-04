@@ -16,7 +16,7 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Record the storyboard interface and stamp the variation entry —
+- **14d6194** · 2026-12-03 · Record the storyboard interface and stamp the variation entry —
   `CHANGELOG.md` gains the group the GUI phase opens, with the entry for the commit that built the
   interface, and fills in the hash the previous turn had to leave open - a hash cannot be written
   before the commit that answers to it exists. Two debts are written down rather than fixed: the
@@ -30,6 +30,22 @@ promotes the heading below to a version and a date.
   proof or the house line length without the gate saying so. Proved by `test/changelog.test.js`.
 
 ### 5. GUI
+
+- **pending** · 2026-12-03 · Add preview and timeline to the GUI — `gui/timeline.js` is the cut as
+  the interface moves it: `timelineOf` reports `edit/rough-cut.yaml` in film order, joined to the
+  lengths the storyboard states; `writeTimeline` writes a reordered, retimed schedule back into
+  that same file - carrying every block it does not own (`audio`, `captions`) and refusing an id
+  the cut does not hold, a scene named twice, a start no film can begin at and a join nothing can
+  draw; `previewTimeline` renders the cut to `edit/preview.mp4` and records no delivery. The order
+  of the entries in the cut is the order `planRender` plays them, so the file the page writes is
+  the film the CLI previews and exports. `gui/server.js` gains `GET`/`POST /api/timeline` and
+  `POST /api/preview`, and a `TimelineError` or `RenderError` answers 400 in the engine's words
+  rather than 500. `gui/app.js` draws a row per scene with a start field and an up/down handle,
+  re-times the strip from zero on a move, writes it on `Save` and writes then renders it on
+  `Preview`; `gui/index.html` gains the panel. Two debts are recorded rather than fixed:
+  `assembleProject` still re-derives order from the storyboard, so re-assembling after a reorder
+  resets it, and `README.md` still says the GUI is planned. Proved by `test/timeline.test.js` and
+  `test/gui.test.js`.
 
 - **219f704** · 2026-12-03 · Build the storyboard and job-status interface — `gui/server.js` is
   five literal routes over the engine, so the page has no pipeline of its own: `GET /api/project`

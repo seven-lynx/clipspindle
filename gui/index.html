@@ -139,6 +139,21 @@
       .log li { padding: 1px 0; }
       .log li.unset { list-style: none; margin-left: -2.2em; font-style: italic; }
 
+      /* The timeline: one row per scene, in the order the film plays them. */
+      .wide { grid-column: 1 / -1; }
+
+      td.position { width: 4ch; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+
+      input.start {
+        flex: none;
+        width: 7ch;
+        font-variant-numeric: tabular-nums;
+      }
+
+      button.move { padding: 3px 9px; font-weight: 600; }
+      button.move + button.move { margin-left: 4px; }
+      td.moves { white-space: nowrap; }
+
       @media (max-width: 800px) {
         main { grid-template-columns: minmax(0, 1fr); }
       }
@@ -147,7 +162,10 @@
   <body>
     <header>
       <h1>ClipSpindle</h1>
-      <p class="muted">One project, its scenes, the state of each asset, and the job that fills them.</p>
+      <p class="muted">
+        One project, its scenes, the state of each asset, the job that fills them, and the cut that
+        plays them.
+      </p>
     </header>
 
     <main>
@@ -212,6 +230,35 @@
 
         <h3>Log</h3>
         <ol id="job-log" class="log"></ol>
+      </section>
+
+      <section class="panel wide" aria-labelledby="timeline-heading">
+        <h2 id="timeline-heading">Timeline</h2>
+
+        <div class="controls">
+          <button id="save" type="button">Save</button>
+          <button id="preview" type="button" class="quiet">Preview</button>
+          <button id="reload" type="button" class="quiet">Reload</button>
+        </div>
+
+        <p id="timeline-state" class="notice" role="status" aria-live="polite"></p>
+
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">scene</th>
+              <th scope="col">start</th>
+              <th scope="col">length</th>
+              <th scope="col">join</th>
+              <th scope="col">move</th>
+            </tr>
+          </thead>
+          <tbody id="timeline-body"></tbody>
+        </table>
+
+        <h3>Not in the cut</h3>
+        <p id="timeline-unplaced" class="summary muted"></p>
       </section>
     </main>
 

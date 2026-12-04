@@ -2,23 +2,26 @@
 //
 // `gui/index.html` and `gui/app.js` are a page; this is what the page talks to. Every answer it
 // gives is a function `src/` already exports and the command line already calls - `status` for the
-// project, `readJob` and `readLog` for the record a run leaves, `runJob` for the run itself, and
-// `requestCancel` for a stop - so the interface cannot become a second pipeline with its own rules.
+// project, `readJob` and `readLog` for the record a run leaves, `runJob` for the run itself,
+// `requestCancel` for a stop, and the timeline's own reads and writes from `gui/timeline.js`, which
+// is a caller of `src/` in the same way - so the interface cannot become a second pipeline with its
+// own rules.
 //
 // Five decisions hold the module together:
 //
-//   the routes are a table   two static files and three endpoints, named literally. A handler that
+//   the routes are a table   two static files and five endpoints, named literally. A handler that
 //                            resolved a request path against a directory would be the one place a
 //                            `..` could leave `gui/`, so there is no such handler: a path that is
 //                            not one of the two files is a 404, whatever it says.
-//   a body is JSON or nothing `POST` takes an optional `{ job }` and reads nothing else. A body that
-//                            will not parse is a 400 rather than a default, because the caller who
-//                            mistyped should be told instead of quietly getting the last name.
+//   a body is JSON or nothing `POST` takes an optional `{ job }` and, on the timeline, `{ scenes }`;
+//                            it reads nothing else. A body that will not parse is a 400 rather than a
+//                            default, because the caller who mistyped should be told instead of
+//                            quietly getting the last name.
 //   a refusal is a 400       the engine's own errors (`ProjectError`, `JobError`,
-//                            `GenerationError`, `ProfileError`, `LogError`, `BackendError`) and a
-//                            caller's `TypeError` carry a message a person can act on, so that
-//                            message is the response body. Anything else is a bug in this file and
-//                            stays a 500.
+//                            `GenerationError`, `ProfileError`, `LogError`, `BackendError`,
+//                            `TimelineError`, `RenderError`) and a caller's `TypeError` carry a
+//                            message a person can act on, so that message is the response body.
+//                            Anything else is a bug in this file and stays a 500.
 //   the loopback is the host The server binds `127.0.0.1`, and it has no token and no `--host`:
 //                            exposing a project to a network is a decision with its own gate, and
 //                            one this file does not make. `docs/` says nothing about it either, so
@@ -43,7 +46,10 @@ import { requestCancel } from '../src/jobs/cancel.js';
 import { LogError, readLog } from '../src/logs.js';
 import { ProfileError } from '../src/profiles.js';
 import { ProjectError, readProject } from '../src/project.js';
+import { RenderError } from '../src/render.js';
 import { status } from '../src/status.js';
+
+import { TimelineError, previewTimeline, timelineOf, writeTimeline } from './timeline.js';
 
 /**
  * The two files the page is made of, by the path a browser asks for.
@@ -59,7 +65,16 @@ import { status } from '../src/status.js';
  * name that is not a file name, a model that is not installed - so turning it into "400" alone would
  * throw away the half a caller needs.
  */
-const REFUSALS = [ProjectError, JobError, GenerationError, ProfileError, LogError, BackendError];
+const REFUSALS = [
+  ProjectError,
+  JobError,
+  GenerationError,
+  ProfileError,
+  LogError,
+  BackendError,
+  TimelineError,
+  RenderError,
+];
 
 /**
  * A route that exists, read with a method it does not take.
@@ -166,8 +181,8 @@ function failure(error) {
 /**
  * One request, answered.
  *
- * The whole surface is the five paths below. Anything else is a 404 that names them, so a caller who
- * guessed at a route is told the list rather than left to read this file.
+ * The whole surface is the eight paths below. Anything else is a 404 that names them, so a caller
+ * who guessed at a route is told the list rather than left to read this file.
  */
 async function answer(request, response, opened) {
   const path = new URL(request.url ?? '/', 'http://localhost').pathname;
@@ -207,14 +222,41 @@ async function answer(request, response, opened) {
     return;
   }
 
+  if (path === '/api/timeline') {
+    if (method === 'GET') {
+      sendJson(response, 200, { timeline: timelineOf({ dir: opened.dir }) });
+      return;
+    }
+    if (method === 'POST') {
+      const body = await bodyOf(request);
+      sendJson(response, 200, { timeline: writeTimeline({ dir: opened.dir, scenes: body.scenes }) });
+      return;
+    }
+    throw new MethodError('/api/timeline is read with GET and written with POST');
+  }
+
+  if (path === '/api/preview') {
+    if (method !== 'POST') throw new MethodError('/api/preview is a POST');
+    sendJson(response, 200, { preview: await previewTimeline({ dir: opened.dir }) });
+    return;
+  }
+
   sendJson(response, 404, {
     error:
-      `no ${method} ${path} here - the paths are ${[...Object.keys(STATIC), '/api/project', '/api/job', '/api/cancel'].join(', ')}`,
+      `no ${method} ${path} here - the paths are ` +
+      `${[
+        ...Object.keys(STATIC),
+        '/api/project',
+        '/api/job',
+        '/api/cancel',
+        '/api/timeline',
+        '/api/preview',
+      ].join(', ')}`,
   });
 }
 
 /**
- * The server for `dir`: the page, and the three endpoints behind it.
+ * The server for `dir`: the page, and the five endpoints behind it.
  *
  * `dir` is resolved once, so a relative project path and an absolute one report the same project.
  * `job` is the name a request that names none runs under - `generate` unless a caller opens the

@@ -16,8 +16,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { createMockBackend } from '../src/backends/mock.js';
 import { createGuiServer } from '../gui/server.js';
+import { assembleProject } from '../src/assemble.js';
+import { createMockBackend } from '../src/backends/mock.js';
 import { initProject } from '../src/init.js';
 import { runJob } from '../src/jobs.js';
 import { planProject } from '../src/planner.js';
@@ -202,6 +203,53 @@ test('a stop is the marker file the engine writes, so the button is the CLI canc
   assert.equal(answer.code, 200);
   assert.equal(answer.body.cancel, 'jobs/generate.cancel');
   assert.ok(existsSync(join(dir, 'jobs', 'generate.cancel')), 'the file the run asks about');
+});
+
+test('the timeline is the cut, read and written through the engine', async (t) => {
+  const dir = served(t);
+  const base = await listening(t, dir);
+
+  const empty = await ask(base, '/api/timeline');
+  assert.equal(empty.code, 200, 'a project nothing assembled is a state, not a refusal');
+  assert.deepEqual(empty.body.timeline.scenes, []);
+
+  await ask(base, '/api/job', {}); // the run that fills the two generated scenes
+  assembleProject({ dir });
+
+  const read = await ask(base, '/api/timeline');
+  assert.deepEqual(
+    read.body.timeline.scenes.map((scene) => scene.id),
+    ['scene-01', 'scene-02', 'scene-03'],
+    'the cut `assemble` wrote, in the order it plays',
+  );
+
+  const written = await ask(base, '/api/timeline', {
+    scenes: [
+      { id: 'scene-03', start_seconds: 0 },
+      { id: 'scene-01', start_seconds: 4 },
+      { id: 'scene-02', start_seconds: 9 },
+    ],
+  });
+
+  assert.equal(written.code, 200);
+  assert.deepEqual(
+    readProject(dir).roughCut.scenes.map((scene) => scene.id),
+    ['scene-03', 'scene-01', 'scene-02'],
+    'the file the CLI reads holds the order the page saved',
+  );
+  assert.deepEqual(
+    written.body.timeline.scenes.map((scene) => scene.start_seconds),
+    [0, 4, 9],
+    'and the answer is what the file says, not what the page sent',
+  );
+
+  const refused = await ask(base, '/api/timeline', { scenes: [{ id: 'scene-09' }] });
+  assert.equal(refused.code, 400);
+  assert.match(refused.body.error, /scene-09 is not a scene of this project/);
+
+  const wrong = await ask(base, '/api/preview');
+  assert.equal(wrong.code, 405);
+  assert.match(wrong.body.error, /is a POST/);
 });
 
 test('a path that is not a route is a 404, and so is a file that is on disk', async (t) => {
