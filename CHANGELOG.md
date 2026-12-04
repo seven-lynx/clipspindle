@@ -24,7 +24,18 @@ promotes the heading below to a version and a date.
 
 ### 4. Reliability and templates
 
-- **pending** · 2026-12-03 · Add a product-ad and a feature-guide template — the catalog is
+- **pending** · 2026-12-03 · Add variation mode and reusable brand settings — `src/brand.js` holds a
+  kit as one file per name under `brands/`: `writeBrandKit`, `readBrandKit` and `listBrandKits`
+  round-trip `colors`, `logo`, `fonts` and `end_card`, and `applyBrand` draws one by name at any
+  frame, reporting a colour that is not `#rrggbb`, a logo or font that is not on disk, and a card
+  too long for the safe area rather than cropping it. `src/variants.js` records alternates in
+  `edit/variants.yaml` (`recordVariant`) and reads the storyboard back with them applied
+  (`planVariant`), targeting `hook`, `call-to-action` or a scene id, so a second hook is an entry
+  rather than a second project. `docs/formats.md` has no brand-kit or variants section yet, which
+  both headers record as a debt. Proved by `test/variants.test.js`. Engine only: no command
+  calls it.
+
+- **f9ca5d5** · 2026-12-03 · Add a product-ad and a feature-guide template — the catalog is
   `src/templates/index.js` now: two frozen templates, each with its summary, style, output and
   beats, and `storyboardFor` gives every beat its `scene-01` id and a `placeholder` visual.
   `init` writes `storyboard.yaml` too, so a project starts with its scenes and its `TODO:` words
