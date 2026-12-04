@@ -8,24 +8,64 @@
 // into a whole-file diff - the person reviewing it would no longer be able to see what changed.
 //
 // The subset is closed. A construct outside it is refused with the line that carried it, because a
-// reader that guesses is a writer that silently changes someone's project:
-//
-//   read      block mappings, block sequences (`- ` with the first key on the dash line), nested
-//             blocks of either, plain, double-quoted and single-quoted scalars, integers and
-//             decimals, `true` and `false`, `#` comments on their own line, blank lines, `\r\n`
-//             input (written back as `\n`)
-//   refused   tab indentation, trailing whitespace, `---` and `...`, flow mappings and sequences
-//             (`{}`/`[]`), block scalars (`|`/`>`), anchors, aliases and tags (`&`/`*`/`!`),
-//             `%`/`@`/`` ` ``/`?`, duplicate keys, a bare `key:` with no block under it, `null` and
-//             `~`, a comment after a value, more than one space after the colon, an unterminated or
-//             unknown-escaped quote, and any scalar the writer would not print back character for
-//             character
+// reader that guesses is a writer that silently changes someone's project. `READ_CONSTRUCTS` and
+// `REFUSED_CONSTRUCTS` below are the two lists, and `docs/formats.md` carries the same two in the
+// section a person reads: one fact in two copies, held against each other by
+// `test/formats.test.js`, so a construct added to one and not the other fails the suite rather than
+// going quiet.
 //
 // The exports are `YamlError` for a refusal, `parse` for a tree that keeps the source's order,
 // quoting style, comments and indentation, `stringify` to write either that tree or a plain value,
-// `toValue` to hand a caller the plain data, and `fromValue` for the files ClipSpindle writes
-// itself. `parse` reads no file and takes no flag - `src/` is the engine, the CLI is one caller of
-// it, and a future GUI is a second caller rather than a second pipeline.
+// `toValue` to hand a caller the plain data, `fromValue` for the files ClipSpindle writes itself,
+// and the two construct lists the doc repeats. `parse` reads no file and takes no flag - `src/` is
+// the engine, the CLI is one caller of it, and a future GUI is a second caller rather than a second
+// pipeline.
+
+/**
+ * What the reader accepts, named the way `docs/formats.md` names it, in the order the doc's table
+ * is written.
+ *
+ * A closed list for the reason the visual types are closed: either the reader knows how to read a
+ * construct and write it back, or it refuses the line. Editing this array without editing the doc's
+ * `### Read` table is a claim the suite refuses.
+ */
+export const READ_CONSTRUCTS = Object.freeze([
+  'block mappings',
+  'block sequences',
+  'nested blocks',
+  'plain scalars',
+  'double-quoted scalars',
+  'single-quoted scalars',
+  'integers and decimals',
+  'booleans',
+  'comments',
+  'blank lines',
+  'windows line endings',
+]);
+
+/**
+ * What it refuses, named the same way and in the same order as the doc's `### Refused` table.
+ *
+ * The refusals are the half that keeps the promise: `stringify(parse(text))` returns the same bytes,
+ * so a construct the writer could not print back character for character is one the reader has to
+ * turn down instead of normalising.
+ */
+export const REFUSED_CONSTRUCTS = Object.freeze([
+  'tab indentation',
+  'trailing whitespace',
+  'document markers',
+  'flow collections',
+  'block scalars',
+  'anchors, aliases and tags',
+  'reserved indicators',
+  'duplicate keys',
+  'a key with no value',
+  'null',
+  'a comment after a value',
+  'two spaces after a colon',
+  'an unterminated or unknown-escaped quote',
+  'a scalar the writer would print differently',
+]);
 
 /** A refusal, carrying the 1-based line number a person needs in order to fix the file. */
 export class YamlError extends Error {

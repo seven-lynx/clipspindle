@@ -117,13 +117,33 @@ test('the settings read in the order docs/formats.md prints them, and the projec
   assert.deepEqual(
     report.settings.filter((row) => row.layer !== 'project'),
     [],
-    'the worked example writes all fourteen settings, so all fourteen come from the project',
+    'the worked example writes all seventeen settings, so all seventeen come from the project',
   );
   assert.equal(report.name, dir.split(/[\\/]/).pop());
   assert.equal(report.title, 'Spring feature launch');
   assert.equal(report.template, 'product-ad');
   assert.equal(report.schemaVersion, 1);
   assert.equal(report.dir, dir, 'the report names the directory it read');
+});
+
+test('the pair a local run needs is reported as three settings, and its args not at all', (t) => {
+  const report = status(fixture(t));
+
+  assert.deepEqual(
+    ['generation.local.model.name', 'generation.local.model.file', 'generation.local.runtime.command'].map(
+      (path) => rowFor(report, path),
+    ),
+    [
+      { path: 'generation.local.model.name', value: 'wan-2.1-1.3b', layer: 'project' },
+      {
+        path: 'generation.local.model.file',
+        value: 'assets/models/wan2.1-1.3b.safetensors',
+        layer: 'project',
+      },
+      { path: 'generation.local.runtime.command', value: 'python', layer: 'project' },
+    ],
+  );
+  assert.equal(rowFor(report, 'generation.local.runtime.args'), undefined, 'a list is not a setting');
 });
 
 test('a block the file leaves out falls back to the built-in defaults, and only that block', (t) => {
@@ -275,9 +295,12 @@ test('--json is status\'s own flag, and a flag it does not take is still usage',
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /status takes --json/);
 
-  const validated = run(['validate', dir, '--json'], dirname(dir));
-  assert.equal(validated.status, 2, 'the flag belongs to one verb and validate still takes no options');
-  assert.match(validated.stderr, /validate takes no options/);
+  // The flag is per verb rather than global: `validate` reads it now, and a verb that reports
+  // nothing - `cancel` answers one marker file - still refuses it rather than printing something a
+  // script would have to parse.
+  const other = run(['cancel', dir, '--json'], dirname(dir));
+  assert.equal(other.status, 2, 'the flag belongs to the verbs that print a report');
+  assert.match(other.stderr, /no --json here; cancel takes --job/);
 });
 
 test('the usage text names status and the one flag it takes', (t) => {

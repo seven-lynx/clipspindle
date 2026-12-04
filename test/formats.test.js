@@ -1,17 +1,36 @@
-// The two halves of one fact. `docs/formats.md` is what a person reads; `src/formats.js` - and the
-// module that enforces a closed list the doc also carries - is what a caller checks against. This
+// The two halves of one fact. `docs/formats.md` is what a person reads; the modules that enforce a
+// closed list the doc also carries - `src/formats.js`, `src/project.js`, `src/jobs.js`,
+// `src/backends/select.js`, and the reader in `src/yaml.js` - are what a caller checks against. This
 // suite fails when they disagree - a name the module has and the doc forgot, or a name the doc has
 // and the module never heard of - so neither copy can drift alone.
 //
 // The doc is parsed, not restated: the tables are the surface, and their row order is the order the
-// module exports, because both lists are written in the order a scene moves through them.
+// module exports, because every list is written in the order a thing moves through it. The job
+// record is the one worked example a person does not write, so it is read as a record - its four
+// keys, the keys a step may add, and the states those steps are in - rather than as a table.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
+import { BACKEND_NAMES } from '../src/backends/select.js';
+import { TRANSITIONS } from '../src/assemble.js';
+import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
+import { BRIEF_FILE } from '../src/init.js';
+import { LOG_EVENTS } from '../src/logs.js';
+import { BRIEF_SECTION } from '../src/planner.js';
+import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
+import {
+  DEFAULT_RENDERER,
+  DELIVERY_QUALITY,
+  PREVIEW_FILE,
+  PREVIEW_LONG_EDGE,
+  PREVIEW_QUALITY,
+} from '../src/render.js';
+import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
+import { parse, REFUSED_CONSTRUCTS, READ_CONSTRUCTS, toValue } from '../src/yaml.js';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -19,6 +38,17 @@ const doc = read('docs/formats.md');
 
 /** The three files a project is made of, each with one worked example. */
 const FILES = ['project.yaml', 'storyboard.yaml', 'edit/rough-cut.yaml'];
+
+/** The one worked example the tool writes rather than a person: `jobs/<job>.yaml`. */
+const RECORD = 'Job record';
+
+/**
+ * The keys a step may say beyond `id` and `state`, in the order the record writes them.
+ *
+ * `stepEntry` in `src/jobs.js` names this list itself and drops the ones that say nothing, so the
+ * doc's "takes no line when absent" is a claim about that order rather than a shape invented here.
+ */
+const STEP_KEYS = ['backend', 'model', 'software', 'path', 'bytes', 'reason', 'settings'];
 
 /** The text of one `## ` section, up to the next one. */
 function section(heading) {
@@ -44,10 +74,67 @@ function tableCells(text) {
   return [...text.matchAll(/^\|\s*`([^`]+)`\s*\|/gm)].map((match) => match[1]);
 }
 
+/**
+ * The text under one `### ` subsection of a `## ` section, up to the next heading of either depth.
+ *
+ * One section carrying two lists - what the reader reads and what it refuses - cannot be read with a
+ * single pass of `tableCells` without the two running together, so the heading splits them.
+ */
+function subsection(heading, name) {
+  const text = section(heading);
+  const start = text.indexOf(`### ${name}`);
+  assert.notEqual(start, -1, `docs/formats.md has a "### ${name}" subsection under "${heading}"`);
+  const rest = text.slice(start + name.length + 5);
+  const end = rest.indexOf('\n##');
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
 /** The body of every ```yaml block, in the order the blocks are written. */
 function examples(text) {
   return [...text.matchAll(/^```yaml\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
 }
+
+/**
+ * The keys `recordOf` returns, in the order the object literal lists them.
+ *
+ * Read out of `src/export.js` as bytes for the reason the `PAID` table is: `recordOf` is private, and
+ * the claim being pinned is the record's shape rather than the function's call. A key that is only
+ * written when the run stated it - `captions` - is spread in rather than listed, so it is a line the
+ * doc states as conditional instead of a row here.
+ */
+function exportRecordKeys() {
+  const text = read('src/export.js');
+  const body = text.slice(text.indexOf('function recordOf('));
+  const start = body.indexOf('return {');
+  const end = body.indexOf('\n  };', start);
+  return body
+    .slice(start + 'return {'.length, end)
+    .split('\n')
+    .map((line) => line.trim())
+    .map((line) => line.match(/^([a-z_]+)[,:]/)?.[1])
+    .filter(Boolean);
+}
+
+/**
+ * Every row of every table in a section, as its cells, in order, with the backticks taken off.
+ *
+ * `tableCells` reads a row's first cell because a list names one thing per row; a profile's settings
+ * are a value per profile, so the row is the surface and its cells are the claim.
+ */
+function tableRows(text) {
+  return [...text.matchAll(/^\|(.+)\|$/gm)]
+    .map((match) => match[1].split('|').map((cell) => cell.trim().replace(/^`|`$/g, '')))
+    .filter((cells) => !cells.every((cell) => /^:?-+:?$/.test(cell)));
+}
+
+test('the doc states the brief the planner reads', () => {
+  const text = section('The brief');
+
+  assert.ok(text.includes(BRIEF_FILE), `the section names ${BRIEF_FILE}`);
+  assert.ok(text.includes(`## ${BRIEF_SECTION}`), 'the section names the heading the planner reads');
+  assert.match(text, /one sentence of it is one scene/, 'a beat is a scene');
+  assert.match(text, /refuses three briefs/, 'the three refusals are stated');
+});
 
 test('the doc and the module name the same visual types', () => {
   assert.deepEqual(tableNames(section('Visual types')), [...VISUAL_TYPES]);
@@ -57,8 +144,175 @@ test('the doc and the module name the same asset states', () => {
   assert.deepEqual(tableNames(section('Asset states')), [...ASSET_STATES]);
 });
 
+// A transition is a bare word like a visual type, but held to the module's order rather than to a
+// snake_case shape: the list is the order a cut reaches them in, and `tableCells` reads it.
+test('the doc and the module name the same transitions', () => {
+  assert.deepEqual(tableCells(section('Transition types')), [...TRANSITIONS]);
+});
+
 test('the doc and the module name the same aspect ratios', () => {
   assert.deepEqual(tableCells(section('Aspect ratios')), [...ASPECT_RATIOS]);
+});
+
+// A backend's name is a value of its own setting, so the list is a table like the visual types are -
+// and the two claims a table cannot carry have a test of their own, read as prose.
+test('the doc and the module name the same backends', () => {
+  assert.deepEqual(tableNames(section('Backends')), [...BACKEND_NAMES]);
+});
+
+// The formats are a table of names and the ratios they fill; the delivery record is the second
+// example the tool writes rather than a person, so it is read as a record the way `jobs/<job>.yaml`
+// is - its keys, in the order `recordOf` returns them.
+test('the doc and the module name the same export formats', () => {
+  assert.deepEqual(tableNames(subsection('Exports', 'Formats')), Object.keys(EXPORT_FORMATS));
+});
+
+test('the doc works the delivery record in the keys recordOf writes', () => {
+  assert.deepEqual(tableNames(subsection('Exports', 'The record')), exportRecordKeys());
+});
+
+test('the doc says when a delivery owes a caption file', () => {
+  const text = section('Exports').replace(/\s+/g, ' ');
+  assert.ok(text.includes(`<format>${CAPTION_EXTENSION}`), 'the section names the caption file');
+  assert.match(text, /three absences with three meanings/);
+});
+
+// A profile is a name and a bundle of settings, so the doc carries two tables: the catalog, read by
+// its first cell, and a value per profile, read by the row. The second is what holds the doc to
+// `RESOURCE_PROFILES` - a retry count that drifted in one copy and not the other is otherwise only
+// visible in a run nobody made.
+test('the doc and the module name the same profiles', () => {
+  assert.deepEqual(
+    tableCells(subsection('Profiles', 'The profiles')),
+    [...PROFILE_NAMES],
+  );
+});
+
+test('the doc states each profile as the bundle the module holds', () => {
+  const [head, ...rows] = tableRows(subsection('Profiles', 'The settings'));
+  assert.deepEqual(head.slice(1), [...PROFILE_NAMES], 'the columns are the profiles, in order');
+
+  const stated = Object.fromEntries(PROFILE_NAMES.map((name) => [name, {}]));
+  for (const [setting, ...values] of rows) {
+    values.forEach((value, index) => {
+      stated[head[index + 1]][setting] = value === 'true' ? true : value === 'false' ? false : Number(value);
+    });
+  }
+
+  for (const name of PROFILE_NAMES) {
+    const { summary, ...bundle } = RESOURCE_PROFILES[name];
+    assert.ok(summary.length > 0, `src/profiles.js summarises ${name}`);
+    assert.deepEqual(stated[name], bundle, `docs/formats.md states ${name} as the module holds it`);
+  }
+});
+
+test('the doc names the lock a run leaves in jobs/', () => {
+  assert.ok(section('Profiles').includes(SLOT_FILE), `the section names ${SLOT_FILE}`);
+});
+
+// A log is the one file the tool writes that a person reads line by line, so the doc works one and
+// the suite reads it back as a line: the events are the module's closed list, and the worked line's
+// four fields are the four a line carries.
+test('the doc and the module name the same log events', () => {
+  assert.deepEqual(tableNames(section('Logs')), [...LOG_EVENTS]);
+});
+
+test('the doc prints a line the module would write', () => {
+  const [, line] = section('Logs').match(/^```text\n([\s\S]*?)^```$/m) ?? [];
+  assert.ok(line, 'the section works one line of a log');
+
+  const [seq, event, subject, detail] = line.trim().split(/\s{2,}/);
+  assert.match(seq, /^\d{2}$/, 'the number is padded to two digits');
+  assert.ok(LOG_EVENTS.includes(event), `"${event}" is an event the module knows`);
+  assert.equal(subject, 'scene-01', 'the third field is the subject');
+  assert.match(detail, /^assets\/generated\//, 'the fourth field is the detail');
+});
+
+// One renderer, two callers, and three things the doc has to say about it: where a preview lands, how
+// big it is drawn, and what program and argv a render is made of. The delivery record it writes is the
+// one claim this section must not repeat - `## Exports` states it, and this one names it.
+test('the doc states the preview path and the program a render calls', () => {
+  const text = section('Preview and render');
+
+  assert.ok(text.includes(PREVIEW_FILE), `the section names ${PREVIEW_FILE}`);
+  assert.ok(text.includes(String(PREVIEW_LONG_EDGE)), 'the section names the edge a preview draws at');
+  assert.ok(text.includes(PREVIEW_QUALITY.preset), 'the section names the preview preset');
+  assert.ok(text.includes(`crf ${PREVIEW_QUALITY.crf}`), 'the section names the preview crf');
+  assert.ok(text.includes(DEFAULT_RENDERER), `the section names ${DEFAULT_RENDERER}`);
+  assert.ok(text.includes(`crf ${DELIVERY_QUALITY.crf}`), 'the section names the delivery crf');
+  assert.match(text, /## Exports/, 'the record is named where it is stated');
+  assert.doesNotMatch(
+    text,
+    /^\|\s*`schema_version`\s*\|/m,
+    'the delivery record is stated once, under `## Exports`',
+  );
+});
+
+// A header that calls the doc silent about what the doc now states - or names a paid debt as the
+// precedent for one it still owes - is the one claim this suite cannot otherwise see: every list
+// passes, and a reader believes the comment rather than the table. Each entry is the module, the text
+// its header answers to - the doc text that closed its debt, or the section it names as still owed -
+// and the wording it used while the debt was open. The file is read as bytes rather than imported,
+// because what is pinned is the prose.
+const PAID = [
+  ['src/project.js', '## Aspect ratios', /names no list/],
+  ['src/jobs.js', `## ${RECORD}`, /works no example of the record/],
+  ['src/backends/local.js', '## Backends', /no field for a model/],
+  ['src/logs.js', 'logs/', /JOB_DIRECTORY/],
+  ['src/assemble.js', 'rough-cut', /names no list|the YAML subset header/],
+  ['src/profiles.js', '## Profiles', /JOB_DIRECTORY/],
+  ['src/render.js', '## Preview and render', /JOB_DIRECTORY/],
+  ['src/export.js', '## Exports', /JOB_DIRECTORY/],
+  ['src/planner.js', '## The brief', /no section in that doc|has no section/],
+];
+
+test('no header calls a debt the doc has taken on', () => {
+  for (const [file, carried, retired] of PAID) {
+    const text = read(file);
+    assert.doesNotMatch(text, retired, `${file} no longer says the doc names nothing`);
+    assert.ok(text.includes(carried), `${file} names "${carried}", the section its header answers to`);
+    assert.doesNotMatch(text, /the same debt/, `${file} borrows no paid debt as a precedent`);
+  }
+});
+
+// The claim is no longer "the caller carries it" but "here is where it is stated". Read as prose
+// rather than as lines - the claim is what is pinned, and a reflow is not a change - and held
+// against `src/backends/select.js`, the module that reads the two leaves and refuses by their
+// dotted names, so neither half can drop one alone.
+test('the doc says where a local run finds its model and its program', () => {
+  const text = section('Backends').replace(/\s+/g, ' ');
+  const selector = read('src/backends/select.js');
+
+  assert.match(text, /`generation\.video_backend`/, 'the section names the setting it closes');
+
+  for (const field of ['generation.local.model.file', 'generation.local.runtime.command']) {
+    assert.ok(selector.includes(field), `src/backends/select.js reads ${field} off the project`);
+    assert.ok(text.includes(`\`${field}\``), `docs/formats.md names ${field}`);
+  }
+
+  assert.match(
+    text,
+    /a project path resolved against the directory/,
+    'the weights are a project path',
+  );
+  assert.match(text, /a name on `PATH` or a path/, 'the program may be a name or a path');
+  assert.match(
+    text,
+    /An explicit option wins over the file, and the file over nothing/,
+    'the precedence is stated, and it is the one `localPair` keeps',
+  );
+  assert.match(text, /is `validate`'s question/, 'a machine without them is reported, not thrown');
+  assert.doesNotMatch(text, /debt/, 'the pair is no longer debt the caller carries');
+});
+
+// The record's two lists are parity here and closure in `test/jobs.test.js`, which already holds them
+// frozen, ordered and free of repeats - one home for the fact rather than two suites saying it twice.
+test('the doc and the module name the same step states', () => {
+  assert.deepEqual(tableNames(section('Step states')), [...STEP_STATES]);
+});
+
+test('the doc and the module name the same job states', () => {
+  assert.deepEqual(tableNames(section('Job states')), [...JOB_STATES]);
 });
 
 test('the ratio list is closed: six names, written width:height, no repeats, frozen', () => {
@@ -66,6 +320,31 @@ test('the ratio list is closed: six names, written width:height, no repeats, fro
   assert.ok(Object.isFrozen(ASPECT_RATIOS), 'a caller cannot append a ratio to the list');
   assert.equal(new Set(ASPECT_RATIOS).size, ASPECT_RATIOS.length, 'no ratio is listed twice');
   for (const ratio of ASPECT_RATIOS) assert.match(ratio, /^\d+:\d+$/, `${ratio} is width:height`);
+});
+
+// The reader's two lists are the widest closed list the doc carries: not a value of one setting but
+// the grammar all three files are written in, which is why it is read the same way - the doc's table
+// against the module's array. The names are phrases rather than snake_case identifiers, so this is
+// `tableCells`' case; a table read with `tableNames` would come back empty and pass.
+test('the doc and the module read the same constructs', () => {
+  assert.deepEqual(tableCells(subsection('The YAML subset', 'Read')), [...READ_CONSTRUCTS]);
+});
+
+test('the doc and the module refuse the same constructs', () => {
+  assert.deepEqual(tableCells(subsection('The YAML subset', 'Refused')), [...REFUSED_CONSTRUCTS]);
+});
+
+test('both construct lists are frozen, free of repeats, and never name one thing twice', () => {
+  for (const list of [READ_CONSTRUCTS, REFUSED_CONSTRUCTS]) {
+    assert.ok(Object.isFrozen(list), 'a caller cannot append a construct to the list');
+    assert.equal(new Set(list).size, list.length, 'no construct is listed twice');
+    for (const name of list) assert.match(name, /^[a-z][a-z0-9 ,'-]*$/, `${name} is lowercase words`);
+  }
+  assert.deepEqual(
+    READ_CONSTRUCTS.filter((name) => REFUSED_CONSTRUCTS.includes(name)),
+    [],
+    'a construct is read or refused, never both',
+  );
 });
 
 test('both lists are closed: seven names each, no repeats, frozen against a caller', () => {
@@ -84,13 +363,52 @@ test('the doc states the schema version the module exports', () => {
   assert.equal(Number(stated[1]), SCHEMA_VERSION);
 });
 
-test('the doc works exactly one example of each file', () => {
-  assert.equal(examples(doc).length, FILES.length, 'the lede adds no yaml block of its own');
+test('the doc works one example of each file, and one of the record', () => {
+  assert.equal(examples(doc).length, FILES.length + 1, 'the lede adds no yaml block of its own');
   for (const file of FILES) {
     assert.equal(examples(section(file)).length, 1, `docs/formats.md works one ${file} example`);
   }
+  assert.equal(examples(section(RECORD)).length, 1, 'docs/formats.md works one job record');
 });
 
+test('the doc works the record in the shape writeJob writes it', () => {
+  const [block] = examples(section(RECORD));
+  const record = toValue(parse(block));
+
+  assert.deepEqual(
+    Object.keys(record),
+    ['schema_version', 'job', 'state', 'steps'],
+    'the four keys a record always has, in the order the file writes them',
+  );
+  assert.equal(record.schema_version, SCHEMA_VERSION);
+  assert.match(record.job, JOB_ID, 'a job is a file name, and the record names one');
+  assert.ok(JOB_STATES.includes(record.state), `${record.state} is a job state`);
+
+  for (const step of record.steps) {
+    assert.deepEqual(Object.keys(step).slice(0, 2), ['id', 'state'], 'a step names itself first');
+    for (const key of Object.keys(step).slice(2)) {
+      assert.ok(STEP_KEYS.includes(key), `"${key}" is not a key the record writes on a step`);
+    }
+    assert.ok(STEP_STATES.includes(step.state), `${step.state} is a step state`);
+  }
+
+  const [worked, untouched] = record.steps;
+  assert.ok(Object.keys(worked).length > 2, 'the worked step carries the optional keys');
+  assert.deepEqual(Object.keys(untouched), ['id', 'state'], 'a step nothing ran for is two lines');
+  assert.doesNotMatch(block, /\b(?:null|undefined)\b/, 'nothing absent is written as a word');
+});
+
+test('the doc tells the three files a person writes apart from the record the tool writes', () => {
+  assert.match(section(RECORD), /`jobs\/<job>\.yaml`/, 'the record says where it lives');
+  assert.match(section(RECORD), /The tool writes it and a person reads it/, 'and who writes it');
+  for (const file of FILES) {
+    assert.doesNotMatch(section(file), /The tool writes it/, `the doc does not hand ${file} to the tool`);
+  }
+});
+
+// Read over the three files a person writes, and only those: a record's own `state` is a job state
+// and its steps' states are step states, so the record has its own checks above rather than being
+// compared against the visual types and the asset states.
 test('every worked example uses a documented type and state', () => {
   const found = FILES.flatMap((file) => examples(section(file)))
     .flatMap((body) => [...body.matchAll(/^\s*(type|status):\s*([a-z0-9_]+)\s*$/gm)]);

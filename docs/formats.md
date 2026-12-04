@@ -2,7 +2,13 @@
 
 A ClipSpindle project is a directory: three text files, and the media they name. The text is the
 project - it is what gets edited, diffed, reviewed and resumed from - and a rendered video is one
-output of it.
+output of it. A run writes two things beside them, and neither is a project file: a record of what
+it filled, under `jobs/`, and a log of what it said, under `logs/`. The three files are the ones a
+person edits; the rest is what the tool leaves.
+
+All three are read by one reader, and it accepts a subset of YAML rather than the language (see The
+YAML subset): a construct outside that subset is refused with the line that carried it, never
+guessed at and never quietly rewritten.
 
 ```text
 spring-launch/
@@ -25,13 +31,49 @@ Media lives under `assets/`, and a project file reaches it by project-relative p
 file carries image, video or audio bytes: the tree stays readable and diffable, an asset can be
 replaced without rewriting the scene that uses it, and a project survives being moved.
 
+`exports/`, `jobs/` and `logs/` are written by the step that fills them: a render puts its file in
+`exports/`, a run keeps its record and the profile's lock in `jobs/`, and its log in `logs/`. None of
+them is part of the format, and a project that has never rendered, generated or logged is still a
+project - so nothing there has to exist, and nothing there is promised to a second tool.
+
 Schema version: `1`
+
+## The brief
+
+`brief.md` is the first file a person writes and the only one a later command drafts from: `plan`
+turns it into a storyboard, and nothing is generated on the way. `init` writes the skeleton, and the
+shape is the same whichever template seeded it, so filling one in never means learning a second shape.
+
+| Part | What it holds |
+|---|---|
+| `# <title>` | The video's name, as a person reads it in a listing. |
+| `## What this is` | The prose the planner reads: one sentence per scene, in order. |
+| `## Audience` | Who it is for, and what they already know. Context, and it becomes no scene. |
+| `## Constraints` | What it has to include or avoid: length, brand, legal, footage that does not exist yet. Context, and it becomes no scene. |
+
+### What the planner reads
+
+`## What this is` is the one section that becomes scenes: one sentence of it is one scene, in the order
+it is written, so a paragraph of four sentences is four scenes and revising a scene is revising a
+sentence rather than a wall of narration. The other two sections are context a person wrote.
+
+Time is shared out from the project's `target_duration_seconds`: divided between the beats in
+proportion to their length, every scene getting at least a second, and the shares adding up to the
+target exactly rather than drifting past it.
+
+### What it refuses
+
+`plan` refuses three briefs rather than drafting something that looks like a plan: a brief still
+holding the skeleton `init` wrote, a brief with no `## What this is` section, and a brief whose beats
+are more than the target can hold at a second each. Each refusal names the change that would fix it,
+and `plan --overwrite` is the route back to a brief and a fresh draft.
 
 ## project.yaml
 
 Project-wide settings: what the project is, how it should look, and what a job may spend. Every
 scene and every command inherits these; a command-line flag wins for the one run, and the value that
-won is printed rather than assumed.
+won is printed rather than assumed. The same precedence reaches one layer down: an option a caller
+passes to a run wins over the field here, whole rather than field by field.
 
 ```yaml
 schema_version: 1
@@ -54,12 +96,27 @@ style:
 generation:
   profile: "low-memory"
   video_backend: "local"
+  local:
+    model:
+      name: "wan-2.1-1.3b"
+      file: "assets/models/wan2.1-1.3b.safetensors"
+    runtime:
+      command: "python"
+      args:
+        - "scripts/generate.py"
   max_parallel_jobs: 1
   unload_model_after_job: true
 
 review:
   require_approval_before_final_export: true
 ```
+
+`generation.local` is the pair a `local` run needs, stated once: `model.name` is the name an asset's
+record carries, `model.file` is the weights as a project path, `runtime.command` is the program that
+runs them - a name on `PATH`, or a path - and `runtime.args` the words it is handed, in that order.
+The first three are settings a layer may decide, so `status` reports them with the layer that won;
+`args` is a block sequence, because a flow list is outside the subset, and it is read as written. A
+project that names `mock` states none of it.
 
 ## Templates
 
@@ -150,6 +207,75 @@ captions:
   language: "en"
 ```
 
+## Job record
+
+`jobs/<job>.yaml` is the record of what a run did: one step per scene it was asked for, rewritten
+after each step, so a run that is interrupted picks up at the scene it stopped on instead of asking
+a model for one that is already on disk. The tool writes it and a person reads it - it is the
+evidence of a run, not a setting for one.
+
+```yaml
+schema_version: 1
+job: generate
+state: running
+steps:
+  - id: scene-01
+    state: done
+    backend: mock
+    model: mock-video-1
+    software: unspecified
+    path: assets/generated/scene-01.mp4
+    bytes: 48213
+    settings:
+      duration_seconds: 5
+      seed: 2205112432
+  - id: scene-02
+    state: pending
+```
+
+A record always has `schema_version`, the `job` it belongs to, its own `state` (see Job states) and
+its `steps`, in that order. Every step names its `id` and its `state` (see Step states); everything
+else a step may say is optional and takes no line at all when it has nothing to say, so the second
+step above is two lines. An absent value is therefore absent rather than `null`: a line reading
+`reason:` would be a reason nobody gave.
+
+- `backend`, `model` and `software` - what made the asset, recorded per step rather than per job,
+  because a run that was cut short may be resumed under something else.
+- `path` and `bytes` - the file the step wrote, project-relative, and how large it is.
+- `reason` - the backend's own words for a step that failed.
+- `settings` - the block the backend was handed, seed included. The seed is not typed in: it is the
+  job's name and the scene's id hashed together, so the same pair asks for the same asset on any
+  machine, and a new idea is a new job name rather than a number to remember.
+
+A job is named with a bare word, because the name is a file name: `generate` for a run of the whole
+project, and `take-2` for a second attempt that should not overwrite the first. A `done` step whose
+file is no longer on disk is work again - the record says what a run did, and the tree says what is
+left of it. A run that filled no step writes no record at all, which is what keeps `jobs/` absent in
+a project nobody has generated for.
+
+## Step states
+
+A record's step is in one of these and nothing else. It says what stands between the step and its
+asset, and it is what lets an interrupted run resume without a second question to a model.
+
+| State | What it says about the step |
+|---|---|
+| `pending` | Nothing has run for it: it was never started, or a stop left it alone. |
+| `done` | The asset was made, and the step names the file it went to. |
+| `failed` | The backend refused; `reason` carries its own words, and a resume retries the step. |
+
+## Job states
+
+A record's `state` is one of these and nothing else. It describes the run as a whole, where a step
+state describes the one step.
+
+| State | What it says about the run |
+|---|---|
+| `running` | The run opened the record and has not closed it: a resume picks it up where it stopped. |
+| `complete` | Every step in the job is `done`. |
+| `failed` | At least one step is `failed` and no stop was asked for; the rest are as the run left them. |
+| `cancelled` | A stop was asked for and the run stopped; the step it stopped on is `pending`. |
+
 ## Visual types
 
 A scene's `visual.type` is one of these and nothing else. The list is closed: a type that is not
@@ -165,6 +291,21 @@ than guessed at.
 | `title_card` | Type on a background, drawn at assembly time, with no media file behind it. |
 | `graphic` | A logo, a diagram or an overlay the user supplied, usually layered over another scene. |
 | `placeholder` | The deliberately empty scene: it renders its on-screen text and carries no media yet. |
+
+## Transition types
+
+A scene's `transition_in` is one of these and nothing else. The list is closed for the reason the
+visual types are: a transition it does not hold is one the renderer has no way to draw, so a cut that
+names one is refused rather than rendered as something else.
+
+| Transition | What it does |
+|---|---|
+| `cut` | The next scene starts where the last one ended: the transition every scene after the first joins with. |
+| `fade` | The next scene arrives over the fade length, and the two scenes overlap by it: the transition the first scene opens with, because there is nothing before it to cut from. |
+
+A film with a fade in it is therefore that much shorter than the cut's start times say, which is why
+`duration_seconds` in the delivery record reports what the film really is rather than what the
+schedule promised.
 
 ## Asset states
 
@@ -206,3 +347,251 @@ same six.
 The ratio is the shape a scene is composed for; `output.resolution` is the frame it is drawn in, and
 a render fits the largest even-pixel frame of that shape inside the resolution rather than cropping
 the picture into another one.
+
+## Backends
+
+`generation.video_backend` is one of these and nothing else. The list is closed for the reason the
+visual types are: either the selector knows how to build one of these, or it does not, and a name it
+never heard of would be a run with no object behind it. It is written in the order the module holds
+it, so the doc and the refusal name the same two.
+
+| Backend | What it makes |
+|---|---|
+| `local` | An asset from a model on this machine, run by the program that owns it, written under `assets/generated/`. |
+| `mock` | A placeholder of the same shape, made without a model, so a project can be shaped, assembled and exported before anything has been generated. |
+
+A project that names none is refused with the two there are, rather than handed a default: a
+`project.yaml` with no `generation.video_backend` is a value nobody stated, and a run that quietly
+picked one would be the same invention one layer down.
+
+A `local` run needs two things, and `project.yaml` states both: the weights at
+`generation.local.model.file`, a project path resolved against the directory the way every path
+here is, and the program that runs them at `generation.local.runtime.command`, a name on `PATH` or
+a path. An explicit option wins over the file, and the file over nothing: both halves are taken
+whole rather than field by field, so a caller who states one is never half-overruled by the file it
+was handed, and a project that states neither leaf is refused with the dotted fields it lacks. A
+machine that has the field and not the file, or the command and not the program, is `validate`'s
+question - it answers with the field to fix, `generation.local.model.file` for weights that are not
+there and `generation.local.runtime.command` for a command it cannot find.
+
+## Profiles
+
+`generation.profile` names a bundle of resource settings, not a guarantee about a machine: a profile
+is a promise made to the person running the tool, and what fits on the disk and the GPU in front of
+them is the backend's to say. An 8 GB target makes one GPU-heavy job at a time the default.
+
+### The profiles
+
+The list is closed for the reason the templates are: a profile the tool does not know is not a run it
+can schedule, so it is refused with the three there are rather than guessed at. `low-memory` is what
+a project that states none is read as, at the value `init` writes.
+
+| Profile | What it asks of the machine |
+|---|---|
+| `low-memory` | One GPU-heavy job at a time, the model unloaded when the run ends, one retry. |
+| `balanced` | One GPU-heavy job at a time, the model kept warm, two retries. |
+| `quality` | One GPU-heavy job at a time, the model kept warm, three retries. |
+
+### The settings
+
+Each name is a bundle of three settings, and the project wins over two of them:
+
+| Setting | `low-memory` | `balanced` | `quality` |
+|---|---|---|---|
+| `max_parallel_jobs` | 1 | 1 | 1 |
+| `attempts` | 2 | 3 | 4 |
+| `unload_model_after_job` | true | false | false |
+
+A `project.yaml` that states `max_parallel_jobs` or `unload_model_after_job` gets what it states, and
+one that states neither inherits the profile's. `attempts` is not a project setting: a retry is the
+run's promise about a failed step rather than a value a file carries, and a step that was cancelled is
+never retried - a person asking a job to stop gets a stopped job, not one with another attempt to go.
+
+### The lock file
+
+`jobs/gpu.lock` is how one GPU-heavy job at a time is kept between two processes: a file rather than a
+variable, because the command line and the page are separate processes, and a file outlives the one
+that made it. It holds one bare job name per line and no YAML: the lock is not project data - it is
+one process telling the next which job is in flight - so it holds nothing a person edits.
+
+A run takes the lock and writes its job name; it releases the lock when the run ends, leaving the
+other names where they were. A lock naming a job whose record in `jobs/<job>.yaml` is finished is
+stale rather than held, and staleness is read from the record a job left rather than from a timestamp:
+the caller is told which names have gone stale instead of the reader trusting the file. A release
+that finds no lock is not a failure, because a run that never took the machine owes nothing back.
+
+## Logs
+
+A run leaves `logs/<job>.log`: one line per thing that happened, in the order it happened. A `failed`
+scene's reason is in its log, and a resumed run writes after the run before it rather than over it.
+
+```text
+03  done  scene-01  assets/generated/scene-01.mp4
+```
+
+A line carries a number, an event, a subject and a detail, so the line above says a step made a file
+without a second file to join against.
+
+### The events
+
+| Event | What it says happened |
+|---|---|
+| `opened` | The run took the job and opened its log. |
+| `stepped` | The run began a step. |
+| `done` | A step finished, and the detail names what it left. |
+| `retried` | A step failed and was tried again, as far as the profile's `attempts` allow. |
+| `failed` | A step stopped with an error. |
+| `cancelled` | A stop was asked for, and the run stopped. |
+| `closed` | The run closed the job. |
+
+The list is closed for the reason the visual types are: a reader greps for these words, so an event a
+call site invented is a word no reader knows to look for.
+
+### What a line does not carry
+
+Nothing in a line is a timestamp: the same project run twice writes the same bytes, so a test can
+compare a log and two machines can diff one. The number is the order, and it says where one run ended
+and the next began, because a log is appended rather than rewritten - a job record is written whole
+because a resume reads the whole of it.
+
+A line with no subject, or with no detail, writes what it has rather than a `null` placeholder. A
+detail with no subject is a caller's bug and is refused, because the detail is about the subject.
+
+## Exports
+
+`export` renders a delivery into `exports/` and writes the record of what it made beside the film.
+The directory is created by the step that writes into it, for the reason `init` leaves it out of a
+new project: a directory nothing reads yet is a promise the tool cannot keep.
+
+### Formats
+
+`--format` is one of these and nothing else, and each value is the ratio that name fills. A format
+this table does not hold is refused with the ones it does, rather than rendered into a frame nothing
+was planned for.
+
+| Format | What it fills |
+|---|---|
+| `vertical` | `9:16`, the shape `init` writes and the one the product-ad template starts in. |
+| `landscape` | `16:9`, a guide or a walkthrough watched on a desktop. |
+| `square` | `1:1`, a feed post, with the least room for captions. |
+
+### The record
+
+`exports/<format>.yaml` keeps the settings the render actually used, in this order, with no line for
+anything the run did not state. It is read off the render rather than off the flags, so a record and
+the film beside it cannot disagree, and it carries no timestamp: exporting the same cut twice writes
+the same bytes.
+
+| Key | What it holds |
+|---|---|
+| `schema_version` | The version of the project format the record was written under. |
+| `format` | The name from the table above that the delivery was asked for. |
+| `aspect_ratio` | The ratio that name fills. |
+| `resolution` | The frame the render drew, as a width and a height. |
+| `fps` | The frame rate the film was drawn at. |
+| `renderer` | The command that drew it, not its whole argv. |
+| `software` | The name and version of this tool, read from `package.json` rather than passed in. |
+| `path` | Where the film sits, project-relative. |
+| `duration_seconds` | What the film really is rather than what the cut's start times promised: a fade overlaps two scenes and makes the film that much shorter. |
+| `scenes` | One line per scene, in the film's order, each with the `id` it had and the `duration_seconds` it drew. |
+
+A `captions` line joins the record only when a caption file was written, because an export with
+captions off and an export whose captions were empty are two different runs.
+
+A second export of the same cut writes over the first record rather than appending to it: the record
+is the run's, not a history of runs. A job record keeps its steps because a resume needs them; a
+delivery has nothing to resume.
+
+### The caption file
+
+`exports/<format>.srt` is written beside the film, and it is owed only when the project says
+`output.subtitles: true`, the cut turns captions on, and there is at least one cue. Those are three
+absences with three meanings, and none of them is a file written empty.
+
+## Preview and render
+
+One renderer is called twice: `preview` draws the whole cut at a size a person can scrub, and `export`
+draws a delivery. It reads no flag and no working directory of its own - the caller names the project
+directory and the program - which is why the command line and the page share it rather than each
+holding a pipeline of its own.
+
+### The preview
+
+`edit/preview.mp4` is where a preview lands, beside the cut it was made from, at `480` pixels on its
+long edge and encoded `veryfast` at `crf 30`. It is not a deliverable and writes no record: nothing in
+the project claims the file is one, and the next preview replaces it rather than accumulating beside
+it.
+
+### The program and its argv
+
+`ffmpeg` is the default program, looked up on `PATH` the way a person who installed it expects; a
+project may name another command, with its own leading arguments, for a build that lives elsewhere.
+
+The argv is built from the plan rather than from the flags: one input per scene - a colour for a drawn
+scene, a still looped for its length for an image - one input per audio track, a `-filter_complex`
+graph that fits every frame to the ratio and draws the fades and the overlays, `-map [v]`, and the
+output last. A film with no audio track is encoded `-an`; one with a track maps `[a]` at `aac` `192k`.
+The video is `libx264` in `yuv420p`, `+faststart`, closed at the length the plan reports with `-t`, so
+a music bed longer than the film cannot make a longer film. A delivery encodes `medium` at `crf 20`.
+
+A render that fails removes the output it started, so the file a person opens is always a film that
+finished. An export from an earlier run is left where it is, because comparing the next attempt
+against it is the point of exporting again.
+
+### The delivery record
+
+A finished export writes it, and it is stated once, under `## Exports`: the film, the record beside it
+and the caption file are one delivery, and this section is where the film is drawn rather than where
+its record is read.
+
+## The YAML subset
+
+The three files are YAML in a subset, and the subset is closed. A construct outside it is refused
+with the line that carried it, and never guessed at. That is not strictness for its own sake: a
+`generate` run flips a scene's `visual.status` inside a `storyboard.yaml` a person hand-edited, so
+the reader has to give that file back as it found it. `stringify(parse(text))` is the same text,
+down to the quoting the author chose, the blank lines between sections and any comment they left,
+because a file that came back reformatted is a whole-file diff in which nobody can see the one word
+that changed.
+
+The one exception is the line ending, and it is deliberate: `\r\n` is read as `\n`, so a tree
+checked out with `core.autocrlf` on Windows does not diff every line of every project file.
+
+### Read
+
+| Construct | Written as | What the reader keeps |
+|---|---|---|
+| `block mappings` | `key: value`, one space after the colon | The key order, and the column each key starts at. |
+| `block sequences` | `- value`; `- key: value` when the dash carries the item's first key | The item order, and whether the dash carried the key. |
+| `nested blocks` | a mapping or a sequence inside either one | Which of the two each level is, and the column it sits at. |
+| `plain scalars` | `unquoted text` | The characters as written: one that carries `: ` or ` #` has to be quoted, because the subset reads those as structure. |
+| `double-quoted scalars` | `"text"` | The quotes, and the escapes that read back as the same two characters: `\"`, `\\`, `\n`, `\t`, `\r`, `\0`. |
+| `single-quoted scalars` | `'text'`, with `''` for an apostrophe | The quotes, so a value that carries one comes back with one. |
+| `integers and decimals` | `42`, `-1`, `0.5` | The number as written; nothing else that looks numeric is coerced, and a leading zero is refused rather than trimmed. |
+| `booleans` | `true`, `false` | The boolean, in the lowercase the writer prints. |
+| `comments` | `# a line of its own` | The line, in the place and at the column the author put it. |
+| `blank lines` | an empty line | The line, wherever the author left one. |
+| `windows line endings` | `\r\n` | Read as `\n` and written back as `\n`, the exception below. |
+
+### Refused
+
+| Construct | Written as | Why it is refused |
+|---|---|---|
+| `tab indentation` | a tab where the indent goes | A tab is not a column, and the writer indents with spaces: a line it could not place is a line it would have to move. |
+| `trailing whitespace` | a line ending in a space | The writer does not print it, so the reader refuses rather than trims. |
+| `document markers` | `---`, `...` | One document per file, so a marker says nothing the file does not already say. |
+| `flow collections` | `{}`, `[]` | A block that also fits on one line is a second way to write the same thing, and two ways to write one thing are two ways to diff it. |
+| `block scalars` | `\|`, `>` | A value that spans lines has no line of its own in these files. |
+| `anchors, aliases and tags` | `&`, `*`, `!` | Every value is written where it is read, so an alias would be a reference a person has to follow. |
+| `reserved indicators` | `%`, `@`, `?`, and a backtick | Outside the subset: the refusal names the one it met rather than taking it as text. |
+| `duplicate keys` | one key twice in a block | The second would have to win, and the first is what the author wrote. |
+| `a key with no value` | a bare `key:` with no indented block under it | Absent is absent: a field with nothing to say takes no line, so a line with nothing after the colon is a value nobody stated. |
+| `null` | `null`, `~` | Nothing in these files is written as a null; a value that is not there is a key that is not there. |
+| `a comment after a value` | `key: value # note` | The value and the note would have to be told apart on the way out, and only the author knows where the value ended. |
+| `two spaces after a colon` | `key:  value` | The one space is the shape the writer prints, so a second would be a difference it had to erase. |
+| `an unterminated or unknown-escaped quote` | `"text`, `"a\q"` | The reader will not guess where a string ends, or what an escape was meant to be. |
+| `a scalar the writer would print differently` | `"b\/c"`, and anything else the writer would not repeat exactly | Refusing is what keeps the round trip honest: better to name the line than to hand back a file that changed. |
+
+The two lists above are the reader's own, in its order, and the refusal a person meets names a
+construct the way this page names it. That is what the lists are for - the reader's error is the
+sentence the table promised, so a construct can only be added by adding the row that explains it.

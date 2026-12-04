@@ -2,10 +2,10 @@
 // produced each asset - so a run that is interrupted resumes at the step it stopped on instead of
 // asking the model for a scene it already filled.
 //
-// `docs/formats.md` lists `jobs/` among the directories a project grows and works no example of the
-// record yet, and `src/init.js` leaves the directory to the step that writes into it, which is this
-// one. The shape lives here until a doc step gives it a section to answer to - the same debt
-// `ASPECT_RATIOS` in `src/project.js` records.
+// `docs/formats.md`'s `## Job record` works the file this module writes - the four keys, the keys a
+// step may add, and the states those steps may be in - and `test/formats.test.js` reads `writeJob`'s
+// output against it, so the shape is the doc's and this module answers to it. `src/init.js` still
+// leaves `jobs/` to the step that writes into it, which is this one.
 //
 // Five decisions hold the module together:
 //

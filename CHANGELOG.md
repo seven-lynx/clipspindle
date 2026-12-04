@@ -16,7 +16,224 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Say what the project is, and licence it as AGPL-3.0 — `README.md` stops
+- **pending** · 2026-12-04 · Document the brief the planner reads — `docs/formats.md` grows
+  `## The brief` ahead of `## project.yaml`, because it is the first file a person writes: the
+  four parts `init` writes, `## What this is` as the one section that becomes scenes, how one
+  sentence of it is one scene, how `target_duration_seconds` is shared out, and the three briefs
+  `plan` refuses.
+  `test/formats.test.js` holds the section to `BRIEF_FILE` and `BRIEF_SECTION`, and `PAID` gains
+  `src/planner.js`, so a header that goes back to calling the brief undocumented fails the suite.
+  `src/planner.js` names the section instead. Prose and doc only: no behaviour changes.
+  Proved by `test/formats.test.js`.
+
+- **5141c1b** · 2026-12-04 · Document the preview path and what a render call looks like —
+  `docs/formats.md` grows `## Preview and render` in three subsections: the preview at
+  `edit/preview.mp4`, drawn 480 pixels on its long edge at `veryfast` / `crf 30` and writing no
+  record; the program and the argv `renderArgv` builds from the plan rather than from the flags; and
+  the delivery record, named where it is stated rather than printed a second time.
+  `test/formats.test.js` holds the section to `PREVIEW_FILE`, `PREVIEW_LONG_EDGE`, both qualities
+  and `DEFAULT_RENDERER`, and fails if the record's key table appears outside `## Exports`.
+  `src/render.js` stops calling the three a debt. Prose and doc only: no behaviour changes.
+  Proved by `test/formats.test.js`.
+
+- **d00a618** · 2026-12-04 · Document the line a log is made of — `docs/formats.md` grows `## Logs`,
+  working one line of `logs/<job>.log` and stating the closed `LOG_EVENTS` list, that nothing in a
+  line is a timestamp, that a log is appended rather than rewritten, and that an absent subject or
+  detail stops a line rather than padding it. `test/formats.test.js` holds the event table against
+  `LOG_EVENTS` and splits the worked line into its four fields, so a line naming an event the module
+  never heard of fails. `src/logs.js` stops calling the shape a debt. Prose and doc only: no
+  behaviour changes. Proved by `test/formats.test.js`.
+
+- **65097f4** · 2026-12-04 · Document the profiles and the lock a run takes —
+  `docs/formats.md` grows `## Profiles` in three subsections: the closed catalog of resource
+  profiles in `PROFILE_NAMES` order, the three settings each name is a bundle of with a value per
+  profile, and `jobs/gpu.lock` - one job name per line, stale by a finished record rather than by
+  a clock. It says which settings a project overrides, that `attempts` is not one of them, and that
+  a cancelled step is never retried. `test/formats.test.js` gains `tableRows` and holds the catalog
+  against `PROFILE_NAMES`, each profile's bundle against `RESOURCE_PROFILES`, and the lock against
+  `SLOT_FILE`. `src/profiles.js` stops calling the catalog and the lock a debt. Prose and doc only:
+  no behaviour changes. Proved by `test/formats.test.js`.
+
+- **7fd857a** · 2026-12-04 · Document the delivery record and the caption beside it —
+  `docs/formats.md` grows `## Exports` in three subsections: the formats `--format` may name, in
+  `EXPORT_FORMATS` order with the ratio each fills; the record `exports/<format>.yaml` keeps, its
+  ten keys in `recordOf`'s order and no line for what the run did not state; and the caption file
+  `exports/<format>.srt`, owed on three absences rather than written empty.
+  `test/formats.test.js` holds the formats against `Object.keys(EXPORT_FORMATS)` and the record's
+  keys against `recordOf`, read out of `src/export.js` as bytes the way the `PAID` table is, so a
+  key added, dropped or reordered in either place fails. `src/export.js` stops calling both a debt.
+  Doc and prose only: no behaviour changes. Proved by `test/formats.test.js`.
+
+- **bfaf50d** · 2026-12-04 · Document the transitions a cut may name — `docs/formats.md` grows
+  `## Transition types`, beside `## Visual types`: the closed list `TRANSITIONS` holds, in its
+  order, with `cut` as the one every scene after the first joins with and `fade` as the one the
+  first opens with out of nothing, and the note that a fade overlaps two scenes so
+  `duration_seconds` reports the film rather than the schedule. `test/formats.test.js` holds the
+  section's table against `TRANSITIONS` through `tableCells`, so a name one copy has and the other
+  never heard of fails in either direction. `src/assemble.js` stops calling the list a debt the doc
+  records nowhere, and `src/overlays.js` and `src/brand.js` stop citing it as the precedent for a
+  debt of their own - theirs are still open. Prose and doc only: no behaviour changes. Proved by
+  `test/formats.test.js`.
+
+- **ff52e74** · 2026-12-04 · Keep only the debts that are debts — the three headers that cited a
+  paid debt as the precedent for one still owed now name the section each waits for instead.
+  `src/profiles.js` drops `JOB_DIRECTORY` and waits for `## Profiles`: the three names, the
+  settings each one is a bundle of, and the lock file a run leaves in `jobs/`. `src/render.js`
+  waits for `## Preview and render`: the preview path, the program a render calls and the argv
+  it builds, and the delivery record a finished export writes. `src/export.js` waits for
+  `## Exports`: the record beside the file, and the caption file whose absence is stated rather
+  than filled in. `src/overlays.js` and `src/brand.js` keep their pointer to `TRANSITIONS`,
+  because that debt is still open. `test/formats.test.js` grows `PAID` by the three entries and
+  gives the column its truer name - the section its header answers to, paid or still owed - so
+  a retired citation fails the suite. Comment text only: no behaviour changes. Proved by
+  `test/formats.test.js` and `test/package.test.js`.
+
+
+- **5f81f97** · 2026-12-04 · Say what the doc states — five headers stopped calling a debt the doc
+  has paid, and kept the ones that are still debts. `src/project.js` no longer says
+  `docs/formats.md` "names no list" of aspect ratios: `## Aspect ratios` carries the same six in the
+  order `ASPECT_RATIOS` holds them, and `test/formats.test.js` holds the two copies against each
+  other. `src/jobs.js` no longer says the doc "works no example of the record" - `## Job record`
+  works `jobs/<job>.yaml`, which the same suite reads in the shape `writeJob` writes.
+  `src/backends/local.js` no longer says `project.yaml` has no field for a model or a runtime:
+  `generation.local.model` and `generation.local.runtime` are fields, given a section by
+  `## Backends` and read by `src/backends/select.js`. `src/logs.js` keeps what is still true - no
+  section prints a line of `logs/<job>.log` - and stops citing `JOB_DIRECTORY` in `src/jobs.js` as
+  the model of an unpaid debt. `src/assemble.js` keeps `TRANSITIONS`' own debt and names the section
+  it waits for, `## Transition types`, instead of pointing at the YAML subset header, which records
+  no debt any more. `test/formats.test.js` grows the case that reads the five modules as bytes: the
+  retired wording fails the suite, so a later session cannot re-introduce the claim the rest of the
+  file disproves. Proved by `test/formats.test.js`.
+
+- **98750e1** · 2026-12-04 · Say where the pair comes from — the doc half of the slice, and the
+  half a reader trusts: `docs/formats.md`'s `## Backends` stops calling the pair a `local` run
+  needs debt, and says where it comes from instead. `generation.local.model.file` is a project
+  path resolved against the directory, `generation.local.runtime.command` a name on `PATH` or a
+  path; an explicit option wins over the file and the file over nothing, both halves taken whole,
+  so a caller who states one is never half-overruled by the file it was handed; and a machine that
+  has the field and not the file, or the command and not the program, is `validate`'s question,
+  answered with the field to fix. The sentence that a project moved to another machine is "asked
+  for them again" goes with the debt paragraph, because it is not asked again: it is asked to fix
+  one field. `## project.yaml` gains the same precedence in a clause, and `README.md`'s first
+  Status gap becomes what is still true - a `local` run needs weights and a program, both stated
+  in the project, and a project that states neither is refused with the leaf it lacks.
+  `test/formats.test.js` holds the section against the two dotted fields
+  `src/backends/select.js` reads and refuses by, so the doc cannot drop one while the code keeps
+  reading it. Proved by `test/formats.test.js` and `test/package.test.js`.
+- **6f2eb3a** · 2026-12-04 · Stamp the validate entry, and record the proof the run makes —
+  `CHANGELOG.md` gains the entry for the commit that proved `generate` fills a scene from the pair
+  `project.yaml` states, and fills in the hash the turn before it had to leave open - `b8f21c9`,
+  whose subject that entry already repeated. One hash still reads `pending`, because a hash cannot
+  be written before the commit that answers to it exists, and that commit is this one. Proved by
+  `test/changelog.test.js`.
+- **6440f7e** · 2026-12-04 · Fill a scene from a program — the proof the slice exists for, and the
+  one a staged backend cannot stand in for: `generate` fills a scene from a program with nothing
+  but `project.yaml` saying which. `test/generate.test.js` builds a project the tool made, names
+  `generation.local` inside it - a model file of a few bytes, and `process.execPath` running a
+  stub the test writes at `scripts/stub.mjs` - and calls the two functions the command line calls,
+  `backendFor` and `runJob`, handing them no model and no program of their own. Both scenes end
+  `ready` at `assets/generated/`, the record's steps name `backend: local` with the project's own
+  `wan-2.1-1.3b`, and the bytes the program wrote carry that name too, so the fixture shows the
+  pair travelling from the file to the program rather than being asserted at the seam it passes.
+  The second test is the other half of the same promise: a stub that writes one line to stderr and
+  exits 3 leaves the scene `failed` with the last line the program said as the reason, no asset
+  and no partial file, which is a refusal a person can act on rather than a number nobody can. The
+  stub is `.mjs` because a project with no `package.json` reads `.js` as CommonJS, and the runtime
+  is the installed Node rather than a script with a shebang, so one fixture runs on Windows and on
+  Linux with no shell. Proved by `test/generate.test.js`.
+
+- **b8f21c9** · 2026-12-04 · Report what this machine is missing — `validate` asks the other
+  question a run would stop on: whether this machine can run what the project states. A `local`
+  project is reported with `generation-model-missing` when `generation.local.model.file` names a
+  path that is not a file, and `generation-runtime-unknown` when
+  `generation.local.runtime.command` is a command no directory on `PATH` holds - both told the way
+  the media findings are told, with the path as the project spells it, and both silent for a `mock`
+  project and for a `local` project that states no block at all, because a placeholder asks no
+  machine for anything and `backendFor` is where that refusal belongs. `src/backends/local.js`
+  exports the one lookup that answers it, `findCommand` with `isFile` beside it, rather than
+  letting `src/validate.js` walk `PATH` a second time and answer differently the first time either
+  one learned about a platform; that walk now takes the directory it answers against, so a command
+  carrying a separator resolves against the project - the `cwd` the program is really started in -
+  and the presence check and the run cannot disagree about a command written as
+  `scripts/generate.py`. `validate` also gains `--json`, the report the engine already hands back
+  as data and the one reporting verb that did not print it; the usage block names it, and the two
+  tests that had asserted the refusal now prove the flag is per verb instead. Proved by
+  `test/validate.test.js` and `test/local-backend.test.js`.
+
+- **4d3f5e0** · 2026-12-03 · Read the pair from the project the selector is handed —
+  `backendFor` no longer needs its caller to name the model and the program: with
+  `{ model, runtime }` omitted it reads `generation.local`, resolving `model.file` against the
+  project directory - relative when it carries no root, as written when it does, the ruling
+  `src/project.js` applies to media already - and handing `runtime.command` on as written, because
+  a name on `PATH` is the backend's question to walk, not this module's. An explicit option still
+  wins, whole rather than field by field, so a caller is never half-overruled by the file it was
+  handed. A project that names `local` and states neither leaf, with no option to stand in for it,
+  is refused with the dotted fields it lacks - both in one sentence, the way `validateProject`
+  reports its findings - instead of reaching a backend that could only say
+  `no model file was named`, a sentence a person cannot act on.
+  `src/backends/select.js` carries it, header to branch; `test/gui.test.js` follows the refusal one
+  layer up, where the page shows the engine's words about the field rather than the machine's about
+  a missing file. Proved by `test/backend-select.test.js` and `test/gui.test.js`.
+
+- **36e5ed0** · 2026-12-03 · Name the model and the program a local run needs — `project.yaml` gains
+  `generation.local`, the pair a `local` run needs, stated once: `model.name`, `model.file` as a
+  project path, `runtime.command` as a name on `PATH` or a path, and `runtime.args`. Three of the
+  leaves are settings, so `SETTING_PATHS` grows by them in the doc's order and `status` reports each
+  with the layer that won; `args` is a block sequence and stays out of the settings table, because
+  a list is not a leaf a layer decides, and a flow list is a construct the reader refuses: the
+  worked example writes it one word to a line rather than `[...]`. `validateProject` gains the shape
+  check as findings rather than a throw - `generation-local-invalid`, with the dotted `field` at
+  fault, once per key, and `args` when it is not a list of words - so a project a person can repair
+  is reported and the block still loads. No caller changes: the seam `backendFor` already has is
+  what a later step fills from this block. Proved by `test/project.test.js` and
+  `test/status.test.js`.
+
+- **992bfad** · 2026-12-03 · Document the YAML subset the reader accepts — `docs/formats.md` gains
+  `## The YAML subset` and the two tables under it: `### Read`, the eleven constructs the reader
+  keeps and what it has to keep about each one (key order, the column a comment sits at, the escapes
+  that read back as the same characters), and `### Refused`, the fourteen it turns down with the
+  reason told in the round trip's terms - a construct the writer would not print back character for
+  character is one the reader names instead of normalising, so `"b\/c"` is refused and the line
+  ending is the one deliberate exception. `src/yaml.js` stops keeping the two lists in a header
+  comment and exports them as `READ_CONSTRUCTS` and `REFUSED_CONSTRUCTS`, frozen, which is what the
+  doc has to be checked against. `test/formats.test.js` imports both and holds each table against
+  its array in order, so a construct added to one side and not the other fails the suite, with the
+  `subsection` helper that reads one `### ` half of a `## ` section, and a closure test for the pair
+  (frozen, no repeats, no name in both) - the parity the visual types and the asset states already
+  have. Proved by `test/formats.test.js` and `test/yaml.test.js`.
+
+- **8f9456f** · 2026-12-03 · Document the backends a project may name — `docs/formats.md` gains
+  `## Backends`: the closed list behind `generation.video_backend`, `local` and `mock`, in the
+  module's order and for the reason the visual types are closed, with a row each for an asset a
+  model on this machine makes and for a placeholder made without one, a paragraph saying a project
+  that names none is refused with the two there are rather than handed a default, and the debt
+  stated as debt - a `local` run needs a model file and the program that runs it, no field in
+  `project.yaml` carries either, so they are the caller's to hand over and a machine without them is
+  refused with what is missing rather than with a stack trace. `test/formats.test.js` imports
+  `BACKEND_NAMES` from `src/backends/select.js` and holds the doc's table against it, the parity the
+  visual types, the asset states and the aspect ratios already have, plus the two claims a table
+  cannot carry - the setting the list closes, and that neither half of a `local` run has a project
+  field. Proved by `test/formats.test.js` and `test/backend-select.test.js`.
+
+- **6b768b4** · 2026-12-03 · Document the job record a run writes — `docs/formats.md` gains `## Job
+  record`, `## Step states` and `## Job states`: the `jobs/<job>.yaml` a run rewrites after each
+  step so an interrupted run resumes at the scene it stopped on, worked as a record with its four
+  always-present keys (`schema_version`, `job`, `state`, `steps`) and the seven a step may add and
+  takes no line for when it has nothing to say (`backend`, `model`, `software`, `path`, `bytes`,
+  `reason`, `settings`) - so an absent value is absent rather than a `null` a reader would take as a
+  choice. The section says the seed is the job's name hashed with the scene's id, that a `done` step
+  whose file went is work again, that a run which filled no step writes no record, and where `jobs/`
+  sits among the directories the tool fills; the lede now tells the three files a person edits from
+  what the tool leaves, which the README already promised and the doc had not said. Both state lists
+  are closed tables in the module's order. `test/formats.test.js` reads the record with `parse` and
+  `toValue` and holds it against `src/jobs.js` - the four keys in `writeJob`'s order, every further
+  key on a step against the list `stepEntry` writes, and each state against the list that holds it -
+  so a key or a state added to one side and not the other fails the suite, the parity the visual
+  types and the asset states already have. The record is the doc's fourth worked example, so
+  `test/yaml.test.js` counts four and round-trips it with the three project files. Proved by
+  `test/formats.test.js` and `test/yaml.test.js`.
+
+- **6bf63b6** · 2026-12-03 · Say what the project is, and licence it as AGPL-3.0 — `README.md` stops
   being a five-line note and becomes the page a stranger reads first: what the product is, what a
   project is on disk, the requirements, a quickstart that was run before it was written (a template
   project renders a thirty-second `edit/preview.mp4` with no model and no media), the eleven verbs,

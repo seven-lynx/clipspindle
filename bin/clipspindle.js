@@ -78,8 +78,8 @@ Options:
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
-  --json              plan, status, generate, job, assemble, timeline, preview, export: print the
-                      report as data rather than as text.
+  --json              plan, validate, status, generate, job, assemble, timeline, preview,
+                      export: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -306,7 +306,7 @@ const COMMANDS = {
   validate: {
     summary: 'Report what stands between a project and a run.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, [], 'validate');
+      const { flags, positionals } = parseFlags(argv, [], 'validate', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -315,10 +315,18 @@ const COMMANDS = {
         throw new UsageError('validate takes at most one directory: the project to check');
       }
 
-      // The report is data, so the two lines below are the whole of the presentation: one message per
-      // finding, in the order `validateProject` fixed, and the sentence that closes it. A clean
-      // project prints only that sentence, which is what one line means here.
+      // The report is data, so the lines below are the whole of the presentation: one message per
+      // finding, in the order `validateProject` fixed and this module extended, and the sentence
+      // that closes it. A clean project prints only that sentence, which is what one line means
+      // here. `--json` prints the object itself, codes and all, which is what a script reads when it
+      // wants to know which finding it is rather than read a sentence about it - and the exit code
+      // is the verdict either way.
       const report = validate(positionals[0] ?? process.cwd());
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
+        return report.ok ? 0 : 1;
+      }
 
       process.stdout.write(
         [...report.findings.map((finding) => finding.message), `${report.name}: ${report.summary}`, ''].join('\n'),
