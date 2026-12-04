@@ -16,7 +16,22 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-04 · Stamp the validate entry, and record the proof the run makes —
+- **pending** · 2026-12-04 · Say where the pair comes from — the doc half of the slice, and the
+  half a reader trusts: `docs/formats.md`'s `## Backends` stops calling the pair a `local` run
+  needs debt, and says where it comes from instead. `generation.local.model.file` is a project
+  path resolved against the directory, `generation.local.runtime.command` a name on `PATH` or a
+  path; an explicit option wins over the file and the file over nothing, both halves taken whole,
+  so a caller who states one is never half-overruled by the file it was handed; and a machine that
+  has the field and not the file, or the command and not the program, is `validate`'s question,
+  answered with the field to fix. The sentence that a project moved to another machine is "asked
+  for them again" goes with the debt paragraph, because it is not asked again: it is asked to fix
+  one field. `## project.yaml` gains the same precedence in a clause, and `README.md`'s first
+  Status gap becomes what is still true - a `local` run needs weights and a program, both stated
+  in the project, and a project that states neither is refused with the leaf it lacks.
+  `test/formats.test.js` holds the section against the two dotted fields
+  `src/backends/select.js` reads and refuses by, so the doc cannot drop one while the code keeps
+  reading it. Proved by `test/formats.test.js` and `test/package.test.js`.
+- **6f2eb3a** · 2026-12-04 · Stamp the validate entry, and record the proof the run makes —
   `CHANGELOG.md` gains the entry for the commit that proved `generate` fills a scene from the pair
   `project.yaml` states, and fills in the hash the turn before it had to leave open - `b8f21c9`,
   whose subject that entry already repeated. One hash still reads `pending`, because a hash cannot

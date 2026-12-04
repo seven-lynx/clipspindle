@@ -42,7 +42,8 @@ Schema version: `1`
 
 Project-wide settings: what the project is, how it should look, and what a job may spend. Every
 scene and every command inherits these; a command-line flag wins for the one run, and the value that
-won is printed rather than assumed.
+won is printed rather than assumed. The same precedence reaches one layer down: an option a caller
+passes to a run wins over the field here, whole rather than field by field.
 
 ```yaml
 schema_version: 1
@@ -318,11 +319,15 @@ A project that names none is refused with the two there are, rather than handed 
 `project.yaml` with no `generation.video_backend` is a value nobody stated, and a run that quietly
 picked one would be the same invention one layer down.
 
-A `local` run needs two things no field in `project.yaml` names: a model file, and the program that
-runs it. They are the caller's to hand over, and a project that names the backend without a caller
-naming those is refused with what is missing rather than with a stack trace. That is debt, not
-design: the pair is an argument at the seam because no project field carries it, so a project moved
-to another machine is asked for them again.
+A `local` run needs two things, and `project.yaml` states both: the weights at
+`generation.local.model.file`, a project path resolved against the directory the way every path
+here is, and the program that runs them at `generation.local.runtime.command`, a name on `PATH` or
+a path. An explicit option wins over the file, and the file over nothing: both halves are taken
+whole rather than field by field, so a caller who states one is never half-overruled by the file it
+was handed, and a project that states neither leaf is refused with the dotted fields it lacks. A
+machine that has the field and not the file, or the command and not the program, is `validate`'s
+question - it answers with the field to fix, `generation.local.model.file` for weights that are not
+there and `generation.local.runtime.command` for a command it cannot find.
 
 ## The YAML subset
 

@@ -118,9 +118,10 @@ Early, and specific about it: nothing is released, `package.json` stays at `0.0.
 release, and two gaps are worth knowing before you start.
 
 - `generate` runs the backend `project.yaml` names. `mock` writes a deterministic placeholder per
-  scene, which proves the pipeline without a GPU; `local` runs a program on this machine, and no
-  project field names that program or its weights yet - so a `local` run from the command line
-  reports what the machine is missing instead of guessing at it.
+  scene, which proves the pipeline without a GPU; `local` runs a program on this machine, and it
+  needs two things the project states: the weights at `generation.local.model.file`, and the program
+  at `generation.local.runtime.command`. A project that states neither is refused with the leaf it
+  lacks, and `validate` names the file or the program this machine does not have.
 - `preview` and `export` need playable media: imported footage, a finished local generation, or a
   drawn title card. A `mock` asset is a placeholder ffmpeg refuses - it proves the orchestration,
   not the picture.

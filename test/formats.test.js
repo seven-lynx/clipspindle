@@ -99,17 +99,34 @@ test('the doc and the module name the same backends', () => {
   assert.deepEqual(tableNames(section('Backends')), [...BACKEND_NAMES]);
 });
 
-test('the doc says a local run needs a model and a program no project field names', () => {
-  // Read as prose rather than as lines: the claim is what is pinned, and a reflow is not a change.
+// The claim is no longer "the caller carries it" but "here is where it is stated". Read as prose
+// rather than as lines - the claim is what is pinned, and a reflow is not a change - and held
+// against `src/backends/select.js`, the module that reads the two leaves and refuses by their
+// dotted names, so neither half can drop one alone.
+test('the doc says where a local run finds its model and its program', () => {
   const text = section('Backends').replace(/\s+/g, ' ');
+  const selector = read('src/backends/select.js');
 
   assert.match(text, /`generation\.video_backend`/, 'the section names the setting it closes');
+
+  for (const field of ['generation.local.model.file', 'generation.local.runtime.command']) {
+    assert.ok(selector.includes(field), `src/backends/select.js reads ${field} off the project`);
+    assert.ok(text.includes(`\`${field}\``), `docs/formats.md names ${field}`);
+  }
+
   assert.match(
     text,
-    /no field in `project\.yaml` names: a model file, and the program that runs it/,
-    'both are the caller\'s, and the doc says so as debt rather than implying a field carries them',
+    /a project path resolved against the directory/,
+    'the weights are a project path',
   );
-  assert.match(text, /refused with what is missing/, 'a machine without them is a refusal, not a throw');
+  assert.match(text, /a name on `PATH` or a path/, 'the program may be a name or a path');
+  assert.match(
+    text,
+    /An explicit option wins over the file, and the file over nothing/,
+    'the precedence is stated, and it is the one `localPair` keeps',
+  );
+  assert.match(text, /is `validate`'s question/, 'a machine without them is reported, not thrown');
+  assert.doesNotMatch(text, /debt/, 'the pair is no longer debt the caller carries');
 });
 
 // The record's two lists are parity here and closure in `test/jobs.test.js`, which already holds them
