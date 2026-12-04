@@ -2,20 +2,51 @@
 // The command line: one thin adapter over `src/`, and nothing else.
 //
 // Every verb reads and writes its project through the engine - `init` maps its flags onto
-// `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status` - so
-// this file stays short on purpose. The engine is the product, a future GUI is a second caller of it,
-// and neither one is a second pipeline.
+// `initProject`, `plan` onto `planProject`, `validate` onto `validate`, `status` onto `status`,
+// `generate` onto `backendFor` and `runJob`, `job` onto `readJob` and `readLog`, `cancel` onto
+// `requestCancel`, `assemble` onto `assembleProject`, `timeline` onto `timelineOf` and
+// `writeTimeline`, `preview` onto `previewProject`, `export` onto `exportProject` - so this file
+// stays short on purpose. The engine is the product, `gui/` is a second caller of it, and neither
+// one is a second pipeline.
+//
+// The verb table is the interface's twin. `gui/server.js` answers the same actions over HTTP -
+// project, job, run, cancel, timeline read and write, preview - and each row here reaches the
+// function that route reaches, with the same argument. That is what lets a script drive a whole
+// project on a machine the interface was never opened on: init, plan, validate, generate, assemble,
+// timeline, preview, export.
 //
 // Exit codes: 0 the verb did its work, 1 it refused for a reason a person can fix (a target that
 // already holds files, a template that is not there, a directory that is not a project, a project
-// with faults in it), 2 the command line itself did not make sense. The three are kept apart
-// because a script has to tell "the project says no" from "you typed it wrong".
+// with faults in it, a job that cannot run, an edit the cut cannot honour, a render that failed), 2
+// the command line itself did not make sense. The three are kept apart because a script has to tell
+// "it did it" from "the project says no" from "you typed it wrong".
+//
+// `main` is async because three verbs are: `generate` awaits a job, and `preview` and `export` await
+// a render. Nothing else about the adapter changes - the engine still reads no `process.argv`.
 
+import { AssembleError, assembleProject } from '../src/assemble.js';
+import { BackendError } from '../src/backends/index.js';
+import { backendFor } from '../src/backends/select.js';
+import {
+  DEFAULT_FORMAT,
+  EXPORT_FORMATS,
+  EXPORTS_DIRECTORY,
+  ExportError,
+  exportProject,
+  previewProject,
+} from '../src/export.js';
+import { GenerationError } from '../src/generate.js';
 import { InitError, initProject } from '../src/init.js';
+import { DEFAULT_JOB, JOB_ID, JobError, readJob, runJob } from '../src/jobs.js';
+import { requestCancel } from '../src/jobs/cancel.js';
+import { LogError, readLog, renderLog } from '../src/logs.js';
 import { PlanError, planProject } from '../src/planner.js';
-import { ProjectError } from '../src/project.js';
+import { ProfileError } from '../src/profiles.js';
+import { ProjectError, readProject } from '../src/project.js';
+import { DEFAULT_RENDERER, RenderError } from '../src/render.js';
 import { render, status } from '../src/status.js';
 import { TEMPLATES } from '../src/templates/index.js';
+import { TimelineError, timelineOf, writeTimeline } from '../src/timeline.js';
 import { validate } from '../src/validate.js';
 
 /** The command line was wrong: nothing was attempted, so nothing was refused. */
@@ -26,14 +57,29 @@ const USAGE = `Usage: clipspindle <command> [options]
 Commands:
   init <name>         Create a project: project.yaml, brief.md, the media directories, and a
                       template's storyboard.yaml.
-  plan [dir]          Draft storyboard.yaml from the brief in brief.md. Defaults to this directory.
-  validate [dir]      Report what stands between a project and a run. Defaults to this directory.
+  plan [dir]          Draft storyboard.yaml from the brief in brief.md.
+  validate [dir]      Report what stands between a project and a run.
   status [dir]        Name the project, the setting that won in each layer, and each scene's asset.
+  generate [dir]      Fill the scenes a job still owes, recording what produced each asset.
+  job [dir]           Read a job's record and log: its state, its steps and what it tried.
+  cancel [dir]        Ask a running job to stop at its next step.
+  assemble [dir]      Build edit/rough-cut.yaml from the scenes that have an asset.
+  timeline [dir]      Read the cut in film order, or rewrite it with --scenes.
+  preview [dir]       Render the cut at preview size, to edit/preview.mp4.
+  export [dir]        Render a delivery version of the cut, into exports/.
+
+Every verb that takes [dir] reads the project in this directory when it is left out.
 
 Options:
   --template <name>   init: start from a template rather than a blank project. Templates: ${Object.keys(TEMPLATES).join(', ')}
   --overwrite         plan: replace a storyboard that is already there.
-  --json              status, plan: print the report as data rather than as text.
+  --job <name>        generate, job, cancel: the run to fill, read or stop. Default: ${DEFAULT_JOB}.
+  --scenes <list>     timeline: write the cut - the ids in the order the film plays them, each with
+                      an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
+  --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
+  --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
+  --json              plan, status, generate, job, assemble, timeline, preview, export: print the
+                      report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -92,6 +138,93 @@ function parseFlags(argv, takes, verb, booleans = []) {
   }
 
   return { flags, positionals };
+}
+
+/** A value as a message shows it: a string quoted, anything else as itself. */
+function show(value) {
+  return typeof value === 'string' ? JSON.stringify(value) : String(value);
+}
+
+/** Seconds as a person reads them: milliseconds at most, the way `gui/app.js` prints them. */
+function seconds(value) {
+  return `${Math.round(value * 1000) / 1000}s`;
+}
+
+/** One line from the parts that are there, at the two spaces `src/logs.js` writes its own with. */
+function line(...parts) {
+  return parts
+    .filter((part) => part !== null && part !== undefined && part !== '')
+    .map(String)
+    .join('  ');
+}
+
+/**
+ * The job a verb was asked for: the name a flag states, or the one a run files itself under.
+ *
+ * Checked here rather than left to `src/jobs.js`, because a name typed at a prompt is the command
+ * line's mistake: the engine answers a name that is not a file name with a `TypeError`, which is how
+ * it tells a developer's bug from a project's refusal, and a stack trace is not what a person who
+ * mistyped `--job` needs. The pattern is imported from the engine so there is one copy of the rule.
+ */
+function jobName(flags) {
+  const job = flags.job ?? DEFAULT_JOB;
+  if (!JOB_ID.test(job)) {
+    throw new UsageError(`--job names the record's file - a bare word such as "generate", not ${show(job)}`);
+  }
+  return job;
+}
+
+/**
+ * `--scenes` as the list `writeTimeline` takes: ids in film order, each with an optional start.
+ *
+ * The order of the list is the order of the film, so one flag carries the whole edit; `@4.5` says
+ * where a scene begins and an entry without one keeps the time the file already states. A list that
+ * does not parse is the command line's mistake rather than the project's, so it is a `UsageError` -
+ * the same split `parseFlags` draws for a flag the verb does not take.
+ */
+function scenesFrom(list) {
+  return list.split(',').map((entry) => {
+    const [id, start, ...rest] = entry.split('@');
+
+    if (id.trim() === '' || rest.length > 0) {
+      throw new UsageError(`--scenes: ${show(entry)} is not "scene-id" or "scene-id@seconds"`);
+    }
+
+    if (start === undefined) return { id: id.trim() };
+
+    const at = Number(start);
+    if (start.trim() === '' || !Number.isFinite(at) || at < 0) {
+      throw new UsageError(`--scenes: ${show(entry)} states no start a film can begin at`);
+    }
+
+    return { id: id.trim(), start_seconds: at };
+  });
+}
+
+/**
+ * The cut as a person reads it: the file, how long it runs, and a row per scene in film order.
+ *
+ * The read and the write print the same rows - a written timeline is a read one with a "written"
+ * line in front - so the two cannot describe the same file two ways. An entry the file holds and
+ * this page cannot draw is printed with the reason `src/timeline.js` gave, and the storyboard's
+ * scenes the cut does not hold are named last, because those are the ones a re-assemble would place.
+ */
+function timelineRows(timeline) {
+  const count = timeline.scenes.length === 1 ? 'scene' : 'scenes';
+
+  return [
+    timeline.scenes.length === 0
+      ? `${timeline.relative}: no scene yet - assemble the project first`
+      : `${timeline.relative}: ${timeline.scenes.length} ${count}, ${seconds(timeline.duration_seconds)}`,
+    ...timeline.scenes.map(
+      (scene, index) =>
+        `  ${line(String(index + 1), scene.id, seconds(scene.start_seconds), seconds(scene.duration_seconds), scene.transition_in, scene.type)}`,
+    ),
+    ...timeline.skipped.map((scene) => `  ${line(scene.id, scene.reason)}`),
+    ...(timeline.unplaced.length === 0
+      ? []
+      : [`  ${line('unplaced', `${timeline.unplaced.join(', ')} - assemble places a scene whose asset is there`)}`]),
+  ];
 }
 
 /** The verbs a caller may name, and what each does with the arguments after it. */
@@ -214,10 +347,305 @@ const COMMANDS = {
       return 0;
     },
   },
+  generate: {
+    summary: 'Fill the scenes a job still owes, recording what produced each asset.',
+    async run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['job'], 'generate', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('generate takes at most one directory: the project to fill');
+      }
+
+      const job = jobName(flags);
+      const loaded = readProject(positionals[0] ?? process.cwd());
+
+      // The backend a project asks for is one of its settings, and this is the read `runJob` makes
+      // anyway: the selector turns the word `project.yaml` states into the object a run needs, so
+      // this verb and the interface's `POST /api/job` hand `runJob` the same backend.
+      const backend = backendFor(loaded.project, { dir: loaded.dir });
+      const run = await runJob({ dir: loaded.dir, backend, job });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(run, null, 2)}\n`);
+        return 0;
+      }
+
+      // One line per step, the state the record closed in, and the two files a later run or a
+      // person reading the history reaches for. A run that owed nothing writes nothing, so there is
+      // no path to name and the first line says so.
+      const made = run.steps.filter((step) => step.state === 'done').length;
+      const count = run.steps.length === 1 ? 'step' : 'steps';
+
+      process.stdout.write(
+        [
+          run.state === null
+            ? `${job}: nothing owed`
+            : `${job}: ${run.state} - ${made} of ${run.steps.length} ${count} made`,
+          ...run.steps.map((step) => `  ${line(step.id, step.state, step.backend, step.model, step.reason)}`),
+          ...(run.path === null ? [] : [`  ${run.relative}`, `  ${run.log}`]),
+          '',
+        ].join('\n'),
+      );
+      return 0;
+    },
+  },
+  job: {
+    summary: "Read a job's record and log: its state, its steps and what it tried.",
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['job'], 'job', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('job takes at most one directory: the project to read');
+      }
+
+      // The project is read first for the reason every verb reads it: a directory that is not a
+      // project is a refusal, not an answer that happens to be empty. The object printed as data is
+      // the one `GET /api/job` answers with, so the two surfaces describe a run the same way.
+      const loaded = readProject(positionals[0] ?? process.cwd());
+      const job = jobName(flags);
+      const state = {
+        job,
+        defaultJob: DEFAULT_JOB,
+        record: readJob({ dir: loaded.dir, job }),
+        log: readLog({ dir: loaded.dir, job }),
+      };
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(state, null, 2)}\n`);
+        return 0;
+      }
+
+      const steps = Array.isArray(state.record?.steps) ? state.record.steps : [];
+      const made = steps.filter((step) => step.state === 'done').length;
+      const count = steps.length === 1 ? 'step' : 'steps';
+
+      process.stdout.write(
+        [
+          state.record === null
+            ? `${job}: no run yet`
+            : `${job}: ${state.record.state} - ${made} of ${steps.length} ${count} made`,
+          ...steps.map((step) => `  ${line(step.id, step.state, step.backend, step.model, step.reason)}`),
+          ...(state.log.length === 0 ? [] : ['', renderLog(state.log).trimEnd()]),
+          '',
+        ].join('\n'),
+      );
+      return 0;
+    },
+  },
+  cancel: {
+    summary: 'Ask a running job to stop at its next step.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['job'], 'cancel');
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('cancel takes at most one directory: the project whose job should stop');
+      }
+
+      // The request is the marker file `src/jobs/cancel.js` writes, so this answers long before the
+      // run ends and the run it names may be a different process - which is the whole point of a
+      // marker. The project is still read first, so a mistyped directory refuses instead of
+      // scattering markers outside a project.
+      const job = jobName(flags);
+      const loaded = readProject(positionals[0] ?? process.cwd());
+      const asked = requestCancel({ dir: loaded.dir, job });
+
+      process.stdout.write(`${asked.relative} written - the run stops at its next step\n`);
+      return 0;
+    },
+  },
+  assemble: {
+    summary: 'Build edit/rough-cut.yaml from the scenes that have an asset.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'assemble', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('assemble takes at most one directory: the project to cut');
+      }
+
+      const cut = assembleProject({ dir: positionals[0] ?? process.cwd() });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(cut, null, 2)}\n`);
+        return 0;
+      }
+
+      const count = cut.scenes.length === 1 ? 'scene' : 'scenes';
+
+      process.stdout.write(
+        [
+          cut.path === null
+            ? 'assemble: no scene has an asset yet'
+            : `${cut.relative}: ${cut.scenes.length} ${count}, ${seconds(cut.duration_seconds)}`,
+          ...cut.scenes.map(
+            (scene, index) =>
+              `  ${line(String(index + 1), scene.id, seconds(scene.start_seconds), seconds(scene.duration_seconds), scene.transition_in, scene.path)}`,
+          ),
+          ...cut.skipped.map((scene) => `  ${line(scene.id, scene.reason)}`),
+          ...(cut.dropped.length === 0 ? [] : [`  ${line('dropped', cut.dropped.join(', '))}`]),
+          '',
+        ].join('\n'),
+      );
+
+      // A cut nothing was placed in is the project saying no rather than the verb failing: the
+      // skipped lines are the report, and a script that asked for a cut has to tell that from a cut
+      // it can preview. Measured on the file, not on the reason: an empty cut writes nothing.
+      return cut.path === null ? 1 : 0;
+    },
+  },
+  timeline: {
+    summary: 'Read the cut in film order, or rewrite it with --scenes.',
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['scenes'], 'timeline', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('timeline takes at most one directory: the project whose cut is read or written');
+      }
+
+      const dir = positionals[0] ?? process.cwd();
+
+      // No `--scenes` is the read: the cut as the file states it, in the order it plays. `--scenes`
+      // is the write: the ids as the film should play them, which `writeTimeline` refuses in the
+      // file's own words when the cut cannot honour the edit - an id it does not hold, a scene
+      // twice, a start no film can begin at.
+      if (flags.scenes === undefined) {
+        const timeline = timelineOf({ dir });
+
+        if (flags.json) {
+          process.stdout.write(`${JSON.stringify(timeline, null, 2)}\n`);
+          return 0;
+        }
+
+        process.stdout.write(`${timelineRows(timeline).join('\n')}\n`);
+        return 0;
+      }
+
+      const written = writeTimeline({ dir, scenes: scenesFrom(flags.scenes) });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(written, null, 2)}\n`);
+        return 0;
+      }
+
+      const count = written.scenes.length === 1 ? 'scene' : 'scenes';
+
+      process.stdout.write(
+        [
+          `${written.relative}: written - ${written.scenes.length} ${count}, ${seconds(written.duration_seconds)}`,
+          ...timelineRows(written).slice(1),
+          ...(written.dropped.length === 0 ? [] : [`  ${line('dropped', written.dropped.join(', '))}`]),
+          '',
+        ].join('\n'),
+      );
+      return 0;
+    },
+  },
+  preview: {
+    summary: 'Render the cut at preview size, to edit/preview.mp4.',
+    async run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['renderer'], 'preview', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('preview takes at most one directory: the project to preview');
+      }
+
+      // `previewTimeline` in `src/timeline.js` is this call with the default renderer, so the
+      // preview a page watches through `POST /api/preview` and the one a script renders are the
+      // same function over the same cut - and neither writes a delivery record.
+      const preview = await previewProject({
+        dir: positionals[0] ?? process.cwd(),
+        renderer: flags.renderer ?? DEFAULT_RENDERER,
+      });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(preview, null, 2)}\n`);
+        return 0;
+      }
+
+      process.stdout.write(
+        `preview: ${preview.relative} - ${seconds(preview.duration_seconds)}, ${preview.bytes} bytes\n`,
+      );
+      return 0;
+    },
+  },
+  export: {
+    summary: 'Render a delivery version of the cut, into exports/.',
+    async run(argv) {
+      const { flags, positionals } = parseFlags(argv, ['format', 'renderer'], 'export', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 1) {
+        throw new UsageError('export takes at most one directory: the project to deliver');
+      }
+
+      // The format is the engine's closed list rather than one repeated here, so a name no export
+      // can fill is refused with the names there are by `assertFormat` - the sentence the
+      // interface's 400 carries for the same mistake.
+      const exported = await exportProject({
+        dir: positionals[0] ?? process.cwd(),
+        format: flags.format ?? DEFAULT_FORMAT,
+        renderer: flags.renderer ?? DEFAULT_RENDERER,
+      });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(exported, null, 2)}\n`);
+        return 0;
+      }
+
+      process.stdout.write(
+        [
+          `${exported.relative} - ${seconds(exported.record.duration_seconds)}, ${exported.format}`,
+          `  ${EXPORTS_DIRECTORY}/${exported.format}.yaml`,
+          ...(exported.captions === null ? [] : [`  ${exported.captions}`]),
+          '',
+        ].join('\n'),
+      );
+      return 0;
+    },
+  },
 };
 
+/**
+ * The engine's own refusals: each carries a sentence the person who owns the project can act on, so
+ * the exit code says "the project says no" and stderr says which one. Anything else is a bug in this
+ * file and is left to throw - the split `gui/server.js` draws between a 400 and a 500.
+ */
+const REFUSALS = [
+  AssembleError,
+  BackendError,
+  ExportError,
+  GenerationError,
+  InitError,
+  JobError,
+  LogError,
+  PlanError,
+  ProfileError,
+  ProjectError,
+  RenderError,
+  TimelineError,
+];
+
 /** Run one command line, returning the exit code rather than throwing at the caller. */
-function main(argv) {
+async function main(argv) {
   const [verb, ...rest] = argv;
 
   if (verb === undefined || verb === '-h' || verb === '--help') {
@@ -231,13 +659,15 @@ function main(argv) {
   }
 
   try {
-    return COMMANDS[verb].run(rest);
+    // Awaited because three verbs are async - `generate` runs a job, `preview` and `export` render -
+    // and one `await` on a number is the same number.
+    return await COMMANDS[verb].run(rest);
   } catch (error) {
     if (error instanceof UsageError) {
       process.stderr.write(`clipspindle: ${error.message}\n\n${USAGE}\n`);
       return 2;
     }
-    if (error instanceof InitError || error instanceof PlanError || error instanceof ProjectError) {
+    if (REFUSALS.some((Kind) => error instanceof Kind)) {
       process.stderr.write(`clipspindle: ${error.message}\n`);
       return 1;
     }
@@ -245,4 +675,6 @@ function main(argv) {
   }
 }
 
-process.exitCode = main(process.argv.slice(2));
+// Top-level await, so a script that reads `$?` gets the verb's own answer - including the answer of
+// a run or a render that is still finishing when the line is read.
+process.exitCode = await main(process.argv.slice(2));

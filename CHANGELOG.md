@@ -31,7 +31,21 @@ promotes the heading below to a version and a date.
 
 ### 5. GUI
 
-- **pending** · 2026-12-03 · Add preview and timeline to the GUI — `gui/timeline.js` is the cut as
+- **pending** · 2026-12-03 · Keep the CLI available for automation — the command line gains the
+  seven verbs the page offered as routes: `generate` (`backendFor` then `runJob`), `job` (`readJob`
+  and `readLog`, printed as the object `GET /api/job` answers with), `cancel` (`requestCancel`),
+  `assemble`, `timeline` (a read, and a write with `--scenes`), `preview` and `export` - so a
+  script drives a whole project from a brief to a delivery without the page being open. `main`
+  becomes `async` and awaits its verb; the engine's refusals (`AssembleError`, `BackendError`,
+  `ExportError`, `GenerationError`, `JobError`, `LogError`, `ProfileError`, `RenderError`,
+  `TimelineError`) exit 1, while a `--job` name that is not a file name and a `--scenes` list that
+  will not parse exit 2 - "the project says no" stays apart from "you typed it wrong".
+  `src/timeline.js` moves out of `gui/`, where the command line could only have reached it by
+  importing the interface, and `gui/server.js`, `gui/app.js` and `test/timeline.test.js` follow it.
+  `README.md` names the verbs that exist and the page that is no longer planned. Proved by
+  `test/cli.test.js`.
+
+- **45f0d11** · 2026-12-03 · Add preview and timeline to the GUI — `gui/timeline.js` is the cut as
   the interface moves it: `timelineOf` reports `edit/rough-cut.yaml` in film order, joined to the
   lengths the storyboard states; `writeTimeline` writes a reordered, retimed schedule back into
   that same file - carrying every block it does not own (`audio`, `captions`) and refusing an id

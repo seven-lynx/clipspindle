@@ -3,9 +3,8 @@
 // `gui/index.html` and `gui/app.js` are a page; this is what the page talks to. Every answer it
 // gives is a function `src/` already exports and the command line already calls - `status` for the
 // project, `readJob` and `readLog` for the record a run leaves, `runJob` for the run itself,
-// `requestCancel` for a stop, and the timeline's own reads and writes from `gui/timeline.js`, which
-// is a caller of `src/` in the same way - so the interface cannot become a second pipeline with its
-// own rules.
+// `requestCancel` for a stop, and the timeline's own reads and writes from `src/timeline.js` - so
+// the interface cannot become a second pipeline with its own rules.
 //
 // Five decisions hold the module together:
 //
@@ -49,7 +48,7 @@ import { ProjectError, readProject } from '../src/project.js';
 import { RenderError } from '../src/render.js';
 import { status } from '../src/status.js';
 
-import { TimelineError, previewTimeline, timelineOf, writeTimeline } from './timeline.js';
+import { TimelineError, previewTimeline, timelineOf, writeTimeline } from '../src/timeline.js';
 
 /**
  * The two files the page is made of, by the path a browser asks for.

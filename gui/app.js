@@ -2,7 +2,7 @@
 //
 // Everything here is asking and drawing. The scenes, their asset states, the settings that won and
 // the sentence that closes the report all arrive from `status`; a job's steps, its state and its log
-// arrive from `readJob` and `readLog`; the timeline arrives from `gui/timeline.js` as the cut in film
+// arrive from `readJob` and `readLog`; the timeline arrives from `src/timeline.js` as the cut in film
 // order. Nothing is counted, guessed or decided in this file, which is what keeps the interface a
 // second caller of the engine rather than a second implementation of it.
 //

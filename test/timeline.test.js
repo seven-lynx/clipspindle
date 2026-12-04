@@ -1,4 +1,4 @@
-// The timeline (`gui/timeline.js`): the cut as rows a person moves, and the edit written back as the
+// The timeline (`src/timeline.js`): the cut as rows a person moves, and the edit written back as the
 // `edit/rough-cut.yaml` that `preview`, `export` and the interface all read.
 //
 // The fixture is a project `init` wrote, `plan` planned, filled the way a generate run fills it and
@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { TimelineError, previewTimeline, timelineOf, writeTimeline } from '../gui/timeline.js';
+import { TimelineError, previewTimeline, timelineOf, writeTimeline } from '../src/timeline.js';
 import { assembleProject } from '../src/assemble.js';
 import { initProject } from '../src/init.js';
 import { planProject } from '../src/planner.js';

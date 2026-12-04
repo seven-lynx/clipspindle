@@ -1,0 +1,285 @@
+// The command line (`bin/clipspindle.js`) as a script sees it: a separate process, an exit code and
+// the text it printed - because "every action the interface offers has a verb with the same
+// behaviour" is a claim about the second surface, and only running it can show that.
+//
+// The fixture is a project the CLI itself built - `init`, a brief, `plan` - with
+// `generation.video_backend` saying `mock` the way `test/gui.test.js` says it: a test has no GPU.
+// Each verb is then compared with the engine function the interface's route answers with - `status`
+// for `GET /api/project`, `readJob` and `readLog` for `GET /api/job`, `runJob` under the selector's
+// backend for `POST /api/job`, `assembleProject`, `timelineOf` - on a second identical project when
+// the verb writes, and on the same one when it only reads, so "the same behaviour" is shown rather
+// than asserted. Nothing here needs ffmpeg: the two verbs that render are held to the refusal a
+// machine without a program gets, which is what proves they reached the engine.
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { assembleProject } from '../src/assemble.js';
+import { backendFor } from '../src/backends/select.js';
+import { DEFAULT_JOB, readJob, runJob } from '../src/jobs.js';
+import { readLog } from '../src/logs.js';
+import { readProject } from '../src/project.js';
+import { status } from '../src/status.js';
+import { timelineOf } from '../src/timeline.js';
+
+const BIN = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
+
+/** Every verb the table names, in the order `--help` prints them. */
+const VERBS = [
+  'init',
+  'plan',
+  'validate',
+  'status',
+  'generate',
+  'job',
+  'cancel',
+  'assemble',
+  'timeline',
+  'preview',
+  'export',
+];
+
+/** A temporary directory, removed when the test ends. */
+function workspace(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/**
+ * The command line as a script runs it.
+ *
+ * `process.execPath` rather than a shell, and the arguments as an array, so what a test asks for is
+ * what the verb receives - the reason `test/planner.test.js` spawns the command the same way.
+ */
+function clipspindle(args, cwd) {
+  return spawnSync(process.execPath, [BIN, ...args], { cwd, encoding: 'utf8' });
+}
+
+/** The three beats the brief below holds, in the order the file writes them. */
+const BEATS = [
+  'Meet a clearer way to organize your work.',
+  'Find the details you need, right when you need them.',
+  'Try it today.',
+];
+
+/** A brief a person filled in: the skeleton `init` writes, with the section the planner reads. */
+const BRIEF = ['# Spring feature launch', '', '## What this is', '', BEATS.join(' '), ''].join('\n');
+
+/** `generation.video_backend: mock`, edited into the project the way a person edits their settings. */
+function mockBackend(dir) {
+  const file = join(dir, 'project.yaml');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('video_backend: local', 'video_backend: mock'));
+
+  assert.equal(readProject(dir).project.generation.video_backend, 'mock', 'the fixture names the mock');
+  return dir;
+}
+
+/**
+ * A project the command line built: `init` from the product-ad template, a brief, and `plan`.
+ *
+ * `scene-01` and `scene-02` are `generated_video` and `scene-03` is the closing `title_card`, which
+ * is the scene no run may hold a step for.
+ */
+function planned(t) {
+  const root = workspace(t);
+
+  const init = clipspindle(['init', 'spring-launch', '--template', 'product-ad'], root);
+  assert.equal(init.status, 0, init.stderr);
+
+  const dir = join(root, 'spring-launch');
+  writeFileSync(join(dir, 'brief.md'), BRIEF);
+
+  // The template seeded a storyboard; the plan this test wants is the one that replaces it.
+  const plan = clipspindle(['plan', '--overwrite'], dir);
+  assert.equal(plan.status, 0, plan.stderr);
+
+  return mockBackend(dir);
+}
+
+/** The fixture after `generate`: both generated scenes filled by the mock backend. */
+function generated(t) {
+  const dir = planned(t);
+
+  const run = clipspindle(['generate'], dir);
+  assert.equal(run.status, 0, run.stderr);
+
+  return dir;
+}
+
+/** The fixture after `assemble`: the same project with `edit/rough-cut.yaml` written. */
+function assembled(t) {
+  const dir = generated(t);
+
+  const cut = clipspindle(['assemble'], dir);
+  assert.equal(cut.status, 0, cut.stderr);
+
+  return dir;
+}
+
+test('a script drives a whole project, and every read is the report the engine makes', async (t) => {
+  const root = workspace(t);
+
+  const init = clipspindle(['init', 'spring-launch', '--template', 'product-ad'], root);
+  assert.equal(init.status, 0, init.stderr);
+  assert.match(
+    init.stdout,
+    /^Created "Spring launch" in .*spring-launch from the product-ad template$/m,
+  );
+
+  const dir = join(root, 'spring-launch');
+  writeFileSync(join(dir, 'brief.md'), BRIEF);
+
+  const plan = clipspindle(['plan', '--overwrite'], dir);
+  assert.equal(plan.status, 0, plan.stderr);
+  assert.match(plan.stdout, /^Replanned 3 scenes in .*storyboard\.yaml$/m);
+
+  const check = clipspindle(['validate'], dir);
+  assert.equal(check.status, 0, check.stderr);
+
+  mockBackend(dir);
+
+  // `status --json` is what `GET /api/project` answers with, for the reason the route gives: one
+  // report, read once, printed two ways.
+  const report = clipspindle(['status', '--json'], dir);
+  assert.equal(report.status, 0, report.stderr);
+  assert.deepEqual(JSON.parse(report.stdout), status(dir), 'status is the interface project panel');
+
+  const run = clipspindle(['generate'], dir);
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(run.stdout, /^generate: complete - 2 of 2 steps made$/m, 'the closing card is no step');
+  assert.match(run.stdout, /^  scene-01  done  mock  /m, 'the step names what produced its asset');
+  assert.match(run.stdout, /^  logs\/generate\.log$/m, 'and the log the run wrote');
+
+  // The same fixture filled by the engine `POST /api/job` calls, so the run is compared rather than
+  // trusted: a step's seed is a hash of the job and the scene, so two projects answer alike.
+  const other = planned(t);
+  const loaded = readProject(other);
+  const direct = await runJob({
+    dir: loaded.dir,
+    backend: backendFor(loaded.project, { dir: loaded.dir }),
+    job: DEFAULT_JOB,
+  });
+
+  const state = clipspindle(['job', '--json'], dir);
+  assert.equal(state.status, 0, state.stderr);
+
+  const held = JSON.parse(state.stdout);
+  assert.deepEqual(
+    held,
+    {
+      job: DEFAULT_JOB,
+      defaultJob: DEFAULT_JOB,
+      record: readJob({ dir, job: DEFAULT_JOB }),
+      log: readLog({ dir, job: DEFAULT_JOB }),
+    },
+    'job --json is the object GET /api/job answers with',
+  );
+  assert.deepEqual(held.record.steps, direct.steps, 'the steps the engine fills directly');
+
+  const cut = clipspindle(['assemble'], dir);
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.match(cut.stdout, /^edit\/rough-cut\.yaml: 3 scenes, /m);
+
+  const timeline = clipspindle(['timeline', '--json'], dir);
+  assert.deepEqual(JSON.parse(timeline.stdout), timelineOf({ dir }), 'timeline is the cut the page draws');
+});
+
+test('assemble is the cut the engine builds, reported as data', (t) => {
+  const dir = generated(t);
+
+  const cut = clipspindle(['assemble', '--json'], dir);
+  assert.equal(cut.status, 0, cut.stderr);
+  assert.deepEqual(JSON.parse(cut.stdout), assembleProject({ dir }), 'the report assembleProject returns');
+});
+
+test('timeline --scenes is the order and the times a script asked for', (t) => {
+  const dir = assembled(t);
+
+  const written = clipspindle(['timeline', '--scenes', 'scene-03@0,scene-01@4,scene-02@9'], dir);
+  assert.equal(written.status, 0, written.stderr);
+  assert.match(written.stdout, /^edit\/rough-cut\.yaml: written - 3 scenes, /m);
+
+  const timeline = timelineOf({ dir });
+  assert.deepEqual(timeline.scenes.map((scene) => scene.id), ['scene-03', 'scene-01', 'scene-02']);
+  assert.deepEqual(timeline.scenes.map((scene) => scene.start_seconds), [0, 4, 9]);
+
+  // The read prints the rows the write did, so a script and a person read one shape.
+  const read = clipspindle(['timeline'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /^  1  scene-03  0s  /m);
+});
+
+test('job prints the record and the log, and cancel asks a run to stop', (t) => {
+  const dir = generated(t);
+
+  const state = clipspindle(['job'], dir);
+  assert.equal(state.status, 0, state.stderr);
+  assert.match(state.stdout, /^generate: complete - 2 of 2 steps made$/m);
+  assert.match(state.stdout, /^01  opened/m, 'the log line the run wrote first');
+
+  const stopped = clipspindle(['cancel', '--job', 'take-2'], dir);
+  assert.equal(stopped.status, 0, stopped.stderr);
+  assert.equal(stopped.stdout.trim(), 'jobs/take-2.cancel written - the run stops at its next step');
+  assert.equal(existsSync(join(dir, 'jobs', 'take-2.cancel')), true, 'the marker a run asks about');
+});
+
+test('a verb that cannot do its work refuses in the engine words and exits 1', (t) => {
+  const dir = assembled(t);
+
+  const outside = clipspindle(['generate'], workspace(t));
+  assert.equal(outside.status, 1, 'a directory that is not a project is a refusal, not an empty answer');
+  assert.match(outside.stderr, /^clipspindle: .*no project\.yaml/m);
+
+  const unknown = clipspindle(['timeline', '--scenes', 'scene-99'], dir);
+  assert.equal(unknown.status, 1);
+  assert.match(unknown.stderr, /scene-99 is not a scene of this project/);
+
+  // Both render verbs are held to the refusal a machine with no program gets: reaching that
+  // sentence is what shows the verb handed the engine its own directory and its own flag.
+  const preview = clipspindle(['preview', '--renderer', 'definitely-not-a-program'], dir);
+  assert.equal(preview.status, 1);
+  assert.match(preview.stderr, /no program "definitely-not-a-program" is on this machine/);
+
+  const format = clipspindle(['export', '--format', 'poster'], dir);
+  assert.equal(format.status, 1);
+  assert.match(format.stderr, /no export format "poster"/);
+
+  const root = workspace(t);
+  clipspindle(['init', 'blank'], root);
+
+  const none = clipspindle(['assemble', 'blank'], root);
+  assert.equal(none.status, 1, 'a project with no storyboard has no cut to build');
+  assert.match(none.stderr, /storyboard\.yaml is not there - a rough cut is built from the scenes of one/);
+});
+
+test('a flag a verb does not take, and a job name that is not a file, are usage', (t) => {
+  const dir = assembled(t);
+
+  const wrong = clipspindle(['status', '--job', 'generate'], dir);
+  assert.equal(wrong.status, 2);
+  assert.match(wrong.stderr, /no --job here; status takes --json/);
+
+  const bad = clipspindle(['job', '--job', 'done already'], dir);
+  assert.equal(bad.status, 2, "a name typed at a prompt is the command line's mistake");
+  assert.match(bad.stderr, /--job names the record's file - a bare word such as "generate"/);
+
+  const scenes = clipspindle(['timeline', '--scenes', 'scene-01@later'], dir);
+  assert.equal(scenes.status, 2);
+  assert.match(scenes.stderr, /"scene-01@later" states no start a film can begin at/);
+});
+
+test('the usage text names every verb, so the table is the surface a script reads', (t) => {
+  const out = clipspindle(['--help'], workspace(t));
+
+  assert.equal(out.status, 0, out.stderr);
+
+  for (const verb of VERBS) {
+    assert.match(out.stdout, new RegExp(`^  ${verb} `, 'm'), `${verb} is in the table`);
+  }
+});

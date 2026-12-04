@@ -33,12 +33,12 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { CUT_TRANSITION, OPENING_TRANSITION, TRANSITIONS } from '../src/assemble.js';
-import { previewProject } from '../src/export.js';
-import { SCHEMA_VERSION } from '../src/formats.js';
-import { ROUGH_CUT_FILE, STORYBOARD_FILE, readProject, sceneLabel } from '../src/project.js';
-import { DEFAULT_RENDERER } from '../src/render.js';
-import { stringify } from '../src/yaml.js';
+import { CUT_TRANSITION, OPENING_TRANSITION, TRANSITIONS } from './assemble.js';
+import { previewProject } from './export.js';
+import { SCHEMA_VERSION } from './formats.js';
+import { ROUGH_CUT_FILE, STORYBOARD_FILE, readProject, sceneLabel } from './project.js';
+import { DEFAULT_RENDERER } from './render.js';
+import { stringify } from './yaml.js';
 
 /**
  * The keys this module writes. Every other block in the file is the author's and is printed back.
