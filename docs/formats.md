@@ -65,12 +65,27 @@ style:
 generation:
   profile: "low-memory"
   video_backend: "local"
+  local:
+    model:
+      name: "wan-2.1-1.3b"
+      file: "assets/models/wan2.1-1.3b.safetensors"
+    runtime:
+      command: "python"
+      args:
+        - "scripts/generate.py"
   max_parallel_jobs: 1
   unload_model_after_job: true
 
 review:
   require_approval_before_final_export: true
 ```
+
+`generation.local` is the pair a `local` run needs, stated once: `model.name` is the name an asset's
+record carries, `model.file` is the weights as a project path, `runtime.command` is the program that
+runs them - a name on `PATH`, or a path - and `runtime.args` the words it is handed, in that order.
+The first three are settings a layer may decide, so `status` reports them with the layer that won;
+`args` is a block sequence, because a flow list is outside the subset, and it is read as written. A
+project that names `mock` states none of it.
 
 ## Templates
 

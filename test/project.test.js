@@ -60,6 +60,9 @@ function fixture(t, { project = PROJECT, storyboard = STORYBOARD, roughCut = ROU
 /** The codes a project's findings carry, in the order they were reported. */
 const codes = (dir) => validateProject(readProject(dir)).map((finding) => finding.code);
 
+/** `project.yaml` with its `generation.local` block replaced by `text`: the one thing a person mistyped. */
+const withLocal = (text) => PROJECT.replace(/ {2}local:\n(?: {4}.*\n)+/, text);
+
 
 test('the three files arrive as the data they hold', (t) => {
   const loaded = readProject(fixture(t));
@@ -226,6 +229,48 @@ test('an aspect ratio the assembler cannot fill is reported with the list it may
   assert.deepEqual(findings.map((finding) => finding.code), ['aspect-ratio-unsupported']);
   assert.equal(findings[0].ratio, '3:2');
   assert.ok(ASPECT_RATIOS.every((ratio) => findings[0].message.includes(ratio)));
+});
+
+test('a local block that names no model is reported once per field, in the file its fields sit in', (t) => {
+  const dir = fixture(t, { project: PROJECT.replace(/ {4}model:\n(?: {6}.*\n)+/, '') });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(
+    findings.map((finding) => [finding.code, finding.field]),
+    [
+      ['generation-local-invalid', 'generation.local.model.name'],
+      ['generation-local-invalid', 'generation.local.model.file'],
+    ],
+  );
+  assert.ok(findings.every((finding) => finding.file === PROJECT_FILE));
+  assert.match(findings[0].message, /generation\.local\.model\.name/);
+});
+
+test('a local that is not a block is one finding, and nothing else in the file is blamed', (t) => {
+  const dir = fixture(t, { project: withLocal('  local: "python"\n') });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.code), ['generation-local-invalid']);
+  assert.equal(findings[0].field, 'generation.local');
+  assert.equal(findings[0].value, 'python');
+  assert.match(findings[0].message, /not a block holding a model and a runtime/);
+});
+
+test('a program handed one word instead of a list of words is reported, and the block still loads', (t) => {
+  const dir = fixture(t, {
+    project: PROJECT.replace(
+      'args:\n        - "scripts/generate.py"',
+      'args: "scripts/generate.py"',
+    ),
+  });
+
+  const findings = validateProject(readProject(dir));
+
+  assert.deepEqual(findings.map((finding) => finding.field), ['generation.local.runtime.args']);
+  assert.equal(findings[0].value, 'scripts/generate.py');
+  assert.match(findings[0].message, /a list of words, one to a line/);
 });
 
 test('a project with four faults reports all four, in file order, without refusing to load', (t) => {

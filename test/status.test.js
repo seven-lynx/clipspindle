@@ -117,13 +117,33 @@ test('the settings read in the order docs/formats.md prints them, and the projec
   assert.deepEqual(
     report.settings.filter((row) => row.layer !== 'project'),
     [],
-    'the worked example writes all fourteen settings, so all fourteen come from the project',
+    'the worked example writes all seventeen settings, so all seventeen come from the project',
   );
   assert.equal(report.name, dir.split(/[\\/]/).pop());
   assert.equal(report.title, 'Spring feature launch');
   assert.equal(report.template, 'product-ad');
   assert.equal(report.schemaVersion, 1);
   assert.equal(report.dir, dir, 'the report names the directory it read');
+});
+
+test('the pair a local run needs is reported as three settings, and its args not at all', (t) => {
+  const report = status(fixture(t));
+
+  assert.deepEqual(
+    ['generation.local.model.name', 'generation.local.model.file', 'generation.local.runtime.command'].map(
+      (path) => rowFor(report, path),
+    ),
+    [
+      { path: 'generation.local.model.name', value: 'wan-2.1-1.3b', layer: 'project' },
+      {
+        path: 'generation.local.model.file',
+        value: 'assets/models/wan2.1-1.3b.safetensors',
+        layer: 'project',
+      },
+      { path: 'generation.local.runtime.command', value: 'python', layer: 'project' },
+    ],
+  );
+  assert.equal(rowFor(report, 'generation.local.runtime.args'), undefined, 'a list is not a setting');
 });
 
 test('a block the file leaves out falls back to the built-in defaults, and only that block', (t) => {

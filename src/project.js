@@ -198,6 +198,44 @@ export function validateProject(loaded) {
     });
   }
 
+  // The pair a `local` run needs is stated by `generation.local`, and a block no run can read is a
+  // finding rather than a throw, for the reason the header gives: a project a person can repair is
+  // reported, and only an argument a developer got wrong is a bug. Whether the file and the program
+  // are on this machine is `validate`'s question - this one says what the project may state.
+  const local = project?.generation?.local;
+
+  const wrong = (field, value, wanted) =>
+    findings.push({
+      code: 'generation-local-invalid',
+      file: PROJECT_FILE,
+      field,
+      value: value ?? null,
+      message: `${PROJECT_FILE}: ${field} is ${show(value ?? null)}, not ${wanted}`,
+    });
+
+  if (local !== undefined) {
+    if (local === null || typeof local !== 'object' || Array.isArray(local)) {
+      wrong('generation.local', local, 'a block holding a model and a runtime');
+    } else {
+      const named = (field, value, wanted) => {
+        if (typeof value !== 'string' || value === '') wrong(field, value, wanted);
+      };
+
+      named('generation.local.model.name', local.model?.name, 'the name an asset record carries');
+      named('generation.local.model.file', local.model?.file, 'the file the weights are in');
+      named(
+        'generation.local.runtime.command',
+        local.runtime?.command,
+        'the program that runs the model, as a name on PATH or a path',
+      );
+
+      const args = local.runtime?.args;
+      if (args !== undefined && !(Array.isArray(args) && args.every((arg) => typeof arg === 'string'))) {
+        wrong('generation.local.runtime.args', args, 'a list of words, one to a line');
+      }
+    }
+  }
+
   scenes.forEach((scene, index) => {
     const label = sceneLabel(scene, index);
     const visual = scene?.visual;

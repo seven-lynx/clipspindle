@@ -16,7 +16,20 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-03 · Document the YAML subset the reader accepts — `docs/formats.md` gains
+- **pending** · 2026-12-03 · Name the model and the program a local run needs — `project.yaml` gains
+  `generation.local`, the pair a `local` run needs, stated once: `model.name`, `model.file` as a
+  project path, `runtime.command` as a name on `PATH` or a path, and `runtime.args`. Three of the
+  leaves are settings, so `SETTING_PATHS` grows by them in the doc's order and `status` reports each
+  with the layer that won; `args` is a block sequence and stays out of the settings table, because
+  a list is not a leaf a layer decides, and a flow list is a construct the reader refuses: the
+  worked example writes it one word to a line rather than `[...]`. `validateProject` gains the shape
+  check as findings rather than a throw - `generation-local-invalid`, with the dotted `field` at
+  fault, once per key, and `args` when it is not a list of words - so a project a person can repair
+  is reported and the block still loads. No caller changes: the seam `backendFor` already has is
+  what a later step fills from this block. Proved by `test/project.test.js` and
+  `test/status.test.js`.
+
+- **992bfad** · 2026-12-03 · Document the YAML subset the reader accepts — `docs/formats.md` gains
   `## The YAML subset` and the two tables under it: `### Read`, the eleven constructs the reader
   keeps and what it has to keep about each one (key order, the column a comment sits at, the escapes
   that read back as the same characters), and `### Refused`, the fourteen it turns down with the
