@@ -181,6 +181,15 @@ test('a script drives a whole project, and every read is the report the engine m
 
   const run = clipspindle(['generate'], dir);
   assert.equal(run.status, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    /^generate: 2 scenes to fill  no duration stated  no memory stated$/m,
+    'the cost is printed first, and a number the mock cannot state is said in words rather than as 0',
+  );
+  assert.ok(
+    run.stdout.indexOf('scenes to fill') < run.stdout.indexOf('steps made'),
+    'the line lands before the summary, because it was printed while the run was still deciding',
+  );
   assert.match(run.stdout, /^generate: complete - 2 of 2 steps made$/m, 'the closing card is no step');
   assert.match(run.stdout, /^  scene-01  done  mock  /m, 'the step names what produced its asset');
   assert.match(run.stdout, /^  logs\/generate\.log$/m, 'and the log the run wrote');

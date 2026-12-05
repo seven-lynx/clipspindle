@@ -488,11 +488,13 @@ function closingDetail(record, report) {
  *
  * The machine is taken before the record is written and released in a `finally`, so a job that cannot
  * have it is refused with `ProfileError` and leaves nothing on disk. The cancel marker is spent in
- * the same `finally`, so the next run of the same job starts clean. Throws what `generateProject`
- * throws for a project it cannot run, and what `planJob` throws for a project it cannot open; a step
- * already written stays written, which is the point of the record.
+ * the same `finally`, so the next run of the same job starts clean. `onCost` is handed to
+ * `generateProject` as it is, so a caller learns what the run will cost while the run is still
+ * able to be called off. Throws what `generateProject` throws for a project it cannot run, and what
+ * `planJob` throws for a project it cannot open; a step already written stays written, which is the
+ * point of the record.
  */
-export async function runJob({ dir, backend, job = DEFAULT_JOB } = {}) {
+export async function runJob({ dir, backend, job = DEFAULT_JOB, onCost = null } = {}) {
   const made = assertBackend(backend);
   const planned = planJob({ dir, job });
   const { record } = planned;
@@ -555,6 +557,7 @@ export async function runJob({ dir, backend, job = DEFAULT_JOB } = {}) {
       dir: opened.dir,
       backend: recording(retrying(made, { profile, log }), opened),
       ids: owed.map((step) => step.id),
+      onCost,
     });
 
     record.state = report.cancelled ? 'cancelled' : closed(record);

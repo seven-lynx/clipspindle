@@ -471,7 +471,19 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched
+- **pending** · 2026-12-05 · Ask before the queue — what a run costs was only ever visible after the
+  fact: `estimate` had no caller anywhere in `src/`, so the first time a person learned what
+  `generate` would take was when the assets were already on disk. `src/generate.js` now folds it
+  before anything is queued (`costOf`): one `estimate` per scene, seconds summed because they are
+  spent in turn, memory at its highest because it is held all at once, and `null` where a backend
+  states nothing - `0` is this engine's spelling of "nothing declared", so printing it would be a
+  measurement nobody made. The fold is `report.cost`, `onCost` is handed it the moment it lands,
+  `src/jobs.js` forwards that callback, and `generate` prints the line above its summary while the
+  run can still be called off, `--json` carrying the same numbers. A backend that cannot answer
+  stops the run with no scene queued and no file written. Proved by `test/generate.test.js` and
+  `test/jobs.test.js`; the printed line by `test/cli.test.js`.
+
+- **cddc624** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched
   `main` and rebased this one onto it, which rewrote every commit the entries named, so the hash
   column pointed at four subjects no file holds any more. The four hashes now name the commits
   their entries describe, `changelog.mjs --stamp` filled in the one that was still `pending`, and

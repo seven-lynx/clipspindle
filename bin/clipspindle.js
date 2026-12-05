@@ -184,6 +184,22 @@ function line(...parts) {
 }
 
 /**
+ * What a run will cost, as the one line printed before it starts.
+ *
+ * A number the backend did not state is said in words rather than printed as `0`: the fold keeps the
+ * absence (`src/generate.js`), and a person reading "no duration stated" knows to ask for one, where
+ * "0s" would answer a question nobody asked.
+ */
+function costLine(cost) {
+  const count = cost.scenes.length === 1 ? 'scene' : 'scenes';
+  return line(
+    `generate: ${cost.scenes.length} ${count} to fill`,
+    cost.duration_seconds === null ? 'no duration stated' : `${seconds(cost.duration_seconds)} estimated`,
+    cost.memory_mb === null ? 'no memory stated' : `${cost.memory_mb} MB peak`,
+  );
+}
+
+/**
  * The job a verb was asked for: the name a flag states, or the one a run files itself under.
  *
  * Checked here rather than left to `src/jobs.js`, because a name typed at a prompt is the command
@@ -590,7 +606,15 @@ const COMMANDS = {
       // anyway: the selector turns the word `project.yaml` states into the object a run needs, so
       // this verb and the interface's `POST /api/job` hand `runJob` the same backend.
       const backend = backendFor(loaded.project, { dir: loaded.dir });
-      const run = await runJob({ dir: loaded.dir, backend, job });
+      const run = await runJob({
+        dir: loaded.dir,
+        backend,
+        job,
+        // Printed as the fold lands rather than above the summary below: the point of a cost is
+        // knowing it while the run can still be called off. `--json` prints the same numbers from the
+        // report instead, so a caller reading data does not have to parse a line of prose.
+        onCost: flags.json ? null : (cost) => process.stdout.write(`${costLine(cost)}\n`),
+      });
 
       if (flags.json) {
         process.stdout.write(`${JSON.stringify(run, null, 2)}\n`);
