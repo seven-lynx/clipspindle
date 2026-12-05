@@ -38,6 +38,7 @@ import { planProject } from '../src/planner.js';
 import { PROJECT_FILE, ROUGH_CUT_FILE } from '../src/project.js';
 import {
   DEFAULT_RENDERER,
+  DEFAULT_RENDER_LIMIT_MS,
   DELIVERY_QUALITY,
   DRAWN_TEXT,
   END_CARD_SCENE,
@@ -50,6 +51,7 @@ import {
   fitFrame,
   planRender,
   renderArgv,
+  renderProject,
   scaleFrame,
 } from '../src/render.js';
 import { updateScene } from '../src/storyboard.js';
@@ -293,6 +295,15 @@ process.exit(1);
 const SILENT = `console.log('done');
 `;
 
+/**
+ * A program that says one line and then never exits: an encoder waiting for something that is never
+ * coming. It is the run the old code could not end, because the only thing it waited on was a `close`
+ * that a wedged child never sends.
+ */
+const HANGS = `process.stderr.write('encoder: waiting for input\\n');
+setInterval(() => {}, 1000);
+`;
+
 /** The codes a plan reported, in the order it made them - the shape `test/overlays.test.js` uses. */
 const codes = (plan) => plan.findings.map((finding) => finding.code);
 
@@ -319,6 +330,11 @@ test('the formats, the frame and the program are the closed lists they export', 
   }
 
   assert.equal(DEFAULT_RENDERER, 'ffmpeg', 'the program every machine that renders has');
+  assert.equal(
+    DEFAULT_RENDER_LIMIT_MS,
+    60 * 60_000,
+    'an hour: past a render that is working, short of one that is not',
+  );
   assert.match(PREVIEW_FILE, /^edit\//, 'a preview lives beside the cut it was made from');
   assert.ok(PREVIEW_LONG_EDGE > 0 && PREVIEW_LONG_EDGE < 720, 'a preview is smaller than a delivery');
   assert.ok(FADE_SECONDS > 0 && FADE_SECONDS <= 1, 'a fade is short enough to sit inside a scene');
@@ -1148,6 +1164,54 @@ test('a machine with no such program is refused by name, before a film is writte
     (error) => error instanceof RenderError && /no program "no-such-renderer-clipspindle" is on this machine/.test(error.message),
   );
   assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
+});
+
+test('a program that never exits is a run that ends, and the run names what it gave up on', async (t) => {
+  const dir = cut(t);
+  const started = Date.now();
+
+  await assert.rejects(
+    () => renderProject({ dir, path: 'exports/hanging.mp4', renderer: program(dir, HANGS), limitMs: 200 }),
+    (error) => {
+      assert.ok(error instanceof RenderError, 'the person who owns the project catches one family');
+      assert.match(
+        error.message,
+        /^exports\/hanging\.mp4: .* did not finish within 200 ms - this run stopped it rather than wait; /,
+        'the limit is in the sentence, and so is the render it stopped',
+      );
+      assert.match(error.message, /encoder: waiting for input/, 'and the last line the program printed');
+      return true;
+    },
+  );
+
+  assert.ok(Date.now() - started < 30_000, 'the run ended on its own limit rather than on the program exiting');
+  assert.equal(existsSync(join(dir, 'exports/hanging.mp4')), false, 'a render that gave up leaves no film');
+});
+
+test('a run that hit its limit leaves the last film that finished where it was', async (t) => {
+  const dir = cut(t);
+  await exportProject({ dir, renderer: program(dir, WRITES) });
+  const before = readFileSync(join(dir, 'exports/vertical.mp4'), 'utf8');
+
+  await assert.rejects(
+    () => renderProject({ dir, path: 'exports/vertical.mp4', renderer: program(dir, HANGS), limitMs: 200 }),
+    RenderError,
+  );
+
+  assert.equal(readFileSync(join(dir, 'exports/vertical.mp4'), 'utf8'), before, 'an earlier delivery is not the run that gave up');
+});
+
+test('a limit that is not a number of milliseconds is the caller\'s bug, not the project\'s', async (t) => {
+  const dir = cut(t);
+  const renderer = program(dir, WRITES);
+
+  for (const limitMs of [0, -1, Number.NaN, '200', Infinity]) {
+    await assert.rejects(
+      () => renderProject({ dir, renderer, limitMs }),
+      (error) => error instanceof TypeError && /a render limit is a number of milliseconds/.test(error.message),
+      `${String(limitMs)} is not a limit`,
+    );
+  }
 });
 
 test('the probe is the one the renderer names, or the one beside it', (t) => {

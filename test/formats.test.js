@@ -53,6 +53,7 @@ import { BRIEF_SECTION } from '../src/planner.js';
 import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
 import {
   DEFAULT_RENDERER,
+  DEFAULT_RENDER_LIMIT_MS,
   DELIVERY_QUALITY,
   PREVIEW_FILE,
   PREVIEW_LONG_EDGE,
@@ -430,9 +431,10 @@ test('the doc prints a line the module would write', () => {
   assert.match(detail, /^assets\/generated\//, 'the fourth field is the detail');
 });
 
-// One renderer, two callers, and three things the doc has to say about it: where a preview lands, how
-// big it is drawn, and what program and argv a render is made of. The delivery record it writes is the
-// one claim this section must not repeat - `## Exports` states it, and this one names it.
+// One renderer, two callers, and four things the doc has to say about it: where a preview lands, how
+// big it is drawn, what program and argv a render is made of, and how long a program is given before
+// the run stops it. The delivery record it writes is the one claim this section must not repeat -
+// `## Exports` states it, and this one names it.
 test('the doc states the preview path and the program a render calls', () => {
   const text = section('Preview and render');
 
@@ -443,6 +445,11 @@ test('the doc states the preview path and the program a render calls', () => {
   assert.ok(text.includes(DEFAULT_RENDERER), `the section names ${DEFAULT_RENDERER}`);
   assert.ok(text.includes(`crf ${DELIVERY_QUALITY.crf}`), 'the section names the delivery crf');
   assert.ok(text.includes(PROBE_PROGRAM), `the section names ${PROBE_PROGRAM}, which reads a delivery back`);
+  assert.match(
+    text,
+    new RegExp(`within \`${DEFAULT_RENDER_LIMIT_MS / 3_600_000}\` hour`),
+    'the section names the limit a render is held to',
+  );
   assert.match(text.replace(/\s+/g, ' '), /within one frame at the record's rate/, 'and the measurement it holds a film to');
   assert.match(text, /## Exports/, 'the record is named where it is stated');
   assert.doesNotMatch(

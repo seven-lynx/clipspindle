@@ -816,6 +816,15 @@ and no `ffprobe` is refused before a render is spent rather than after it, and `
 the same absence as a machine finding, so a person hears it before they plan, generate and cut a
 film.
 
+A render is bounded rather than open-ended. A program that has not finished within `1` hour - the
+default limit, which a caller may name another value for - is stopped, and the render fails naming the
+file, the program, the limit and the last lines the program printed. The hour is set above the minutes
+a delivery takes rather than near them: a renderer that has stopped responding never finishes on its
+own, and a slow machine that is still working should not be killed for being slow. A run that hit the
+limit is a run that failed, so it leaves the same nothing behind - the output it started goes, an
+earlier export stays where it is - and because the run ends on the program's output closing rather
+than on the clock, the lines quoted in the refusal are whole ones rather than a buffer cut in half.
+
 The film is read back before its record is written, and the two numbers that matter are held against
 the plan: the frame must be the one the record would state, and the length must be within one frame
 at the record's rate. The allowance is the frame grid's rather than a fudge - a container's duration

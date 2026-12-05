@@ -16,7 +16,18 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Name the last entry after the step it repeats — the entry for the
+- **pending** · 2026-12-05 · A program that never exits is a run that ends — `preview` and
+  `export` waited on one thing: the renderer's `close`. A wedged encoder therefore left a promise
+  nothing settled and a window nobody could close, because `kill()` was called nowhere in
+  `src/render.js`. A render is held to `DEFAULT_RENDER_LIMIT_MS` now - an hour, stated beside
+  `DEFAULT_RENDERER` and taken by `renderProject` as `limitMs` - and past it the child is killed
+  and the run refuses with the file, the program, the limit and the last lines it printed. The
+  kill changes where the answer comes from rather than when: the run still ends on `close`, so a
+  refusal is never built from half a line, and a program that finished as the clock fired is a
+  render rather than a timeout. `src/render.js`, `docs/formats.md`, `test/render.test.js`,
+  `test/formats.test.js`. Proved by `test/render.test.js`.
+
+- **14bafad** · 2026-12-05 · Name the last entry after the step it repeats — the entry for the
   segment's last step was written in its own words rather than in the step's title, so the check
   that pairs every commit with an entry saw one with none, and the segment gate stopped on the one
   file whose only job is to describe work. This one names it after the step, stamps `6d5abdf`

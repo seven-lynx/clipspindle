@@ -3,7 +3,7 @@
 //
 // `assemble` schedules the cut and `overlays` places what goes on top; this module is the one reader
 // that turns both into something a renderer can execute, and the one caller of the program that does
-// it. Seven decisions hold it together:
+// it. Eight decisions hold it together:
 //
 //   a plan, then a program   the plan is data - `planRender` reads the project and says what the film
 //                            is, with no program and no side effect - and `renderArgv` turns that data
@@ -42,11 +42,18 @@
 //                            started, so the file a person opens is always a film that finished. An
 //                            export from an earlier run is left where it is, because comparing the
 //                            next attempt against it is the point of exporting again.
+//   a program has a limit    a render that has not finished within `DEFAULT_RENDER_LIMIT_MS` is stopped
+//                            rather than waited out, and the refusal names the program, the limit and
+//                            the last lines it printed. The value is a default a caller may name
+//                            another one for, because nothing here knows what a stated-quality render
+//                            of a feature-length cut takes on the machine in front of it - and a run
+//                            that waits for a child which never exits is a window nobody can close,
+//                            which is the worse of the two mistakes.
 //
-// The preview path, the program a render calls and the argv it builds are stated in `docs/formats.md`
-// under `## Preview and render`, and the delivery record a finished export writes is stated once there
-// under `## Exports`. `test/formats.test.js` holds the section to the files below, and fails if the
-// record is printed a second time.
+// The preview path, the program a render calls, the limit it is held to and the argv it builds are
+// stated in `docs/formats.md` under `## Preview and render`, and the delivery record a finished export
+// writes is stated once there under `## Exports`. `test/formats.test.js` holds the section to the files
+// below, and fails if the record is printed a second time.
 //
 // This module reads no flag and no `process.argv`. The caller names the project directory and the
 // program; the CLI is one caller of it, and a future GUI is a second caller rather than a second
@@ -76,6 +83,18 @@ import {
  * else, or for a wrapper script of some kind.
  */
 export const DEFAULT_RENDERER = 'ffmpeg';
+
+/**
+ * How long a render may run before this tree stops it: an hour.
+ *
+ * A render is minutes of work rather than the seconds a preview is, so a limit set near the length of
+ * a delivery would kill a slow machine that was working; a wedged encoder, on the other hand, never
+ * finishes at all, and waiting for one is the promise nobody can keep. An hour is past every film
+ * this engine plans and short of forever, and it is a default a caller may name another value for:
+ * nothing here can know what a stated-quality render of a feature-length cut takes on the machine in
+ * front of it.
+ */
+export const DEFAULT_RENDER_LIMIT_MS = 60 * 60 * 1000;
 
 /** Where a preview lands: beside the cut it was made from, because a preview is not a deliverable. */
 export const PREVIEW_FILE = 'edit/preview.mp4';
@@ -1016,16 +1035,49 @@ export function renderArgv({ plan, renderer = DEFAULT_RENDERER, quality = DELIVE
 }
 
 /**
- * Run the program once, and settle when it exits.
+ * A limit as a person reads it: the option is milliseconds, and the sentence about it is prose.
+ *
+ * The default is stated in hours because that is how long a render of a whole film is spoken about;
+ * a caller who names a shorter one in a test sees the number it named, because a sentence that
+ * rounded a 200 ms limit to "1 minute" would be a sentence about a different run.
+ */
+function limitWords(limitMs) {
+  if (limitMs < 60_000) return `${limitMs} ms`;
+  if (limitMs % 3_600_000 === 0) {
+    const hours = limitMs / 3_600_000;
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+  const minutes = Math.round(limitMs / 60_000);
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+/** A limit a caller names is a number of milliseconds, or it is the caller's own bug. */
+function limitOf(limitMs) {
+  if (typeof limitMs !== 'number' || !Number.isFinite(limitMs) || limitMs < 1) {
+    throw new TypeError(`a render limit is a number of milliseconds, at least 1, not ${show(limitMs)}`);
+  }
+  return limitMs;
+}
+
+/**
+ * Run the program once, and settle when it exits - or stop it when it has had its hour.
  *
  * The last few lines it printed are kept, because a renderer's own words about a filter it would not
  * parse are what a person can act on, while an exit code on its own is a number nobody can. A command
  * this machine does not have is not the platform's `<command> is not recognized` - it is the refusal
  * that names the program and the way to point at another one.
+ *
+ * `limitMs` is the promise this function keeps that the old one could not: a program that never
+ * exits is killed rather than waited for, and the run ends on its own terms with a refusal naming the
+ * program and the limit. The kill is the whole of it - no second escalation - because a program that
+ * will not die is a machine's problem rather than this tree's. What the program printed is read in
+ * the `close` handler either way, so the words quoted are whole lines rather than a buffer cut in
+ * half by the clock.
  */
-function spawnProgram({ command, args, dir, id }) {
+function spawnProgram({ command, args, dir, id, limitMs }) {
   return new Promise((settle, refuse) => {
     let said = '';
+    let gaveUp = false;
 
     const keep = (text) => {
       said = `${said}\n${text}`.split('\n').filter((part) => part !== '').slice(-SAID_LINES).join('\n');
@@ -1047,7 +1099,17 @@ function spawnProgram({ command, args, dir, id }) {
     started.stdout.on('data', listen);
     started.stderr.on('data', listen);
 
+    // The clock the program is held to. It is cleared wherever the run settles - an `error` and a
+    // `close` both - because a timer still pending would keep the run, and a test's process, alive for
+    // the whole of a limit after the answer was already known.
+    const clock = setTimeout(() => {
+      gaveUp = true;
+      started.kill();
+    }, limitMs);
+    const stopClock = () => clearTimeout(clock);
+
     started.on('error', (error) => {
+      stopClock();
       refuse(
         error.code === 'ENOENT'
           ? new RenderError(
@@ -1059,6 +1121,19 @@ function spawnProgram({ command, args, dir, id }) {
     });
 
     started.on('close', (code) => {
+      stopClock();
+
+      // A program that finished as the clock fired is a render rather than a timeout: the race is
+      // real, and the file it wrote is the one that was asked for.
+      if (gaveUp && code !== 0) {
+        refuse(
+          new RenderError(
+            `${id}: ${show(command)} did not finish within ${limitWords(limitMs)} - this run stopped it rather than wait; ${said === '' ? 'it said nothing' : said}`,
+          ),
+        );
+        return;
+      }
+
       if (code === 0) {
         settle();
         return;
@@ -1078,11 +1153,17 @@ function spawnProgram({ command, args, dir, id }) {
  * per line - the shape `validate` prints, because it is the same person reading.
  *
  * A render that failed removes the output it started and leaves an earlier one alone: the file in
- * `exports/` is then either the last film that finished or no film at all.
+ * `exports/` is then either the last film that finished or no film at all. A render stopped at its
+ * limit is a render that failed, so it leaves the same nothing behind.
+ *
+ * `limitMs` bounds the program: a renderer that has not finished within it is killed, and the run is
+ * refused with the program, the limit and the last lines it printed. `previewProject` and
+ * `exportProject` keep the default, which is the hour `DEFAULT_RENDER_LIMIT_MS` states.
  *
  * Throws `RenderError` for everything `planRender` refuses, for a program that is not on the machine,
- * a non-zero exit and an exit that wrote nothing; `ProjectError` from `readProject`; and `TypeError`
- * for a renderer that is not a program and a dir that is not a path.
+ * a non-zero exit, an exit that wrote nothing and a program that did not finish in time; `ProjectError`
+ * from `readProject`; and `TypeError` for a renderer that is not a program, a dir that is not a path
+ * and a limit that is not a number of milliseconds.
  */
 export async function renderProject({
   dir,
@@ -1091,6 +1172,7 @@ export async function renderProject({
   path = PREVIEW_FILE,
   renderer = DEFAULT_RENDERER,
   quality = DELIVERY_QUALITY,
+  limitMs = DEFAULT_RENDER_LIMIT_MS,
 } = {}) {
   const plan = planRender({ dir, aspect_ratio, longEdge, path });
 
@@ -1099,12 +1181,13 @@ export async function renderProject({
   }
 
   const program = programOf(renderer);
+  const limit = limitOf(limitMs);
   const existed = isFile(plan.path);
   const { args } = renderArgv({ plan, renderer: program, quality });
 
   try {
     mkdirSync(dirname(plan.path), { recursive: true });
-    await spawnProgram({ command: program.command, args, dir: plan.dir, id: plan.relative });
+    await spawnProgram({ command: program.command, args, dir: plan.dir, id: plan.relative, limitMs: limit });
 
     if (!isFile(plan.path)) {
       throw new RenderError(
