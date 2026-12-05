@@ -463,7 +463,19 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-04 · Draw the cards' words — the words a `title_card` states reach the
+- **pending** · 2026-12-04 · End on the card — a kit that states an `end_card` closes on it:
+  `planRender` pushes one more segment after the last scene, `held_seconds` long and drawn through
+  the `drawtext` a card already uses, before anything reads the length, so `duration_seconds`, the
+  `-t` `renderArgv` closes the output at and the delivery record's `duration_seconds` all count it
+  rather than learning it afterwards. The card is joined by the same `cut` the loop makes between
+  two scenes, so there is no second way to append a segment, and a fade would make it shorter than
+  the seconds it is held. `END_CARD_SCENE` names the segment as `end-card`; `layerColor` draws its
+  words in the `text_color` its own block states, else the kit's `text` role, else `DRAWN_TEXT`, and
+  `renderArgv` paints it on the `background` its block states, else the kit's role. A kit with no
+  card, a project with no kit and a card that states no words all end where the cut ends. Proved by
+  `test/render.test.js`.
+
+- **4942d2c** · 2026-12-04 · Draw the cards' words — the words a `title_card` states reach the
   screen: `planRender` carries the `titles` `planOverlays` already returns, each placed rectangle
   scaled into the frame this film is drawn in, so a preview draws the card on the preview rather
   than below it, and `filterText` draws one `drawtext` per placed line inside it, one line height

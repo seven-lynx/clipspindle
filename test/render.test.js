@@ -38,6 +38,7 @@ import {
   DEFAULT_RENDERER,
   DELIVERY_QUALITY,
   DRAWN_TEXT,
+  END_CARD_SCENE,
   FADE_SECONDS,
   IMAGE_EXTENSIONS,
   PREVIEW_FILE,
@@ -576,6 +577,99 @@ test('a kit that names fonts and no type is reported rather than drawn empty', (
   assert.deepEqual(codes(plan), ['overlay-font-missing']);
   assert.equal(plan.findings[0].file, 'brands/default.yaml', 'the kit that has no type to name');
   assert.equal(plan.findings[0].field, 'fonts');
+});
+
+test('a kit that states an end card ends the film on it', (t) => {
+  const dir = kitted(t);
+  const plan = planRender({ dir });
+  const rect = plan.brand.end_card.rect;
+
+  assert.deepEqual(plan.findings, []);
+  assert.equal(plan.duration_seconds, 20, 'the cut is sixteen seconds, and the card is held for four more');
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), [...IDS, END_CARD_SCENE]);
+  assert.deepEqual(
+    plan.scenes.at(-1),
+    {
+      id: END_CARD_SCENE,
+      start_seconds: 16,
+      duration_seconds: KIT.end_card.held_seconds,
+      transition_in: 'cut',
+      drawn: true,
+      path: null,
+      absolute: null,
+      end_card: true,
+      background: null,
+    },
+    'the card is a segment of the film, where the cut ended and for as long as the kit says',
+  );
+  assert.deepEqual(plan.joins.at(-1), { index: 3, kind: 'cut' }, 'joined the way the cut joins its own scenes');
+
+  const { args, script } = renderArgv({ plan });
+
+  assert.equal(args[args.lastIndexOf('-t') + 1], '20', 'the output is closed at the length the plan reports');
+  assert.ok(
+    script.includes(
+      `drawtext=text=${KIT.end_card.text}:fontsize=${rect.height}:fontcolor=${KIT.colors.text}` +
+        `:x=${rect.x}:y=${rect.y}:expansion=none`,
+    ),
+    `the card is drawn in the rectangle the kit placed and the text role it states: ${script}`,
+  );
+  assert.ok(script.includes('[x2][s3]concat=n=2:v=1:a=0[v]'), 'the card is appended by the join, not beside it');
+});
+
+test('an end card draws in the colours its own block states', (t) => {
+  const dir = cut(t);
+  writeBrandKit({
+    dir,
+    kit: { ...KIT, end_card: { ...KIT.end_card, background: '#101010', text_color: '#ff0000' } },
+  });
+
+  const { args, script } = renderArgv({ plan: planRender({ dir }) });
+
+  assert.ok(
+    args.includes('color=c=#101010:s=720x1280:r=24:d=4'),
+    'the card stands on the background its own block names rather than on the kit\'s role',
+  );
+  assert.ok(script.includes('fontcolor=#ff0000'), 'and its words in the text colour it names');
+  assert.ok(
+    script.includes(`fontcolor=${KIT.colors.text}`),
+    'while the card the cut places still draws in the role the kit states',
+  );
+});
+
+test('a delivery counts the end card in its length and in its scenes', async (t) => {
+  const dir = kitted(t);
+  const exported = await exportProject({ dir, renderer: program(dir, WRITES) });
+
+  assert.equal(exported.record.duration_seconds, 20, 'the record repeats the film the card lengthened');
+  assert.deepEqual(exported.record.scenes.map((scene) => scene.id), [...IDS, END_CARD_SCENE]);
+  assert.equal(exported.record.scenes.at(-1).duration_seconds, KIT.end_card.held_seconds);
+});
+
+test('a kit that states no end card ends where the cut ends', (t) => {
+  const dir = kitted(t);
+  assert.equal(planRender({ dir }).duration_seconds, 20);
+
+  // The same project with the block taken off its kit: the length it planned before there was a card.
+  writeBrandKit({ dir, kit: { colors: KIT.colors } });
+  const plan = planRender({ dir });
+
+  assert.deepEqual(plan.findings, []);
+  assert.equal(plan.duration_seconds, 16);
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), IDS);
+  assert.equal(plan.titles.length, 1, 'the card the cut places, and nothing after it');
+  assert.equal(filterText(plan).includes(`text=${KIT.end_card.text}`), false, 'so nothing draws it');
+});
+
+test('a card with no words is not a segment the film ends on', (t) => {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { end_card: { held_seconds: KIT.end_card.held_seconds } } });
+
+  const plan = planRender({ dir });
+
+  assert.deepEqual(plan.findings, [], 'a card that states no words is an absence, not a fault');
+  assert.equal(plan.duration_seconds, 16, 'and a card nobody can read adds no seconds');
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), IDS);
 });
 
 test('a word a graph would read as its own is drawn as the word it is', (t) => {
