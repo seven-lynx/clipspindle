@@ -16,7 +16,19 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Run the renderer once on a fixture film — every test of a render read
+- **pending** · 2026-12-05 · Say what the suite does not prove — the README said what the suite is
+  and never what a green run leaves unproven, so a reader deciding whether to trust one had to read
+  the headers of twenty-odd test files to find out, and a reader does not. It is a list now, each
+  gap paired with what would cover it: no program is called except by the fixture film, no model is
+  loaded, no connection is opened, no media is decoded, and no font is measured on a machine
+  without one. The list is paired with the suite the way `docs/formats.md` is paired with the
+  modules - `test/package.test.js` reads every test file for a `skip` and fails when one it finds
+  is not named, so the list cannot drift behind the suite that made it true. It caught its own
+  first draft: three files skip, not the two the step's prose implied. `README.md`,
+  `test/package.test.js`. Proved by `test/package.test.js`.
+
+
+- **609f3fd** · 2026-12-05 · Run the renderer once on a fixture film — every test of a render read
   the argv the renderer would be handed, because the renderer was a script the test wrote: real
   child processes, real quoting, real failure states on every platform, and not one filter graph
   parsed by the program that has to parse it. A face without the glyph, a `concat` of two scenes

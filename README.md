@@ -146,7 +146,22 @@ npm test
 ```
 
 The suite reads tracked files only, so a clone has everything the gate needs and CI needs nothing
-local.
+local. What a green run does not prove is worth the same honesty:
+
+- **No program is called.** Every renderer test reads the argv a renderer would be handed, except
+  `test/fixtures.test.js`, which runs the one this machine has. What covers it: that test on a
+  machine with `ffmpeg`, and the published job, which installs the pair for exactly that.
+- **No model is loaded.** A backend is proved against `mock` and against a script, never against
+  weights. What covers it: a `local` generation run, which needs the two things `project.yaml`
+  states - the weights and the program.
+- **No connection is opened.** The page is served in-process and every test reads files. What
+  covers it: nothing here, on purpose - a test that reached the network would be a gate that fails
+  on a train.
+- **No media is decoded.** Except the fixture film, which a program draws and measures. What
+  covers it: `test/fixtures.test.js`, on a machine where the program exists.
+- **No font is measured on a machine without one.** `test/overlays.test.js` skips the caption
+  budget and `test/render.test.js` skips a caption wrapped in the kit's own type, where no system
+  font is installed. What covers it: a machine with a font, which every desktop has.
 
 ## Licence
 

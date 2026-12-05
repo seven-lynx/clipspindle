@@ -5,7 +5,7 @@
 // `npm test` meaningful from the first commit instead of green by absence.
 
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
@@ -293,4 +293,49 @@ test('a feature request asks for the verb, and a hole goes somewhere private', (
   assert.match(settings, /^blank_issues_enabled: false$/m, 'the blank issue is off');
   assert.match(settings, ADVISORY, 'and the private channel is offered beside the forms');
   assert.doesNotMatch(settings, /url:.*\/issues\/new/, 'with no link that sends a hole to the tracker');
+});
+
+// A green run is a claim, and a claim a reader cannot check is a slogan. What the suite does not
+// prove is the half a person has to know before trusting it, so the README carries the list - and
+// the list is read against the suite rather than believed: a test file that gains a skip and is not
+// named there fails here, which is the pairing `test/formats.test.js` keeps between the doc and the
+// closed lists it prints.
+
+/** The test files that can skip a case, read from the directory rather than listed in this file. */
+function skipping() {
+  return readdirSync(new URL('../test/', import.meta.url))
+    .filter((name) => name.endsWith('.test.js'))
+    .filter((name) => /\bt\.skip\(/.test(read(`test/${name}`)))
+    .map((name) => `test/${name}`)
+    .sort();
+}
+
+test('the README says what a green run does not prove', () => {
+  assert.ok(skipping().length > 0, 'the suite skips something, so there is a list to keep');
+
+  const readme = read('README.md');
+  const opened = readme.indexOf('## Test');
+  const closed = readme.indexOf('## Licence');
+  assert.ok(opened !== -1 && closed > opened, 'the test section is where a reader deciding looks');
+
+  const section = readme.slice(opened, closed);
+
+  // The four gaps a person weighing a green run has to know about. Each one is paired with what
+  // would cover it, because a list without that second half is a disclaimer rather than an account.
+  const gaps = ['No program is called', 'No model is loaded', 'No connection is opened', 'No media is decoded'];
+  for (const gap of gaps) assert.ok(section.includes(gap), `the list names "${gap}"`);
+
+  // Counted with the wrapping folded away, because where a line breaks is the README's business and
+  // whether a gap says what would cover it is the list's.
+  const covering = (section.replace(/\s+/g, ' ').match(/What covers it:/g) ?? []).length;
+  assert.equal(
+    (section.match(/^- \*\*/gm) ?? []).length,
+    covering,
+    'every gap in the list says what would cover it',
+  );
+
+  // And the list cannot drift behind the suite: a file that can skip a case is a file it names.
+  for (const file of skipping()) {
+    assert.ok(section.includes(file), `${file} can skip a case, so the list of unproven things names it`);
+  }
 });
