@@ -232,3 +232,65 @@ test('a hole is reported privately, and the front page says where', () => {
     'the policy cites no path that is not published',
   );
 });
+
+// A report arrives as "it does not work", and the two facts that would make it answerable are the
+// version and the command the person has already run. The forms ask for both, so the first reply
+// is about the fault rather than about what the fault was. Each template is read as the form it is:
+// one block per question, and a question that stops being required is the regression nobody sees.
+
+/** The questions a form asks, each with the block of text it owns. */
+function questions(source) {
+  const found = [];
+  for (const block of source.replace(/\r\n/g, '\n').split(/\n(?= {2}- type: )/)) {
+    const id = /^ {4}id: (\S+)$/m.exec(block);
+    if (id !== null) found.push({ id: id[1], block });
+  }
+  return found;
+}
+
+/** The questions a person cannot submit without answering, in the order the form asks them. */
+const insisted = (source) =>
+  questions(source)
+    .filter(({ block }) => /^ {6}required: true$/m.test(block))
+    .map(({ id }) => id);
+
+test('a bug report asks for the version, the command and what it printed', () => {
+  const form = '.github/ISSUE_TEMPLATE/bug_report.yml';
+  assert.ok(exists(form), `${form} is the form a fault arrives through`);
+
+  const text = read(form);
+  assert.deepEqual(
+    insisted(text),
+    ['version', 'command', 'printed', 'expected'],
+    'the four facts that make a report answerable are the four the form insists on',
+  );
+
+  // Every question is asked as a question, in words a person would use: a field labelled
+  // "Description" is the one that comes back holding a feeling rather than a fault.
+  for (const { id, block } of questions(text)) {
+    assert.match(block, /^ {6}label: \S.*\?$/m, `${id} is asked as a question a person would answer`);
+  }
+
+  // The command is the line the gate already ran, so the field reads it as one rather than as prose.
+  assert.match(text, /^ {6}render: powershell$/m, 'and the command is taken as the line it was');
+});
+
+test('a feature request asks for the verb, and a hole goes somewhere private', () => {
+  const feature = '.github/ISSUE_TEMPLATE/feature_request.yml';
+  const config = '.github/ISSUE_TEMPLATE/config.yml';
+  assert.ok(exists(feature), `${feature} is the form an idea arrives through`);
+  assert.ok(exists(config), `${config} is what keeps the blank issue off`);
+
+  assert.deepEqual(
+    insisted(read(feature)),
+    ['verb', 'intent'],
+    'a feature arrives as the command that got in the way and what it was for',
+  );
+
+  // Two doors, and neither of them blank: a report that skips the forms is the report that has to
+  // be answered twice, and a hole reported as an issue is one published before it is fixed.
+  const settings = read(config);
+  assert.match(settings, /^blank_issues_enabled: false$/m, 'the blank issue is off');
+  assert.match(settings, ADVISORY, 'and the private channel is offered beside the forms');
+  assert.doesNotMatch(settings, /url:.*\/issues\/new/, 'with no link that sends a hole to the tracker');
+});

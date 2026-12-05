@@ -16,7 +16,20 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Say how to report a hole — the tool runs a project's media through
+- **pending** · 2026-12-05 · Ask a better question — a report arrives as "it does not work", and
+  the two facts that would make it answerable are the version and the command the person has
+  already run to find the fault. The repository asked for neither, so the first round of every
+  report was spent asking. Two forms and no more: a fault is asked for as the version, the
+  command, what it printed and what was expected, all four required, so a report without them
+  cannot be submitted; an idea is asked for as the command that got in the way and what the
+  person was making, because a feature stated as a verb can be argued about and one stated as a
+  feeling cannot. The blank issue is off, and the one report that must not be public is offered
+  the private channel instead. `.github/ISSUE_TEMPLATE/bug_report.yml`,
+  `.github/ISSUE_TEMPLATE/feature_request.yml`, `.github/ISSUE_TEMPLATE/config.yml`,
+  `test/package.test.js`. Proved by `test/package.test.js`.
+
+
+- **42b1812** · 2026-12-05 · Say how to report a hole — the tool runs a project's media through
   `ffmpeg` and serves a page over the same functions the command line calls, and a person who
   finds a way past that had nowhere to send it but a public issue, where a usable report is a
   usable exploit. `SECURITY.md` names the private advisory flow as the channel, lists what counts

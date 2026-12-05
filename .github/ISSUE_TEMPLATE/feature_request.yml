@@ -1,0 +1,28 @@
+# A feature stated as a verb can be argued about; one stated as a feeling cannot. The two questions
+# below are what turn the second into the first, so both of them are required.
+name: Something is missing
+description: A thing you were trying to make, and the command that would not let you.
+title: "Something is missing: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One sentence of what you were making is worth more than a paragraph of what the tool should
+        be, so start with the video and work back to the command.
+
+  - type: textarea
+    id: verb
+    attributes:
+      label: Which command got in the way?
+      description: The verb you reached for, and what it refused or could not do.
+    validations:
+      required: true
+
+  - type: textarea
+    id: intent
+    attributes:
+      label: What were you trying to make?
+      description: The film, or the part of it, that the tool could not produce.
+    validations:
+      required: true
