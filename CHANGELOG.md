@@ -16,7 +16,20 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Wrap the delivery entry at the house line length — three lines of the
+- **pending** · 2026-12-05 · Run the suite on every push — `npm test` is the one check between a
+  change and `main`, and it ran when somebody remembered to run it: the README already promised
+  that a clone had everything the gate needed, and nothing acted on the promise. The workflow is
+  that act - on a push and on a pull request, on `ubuntu-latest` and on `windows-latest`, on the
+  Node major `engines` states, with no secret, no cache and no path that lives only in a local
+  clone, so a path test that disagrees with itself across the two platforms fails on the platform
+  it disagrees with rather than after a release. `test/package.test.js` holds the file to the
+  promise from the other side: the events and their lack of a branch filter, the version read from
+  `package.json` rather than repeated, both runners, the `npm test` step, and the three ways a job
+  starts depending on one machine. `.github/workflows/ci.yml`, `test/package.test.js`.
+  Proved by `test/package.test.js`.
+
+
+- **e433cf2** · 2026-12-05 · Wrap the delivery entry at the house line length — three lines of the
   entry below ran past a hundred columns, which `test/changelog.test.js` reads as a failure, so the
   segment gate stopped on a file whose only job is to describe work. This one reflows them, and
   stamps `02ffe95` beside them in the same commit. Proved by `test/changelog.test.js`.

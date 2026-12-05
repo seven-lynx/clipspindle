@@ -1,0 +1,45 @@
+# The one check between a change and `main`.
+#
+# The suite reads tracked files only, so a clone has everything this job needs: no media, no
+# model, no network, and no path that exists on one machine. That is the promise `README.md`
+# makes to a reader, and this is the job that keeps it true on every push rather than when
+# somebody remembers to run it.
+#
+# Two runners, because the failure this would otherwise find after a release is the one that
+# passes on the platform a change was written on: a path test that reads `\` as a separator on
+# one and as a character on the other is green on the machine it was typed into.
+name: The gate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: npm test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # Both platforms report. Cancelling the second hides the one that disagrees with the first,
+      # and a disagreement between them is the whole reason there are two.
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    steps:
+      - name: Read the tree
+        uses: actions/checkout@v4
+
+      - name: Install the node version the package states
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the one runtime dependency
+        run: npm install
+
+      - name: Run the suite
+        run: npm test

@@ -127,3 +127,70 @@ test('the README keeps the house line length, tables and fences aside', () => {
   assert.deepEqual(lines.filter((line) => line !== line.trimEnd()), [], 'no trailing whitespace');
   assert.ok(source.endsWith('\n'), 'the file ends with a newline');
 });
+
+// The workflow is the same kind of fact as the verbs and the licence: it says what the published
+// repository does with a change, so it is read from the tree rather than trusted. What it is held
+// to is the promise the README already makes - a clone has everything the gate needs - because a
+// workflow that reaches for a local directory, a secret or a cached path is a workflow that only
+// runs on the machine it was written on, and a stranger's red run is the first anyone hears of it.
+
+/** The one workflow, read as text: one file, so the suite needs no YAML parser to see it. */
+const WORKFLOW = '.github/workflows/ci.yml';
+
+test('a clone runs the gate: the workflow runs the suite on every push', () => {
+  assert.ok(exists(WORKFLOW), `${WORKFLOW} is what runs the gate on a change`);
+
+  // Read once, with the line endings this repository is checked out on folded away, so every
+  // pattern below reads as the file a person sees rather than as the platform they are on.
+  const text = read(WORKFLOW).replace(/\r\n/g, '\n');
+
+  // Both doors into `main`: a push to a branch, and a pull request against one. A filter on
+  // either would put work back to "it runs when someone remembers", which is the absence this
+  // file exists to end.
+  const opening = text.split('\n').indexOf('on:');
+  assert.notEqual(opening, -1, 'the workflow states the events it runs on');
+  const events = [];
+  for (const line of text.split('\n').slice(opening + 1)) {
+    if (line.trim() === '') continue;
+    if (!line.startsWith(' ')) break;
+    events.push(line.trim());
+  }
+
+  assert.ok(events.includes('push:'), 'every push runs the suite');
+  assert.ok(events.includes('pull_request:'), 'and so does every pull request');
+  assert.doesNotMatch(events.join(' '), /branches:/, 'neither is narrowed to the branches that already pass');
+
+  // The version is the one `engines` states, read from the package rather than repeated here, so
+  // a bump that leaves the workflow on the old major fails on the side that moved.
+  const doc = JSON.parse(read('package.json'));
+  const major = />=\s*(\d+)/.exec(doc.engines.node)?.[1];
+  assert.ok(major, 'the package states the node version it needs');
+  assert.match(text, /actions\/setup-node/, 'the workflow pins a version with the action that does it');
+  assert.match(
+    text,
+    new RegExp(`node-version:\\s*['"]?${major}['"]?\\s*$`, 'm'),
+    `the workflow pins Node ${major}, as the package does`,
+  );
+
+  for (const os of ['ubuntu-latest', 'windows-latest']) {
+    assert.ok(text.includes(os), `the suite runs on ${os}`);
+  }
+  assert.match(text, /^ {8}run: npm test$/m, 'and the job is the suite, run through the script that names it');
+
+  // Three ways a job starts depending on one machine: a secret, a cache of a directory that only
+  // a clone has, and a path under a tree that is not published. The last is the same list
+  // `rundown guard` keeps out of tracked files, read here from the other side so the two cannot
+  // disagree about what a local path is.
+  assert.doesNotMatch(text, /secrets\./, 'a job that needs a secret is not one a stranger can run');
+  assert.doesNotMatch(text, /cache:/, 'and a cache of a local directory is the same dependence');
+  assert.doesNotMatch(
+    text,
+    /clipspindle-local|rundown|clinerules|github\/skills/i,
+    'nothing published names a tree that lives only in a local clone',
+  );
+
+  // The job has to be able to go red: a step that swallows its own exit is a green run over a red
+  // suite, which is the failure worse than no workflow at all.
+  assert.doesNotMatch(text, /continue-on-error/, 'a failing step fails the job');
+});
+
