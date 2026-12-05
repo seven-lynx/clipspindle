@@ -11,12 +11,14 @@
 //                                refuses, is a `ProjectError` naming the file: nothing was read, so
 //                                there is no project to report on
 //   the machine is the other half   what the project says is one question, and whether this machine
-//                                can run it is another: a renderer that is not installed, and a
-//                                `local` job whose weights are gone or whose program is not there,
+//                                can run it is another: a renderer that is not installed, the
+//                                `ffprobe` that reads a delivery back, and a `local` job whose weights
+//                                are gone or whose program is not there,
 //                                are findings beside the rest, made before a render starts rather
 //                                than one scene at a time. They are asked of the modules that refuse
-//                                such a run - `./backends/local.js` for the model's pair and
-//                                `./render.js` for the program it defaults to - so `validate` and a
+//                                such a run - `./backends/local.js` for the model's pair,
+//                                `./render.js` for the program it defaults to, and `./export.js` for
+//                                the probe a delivery is measured with - so `validate` and a
 //                                run cannot answer one question two ways, and they are marked as the
 //                                machine's, so a caller can tell what the project has to change from
 //                                what this computer has to install.
@@ -31,6 +33,7 @@
 import { basename, resolve } from 'node:path';
 
 import { BACKEND_NAME as LOCAL_NAME, findCommand, isFile } from './backends/local.js';
+import { PROBE_PROGRAM, findProbe } from './export.js';
 import { PROJECT_FILE, readProject, validateProject } from './project.js';
 import { DEFAULT_RENDERER } from './render.js';
 
@@ -52,6 +55,11 @@ function show(value) {
  * already planned, generated and cut the film. It is the program `src/render.js` refuses by name,
  * looked up the way it is started - by the same walk `generation.local.runtime.command` gets, so this
  * module reads `PATH` in no second way - and nothing is reported for a renderer the machine has.
+ *
+ * The probe that reads a delivery back is asked of `findProbe` in `./export.js`, for the same reason
+ * and in the same place: an export refuses a machine it cannot measure a film on, so a person hears
+ * it here before they have planned, generated and cut one. Only one of the pair is reported, because
+ * one install holds both and a machine with neither has one repair.
  *
  * The pair is reported only for a project that names `local`: a `mock` run asks no model for
  * anything, and a finding about weights nobody asked for is noise. Nothing is reported for a `local`
@@ -82,6 +90,20 @@ function machineFindings({ dir, project, renderer = DEFAULT_RENDERER }) {
       message:
         `no program ${show(renderer)} is on this machine - preview and export start it, so install ` +
         'it, or name another with --renderer',
+    });
+  } else if (findProbe({ dir, renderer }) === null) {
+    // The probe is reported only for a machine that has the renderer, because the pair is one
+    // install: a person told to install two programs is being told the same thing twice, and a
+    // machine with neither has one repair. `findProbe` is what an export asks, so the report and the
+    // refusal name the same absence rather than two.
+    findings.push({
+      code: 'renderer-probe-missing',
+      scope: 'machine',
+      command: PROBE_PROGRAM,
+      message:
+        `no program ${show(PROBE_PROGRAM)} is on this machine - export reads the film it wrote back ` +
+        `before it writes the record, so install it beside ${show(renderer)}, or name one as the ` +
+        "renderer's probe",
     });
   }
 

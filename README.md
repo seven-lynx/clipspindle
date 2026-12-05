@@ -36,7 +36,9 @@ record a job leaves, and the YAML subset the reader accepts.
 
 - Node 22 or newer. ClipSpindle is ESM, and it has one runtime dependency: `fontkit`, which reads
   the font a kit names so a caption is measured in the type it is drawn in rather than in a guess.
-- `ffmpeg` on `PATH` for `preview` and `export`, which is where the frames are drawn.
+- `ffmpeg` and `ffprobe` on `PATH` for `preview` and `export`: the first draws the frames, and the
+  second reads the delivery back so its record cannot claim a film nobody has. They ship as one
+  install.
 - Nothing else, and nothing leaves the machine: the page binds `127.0.0.1` and the tool opens no
   connection of its own.
 

@@ -38,7 +38,7 @@ import {
   readBrandKit,
   writeBrandKit,
 } from '../src/brand.js';
-import { CAPTION_EXTENSION, EXPORT_FORMATS, exportProject } from '../src/export.js';
+import { CAPTION_EXTENSION, EXPORT_FORMATS, PROBE_PROGRAM, exportProject } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { BRIEF_FILE } from '../src/init.js';
 import { LOG_EVENTS } from '../src/logs.js';
@@ -296,10 +296,22 @@ test('the doc states the delivery default rule the preview already follows', () 
 });
 
 /**
+ * The probe half of the stub pair: it reads the argv the stub renderer kept as the film's bytes and
+ * reports the frame the graph scales to and the length `-t` closes it at - what an install that drew
+ * the film the plan asked for would report.
+ */
+const PROBE = `import { readFileSync } from 'node:fs';
+const drawn = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
+const [, width, height] = /scale=(\\d+):(\\d+)/.exec(drawn[drawn.indexOf('-filter_complex') + 1]);
+process.stdout.write(JSON.stringify({ streams: [{ width: Number(width), height: Number(height) }], format: { duration: drawn.at(-2) } }));
+`;
+
+/**
  * The worked example as a project `export` can deliver: the three files the doc prints, the media
  * they name, and the shape `project.yaml` states changed to the one the test is about. The renderer
- * is the stub `test/render.test.js` uses - a script `node` runs - so a delivery is a real child
- * process with no video tool installed.
+ * is the stub pair `test/render.test.js` uses - the program that draws the film and the probe that
+ * reads it back, both scripts `node` runs - so a delivery is a real child process with no video tool
+ * installed.
  */
 function deliverable(t, aspect_ratio) {
   const dir = mkdtempSync(join(tmpdir(), 'clipspindle-formats-'));
@@ -325,10 +337,19 @@ function deliverable(t, aspect_ratio) {
 
   writeFileSync(
     join(dir, 'renderer.mjs'),
-    "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv.at(-1), 'film');\n",
+    "import { writeFileSync } from 'node:fs';\n" +
+      'writeFileSync(process.argv.at(-1), JSON.stringify(process.argv.slice(2)));\n',
   );
+  writeFileSync(join(dir, 'probe.mjs'), PROBE);
 
-  return { dir, renderer: { command: process.execPath, args: [join(dir, 'renderer.mjs')] } };
+  return {
+    dir,
+    renderer: {
+      command: process.execPath,
+      args: [join(dir, 'renderer.mjs')],
+      probe: { command: process.execPath, args: [join(dir, 'probe.mjs')] },
+    },
+  };
 }
 
 /** The record an export wrote, read back as the data the file holds. */
@@ -421,6 +442,8 @@ test('the doc states the preview path and the program a render calls', () => {
   assert.ok(text.includes(`crf ${PREVIEW_QUALITY.crf}`), 'the section names the preview crf');
   assert.ok(text.includes(DEFAULT_RENDERER), `the section names ${DEFAULT_RENDERER}`);
   assert.ok(text.includes(`crf ${DELIVERY_QUALITY.crf}`), 'the section names the delivery crf');
+  assert.ok(text.includes(PROBE_PROGRAM), `the section names ${PROBE_PROGRAM}, which reads a delivery back`);
+  assert.match(text.replace(/\s+/g, ' '), /within one frame at the record's rate/, 'and the measurement it holds a film to');
   assert.match(text, /## Exports/, 'the record is named where it is stated');
   assert.doesNotMatch(
     text,

@@ -18,10 +18,14 @@
 //   the record is the run  `exports/<name>.yaml` keeps the settings the render actually used -
 //                           format, frame, rate, the program, the length - and the software version
 //                           that made it, beside the film it describes. It is written from the plan the
-//                           render drew from rather than from the flags, so a record and the film
-//                           beside it cannot disagree. `format` is the name a caller asked for, or
-//                           `null` when the project supplied the shape: a name invented for a shape
-//                           nobody named would be the record claiming a request no one made.
+//                           render drew from rather than from the flags, and the film itself is
+//                           measured against it first - the `ffprobe` that ships beside the renderer
+//                           reads the frame and the length the file really carries, and a disagreement
+//                           refuses the export - so a record and the film beside it cannot disagree
+//                           even when an encoder did not draw what it was told to. `format` is the name
+//                           a caller asked for, or `null` when the project supplied the shape: a name
+//                           invented for a shape nobody named would be the record claiming a request
+//                           no one made.
 //   version is a fact       the software version is read from this package's own `package.json`, not
 //                           asked of a caller who would have to remember to pass it and would one day
 //                           pass the wrong one. A build that is not this package may name its own.
@@ -41,9 +45,11 @@
 // program; the CLI is one caller of it, and a future GUI is a second caller rather than a second
 // pipeline.
 
+import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, extname, join } from 'node:path';
 
+import { findCommand, isFile } from './backends/local.js';
 import { SCHEMA_VERSION } from './formats.js';
 import { readProject } from './project.js';
 import {
@@ -90,6 +96,9 @@ export const EXPORT_FORMATS = Object.freeze({
 
 /** The extension a caption file beside a delivery carries. */
 export const CAPTION_EXTENSION = '.srt';
+
+/** The program that reads a film back: the probe that ships in the same install as the renderer. */
+export const PROBE_PROGRAM = 'ffprobe';
 
 /**
  * A delivery the project cannot have, and why.
@@ -199,6 +208,122 @@ function programName(renderer) {
   return typeof renderer === 'string' ? renderer : String(renderer?.command ?? '');
 }
 
+/** The arguments a program carries ahead of its own: a renderer or a probe may be `{ command, args }`. */
+function leadingArgs(program) {
+  return Array.isArray(program?.args) ? program.args.map(String) : [];
+}
+
+/**
+ * The program that reads a delivery back, or `null` when this machine has none.
+ *
+ * Three places, in the order a person would look. A `probe` a caller named on the renderer comes
+ * first, because a build that lives elsewhere is a pair it names rather than one this engine can
+ * guess. Then `ffprobe` beside the program that will draw the film: an install is one directory with
+ * both in it, so the probe of the `ffmpeg` this project renders with is the one that can read what it
+ * wrote. Then `ffprobe` on `PATH`, which is what finds a pair when the renderer was named by a name
+ * rather than by a path - the `--renderer ffmpeg` a person types.
+ *
+ * Both walks are `findCommand` and `isFile` from `./backends/local.js`, so this is the same reading
+ * of `PATH` a local run makes rather than a second one, and `src/validate.js` asks this function
+ * rather than repeating the order.
+ */
+export function findProbe({ dir, renderer = DEFAULT_RENDERER } = {}) {
+  const named = typeof renderer === 'object' && renderer !== null ? renderer.probe : undefined;
+  if (named !== undefined && named !== null) {
+    return { command: programName(named), args: leadingArgs(named) };
+  }
+
+  const drawn = findCommand(programName(renderer), { cwd: dir });
+  if (drawn !== null) {
+    const beside = join(dirname(drawn), PROBE_PROGRAM);
+    for (const candidate of [`${beside}${extname(drawn)}`, beside]) {
+      if (isFile(candidate)) return { command: candidate, args: [] };
+    }
+  }
+
+  const onPath = findCommand(PROBE_PROGRAM, { cwd: dir });
+  return onPath === null ? null : { command: onPath, args: [] };
+}
+
+/**
+ * The argv a probe is handed: one film's frame and length, as JSON on its standard output.
+ *
+ * `stream=width,height:format=duration` is one `-show_entries` with two sections, which is the form
+ * every `ffprobe` since the first one reads, and `-v error` keeps its chatter off the stream this
+ * module parses.
+ */
+function probeArgv(file) {
+  return [
+    '-v',
+    'error',
+    '-select_streams',
+    'v:0',
+    '-show_entries',
+    'stream=width,height:format=duration',
+    '-of',
+    'json',
+    file,
+  ];
+}
+
+/**
+ * Run the probe once, and keep what it printed.
+ *
+ * Its own reader rather than `src/render.js`'s: that one keeps the last lines a renderer wrote on its
+ * error stream, because a renderer's failure is what it says, and this one keeps the standard output
+ * it was asked for and refuses anything but a clean exit. Neither is the other's special case.
+ */
+function readFilm({ file, program, relative }) {
+  return new Promise((settle, refuse) => {
+    let out = '';
+    let said = '';
+
+    const started = spawn(program.command, [...program.args, ...probeArgv(file)], {
+      cwd: dirname(file),
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+
+    started.stdout.setEncoding('utf8');
+    started.stderr.setEncoding('utf8');
+    started.stdout.on('data', (chunk) => {
+      out += chunk;
+    });
+    started.stderr.on('data', (chunk) => {
+      said += chunk;
+    });
+
+    started.on('error', (error) => {
+      refuse(
+        error.code === 'ENOENT'
+          ? new ExportError(
+              `${relative}: no program ${show(program.command)} is on this machine - a delivery is read ` +
+                'back before its record is written',
+              error,
+            )
+          : new ExportError(
+              `${relative}: ${show(program.command)} would not start - ${error.message}`,
+              error,
+            ),
+      );
+    });
+
+    started.on('close', (code) => {
+      if (code === 0) {
+        settle(out);
+        return;
+      }
+      refuse(
+        new ExportError(
+          `${relative}: ${show(program.command)} exited ${code} - ${
+            said.trim() === '' ? 'it said nothing' : said.trim()
+          }`,
+        ),
+      );
+    });
+  });
+}
+
 /**
  * The record as a file can hold it: a `null` line is one the run did not state, and the YAML subset
  * has no form for a `null` - so the line is left out rather than written empty, which is the rule
@@ -207,6 +332,67 @@ function programName(renderer) {
  */
 function written(record) {
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null));
+}
+
+/**
+ * What a probe said about one film: the frame it really fills and how long it really runs.
+ *
+ * A probe whose output is not the JSON it was asked for is a refusal rather than a measurement of
+ * zero, because a number filled in here would be the record lying in a smaller way than the one this
+ * measurement exists to catch.
+ */
+async function measureFilm({ rendered, probe }) {
+  const out = await readFilm({ file: rendered.path, program: probe, relative: rendered.relative });
+
+  let said;
+  try {
+    said = JSON.parse(out);
+  } catch {
+    throw new ExportError(
+      `${rendered.relative}: ${show(probe.command)} did not answer with the film's frame and length - ` +
+        `it said ${show(out.trim())}`,
+    );
+  }
+
+  const [stream] = Array.isArray(said?.streams) ? said.streams : [];
+  const width = Number(stream?.width);
+  const height = Number(stream?.height);
+  const duration_seconds = Number(said?.format?.duration);
+
+  if (!Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(duration_seconds)) {
+    throw new ExportError(
+      `${rendered.relative}: ${show(probe.command)} read no frame and no length out of the film - ` +
+        'a delivery has to be measurable',
+    );
+  }
+
+  return { resolution: `${width}x${height}`, duration_seconds };
+}
+
+/**
+ * Hold the film to what its record is about to claim: the frame equal, and the length within one
+ * frame at the record's rate.
+ *
+ * The allowance is the frame grid's rather than a fudge: a container's duration is a float and the
+ * last frame's presentation time is the sum of the ones before it, so a film that runs exactly the
+ * length the plan asked for can still be reported a few milliseconds either side of it. Past that,
+ * the export fails - a record that disagrees with its film is worse than no delivery, because
+ * nothing downstream can see the difference.
+ */
+function assertDelivered({ rendered, measured }) {
+  if (measured.resolution !== rendered.frame.resolution) {
+    throw new ExportError(
+      `${rendered.relative}: the film is ${measured.resolution} and the record would say ` +
+        `${rendered.frame.resolution} - a delivery of another shape is not the one that was planned`,
+    );
+  }
+
+  if (Math.abs(measured.duration_seconds - rendered.duration_seconds) > 1 / rendered.frame.fps) {
+    throw new ExportError(
+      `${rendered.relative}: the film runs ${measured.duration_seconds}s and the record would say ` +
+        `${rendered.duration_seconds}s - more than one frame apart at ${rendered.frame.fps} fps`,
+    );
+  }
 }
 
 /**
@@ -300,9 +486,10 @@ export async function previewProject({ dir, renderer = DEFAULT_RENDERER } = {}) 
  * over the first: the record is the run's, not a history of runs - a job record keeps its steps
  * because a resume needs them, and a delivery has nothing to resume.
  *
- * Throws `ExportError` for a format no export can fill, and everything `renderProject` throws for a
- * project that cannot be rendered: a delivery is a render first, and the record is written only after
- * the film is there.
+ * Throws `ExportError` for a format no export can fill, for a machine with no probe to read the film
+ * back, and for a film whose frame or length is not the one the record would claim; and everything
+ * `renderProject` throws for a project that cannot be rendered: a delivery is a render first, the
+ * measurement second, and the record is written only once both have happened.
  */
 export async function exportProject({
   dir,
@@ -317,6 +504,19 @@ export async function exportProject({
     asked === null ? (shapeOf(dir) ?? EXPORT_FORMATS[DEFAULT_FORMAT]) : EXPORT_FORMATS[asked];
   const name = asked ?? nameOf(aspect_ratio);
 
+  // The probe is resolved before the render, because a machine without one is a machine that cannot
+  // deliver, and 15/03's rule is that nothing is discovered at the last step that could be discovered
+  // at the first: this refuses before a render is spent rather than after it. A machine missing the
+  // renderer too is left to the render, which names the program the person actually asked for - one
+  // refusal, and the one they can act on first.
+  const probe = findProbe({ dir, renderer });
+  if (probe === null && findCommand(programName(renderer), { cwd: dir }) !== null) {
+    throw new ExportError(
+      `no program ${show(PROBE_PROGRAM)} is on this machine - an export reads the film it wrote back, ` +
+        `so install it beside ${show(programName(renderer))}, or name one as the renderer's probe`,
+    );
+  }
+
   const rendered = await renderProject({
     dir,
     aspect_ratio,
@@ -324,6 +524,11 @@ export async function exportProject({
     renderer,
     quality: DELIVERY_QUALITY,
   });
+
+  // The film is measured before its record is written, and a film that does not match refuses the
+  // export: the numbers below are what every later reader trusts in place of opening the file.
+  const measured = await measureFilm({ rendered, probe });
+  assertDelivered({ rendered, measured });
 
   const captions = writeCaptions({ rendered, name });
   const record = recordOf({

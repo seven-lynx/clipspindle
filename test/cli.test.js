@@ -228,9 +228,14 @@ test('a script drives a whole project, and every read is the report the engine m
   assert.equal(plan.status, 0, plan.stderr);
   assert.match(plan.stdout, /^Replanned 3 scenes in .*storyboard\.yaml$/m);
 
-  // The renderer is named rather than defaulted: `validate` reports a machine that has no `ffmpeg`,
-  // and this test is about the project, not about the machine the suite happens to run on.
-  const check = clipspindle(['validate', '--renderer', process.execPath], dir);
+  // The machine is named rather than defaulted: `validate` reports a machine that has no `ffmpeg`,
+  // and now the `ffprobe` an export measures its delivery with - and this test is about the project,
+  // not about the machine the suite happens to run on. The pair is two files, because `validate` asks
+  // whether a program is there and never starts one.
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  for (const name of ['ffmpeg.cmd', 'ffprobe.cmd']) writeFileSync(join(dir, 'bin', name), '@echo off\n');
+
+  const check = clipspindle(['validate', '--renderer', 'bin/ffmpeg.cmd'], dir);
   assert.equal(check.status, 0, check.stderr);
 
   mockBackend(dir);

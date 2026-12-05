@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Export the shape the project states — a delivery that named no format
+- **pending** · 2026-12-05 · The delivery measures its own film — the record's frame, rate and length
+  were the plan's arithmetic, so an encoder that ran out of room or a graph that dropped a scene left
+  a record describing a film nobody had, and every later reader trusted it instead of opening the
+  file. `exportProject` now asks the `ffprobe` that ships beside its `ffmpeg` for the width, the
+  height and the duration of what it wrote, and holds them against the record it is about to write -
+  the frame equal, the length within one frame at the record's rate - refusing with both numbers past
+  that. The probe is resolved before the render, so a machine without one fails before it spends a
+  render rather than after it, and `validate` names the same absence as `renderer-probe-missing`
+  beside `renderer-missing`. `README.md` and `docs/formats.md` name the pair as one install.
+  `src/export.js`, `src/validate.js`, `test/render.test.js`, `test/validate.test.js`,
+  `test/formats.test.js`, `test/cli.test.js`. Proved by `test/render.test.js` and
+  `test/validate.test.js`.
+
+
+- **e87d811** · 2026-12-05 · Export the shape the project states — a delivery that named no format
   followed `DEFAULT_FORMAT`, so a project stating `4:5` was delivered as `9:16` while `preview` of
   the same project was `4:5`: two commands describing one film in two shapes, and neither saying so.
   `exportProject` now reads the shape off `project.yaml` before the render - the film's name is made

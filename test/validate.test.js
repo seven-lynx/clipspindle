@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -26,20 +26,31 @@ const run = (args, cwd, options = {}) =>
   spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', ...options });
 
 /**
- * The renderer every test that is not about the renderer names.
+ * The renderer every test that is not about the renderer names: a stub pair written into the project,
+ * `bin/ffmpeg.cmd` and the `ffprobe` beside it.
  *
  * `validate` reports a program this machine does not have, and `ffmpeg` is on no machine the suite
- * can assume: naming the Node that runs the suite - an absolute path, and a file - gives the report
- * one thing to hold against a project rather than two, so a test about a missing asset says what it
- * means wherever it runs.
+ * can assume: naming a pair that really is on disk gives the report one thing to hold against a
+ * project rather than two, so a test about a missing asset says what it means wherever it runs. Both
+ * halves are written because an export measures the film it wrote with the probe of the install that
+ * drew it, and a renderer with nothing beside it is a finding of its own. They are files rather than
+ * programs: `validate` asks whether a program is there and never starts it.
+ *
+ * The path it answers is absolute, and the pair is written into the project: a `--renderer` path
+ * resolves against the directory a render starts in, which is the project rather than the caller's.
  */
-const RENDERER = process.execPath;
+function stubPair(dir) {
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  for (const name of ['ffmpeg.cmd', 'ffprobe.cmd']) writeFileSync(join(dir, 'bin', name), '@echo off\n');
+  return join(dir, 'bin', 'ffmpeg.cmd');
+}
 
 /** `validate` for a project whose machine is not the question. */
-const checked = (dir) => validate(dir, { renderer: RENDERER });
+const checked = (dir) => validate(dir, { renderer: stubPair(dir) });
 
 /** The command line, with the renderer named for the same reason: `--renderer` is the flag. */
-const cli = (args, cwd, options = {}) => run([...args, '--renderer', RENDERER], cwd, options);
+const cli = (args, cwd, options = {}) =>
+  run([...args, '--renderer', stubPair(resolve(cwd ?? process.cwd(), args[1] ?? '.'))], cwd, options);
 
 const read = (rel) =>
   readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -304,9 +315,9 @@ test('a renderer this machine has reports nothing, and the default is looked for
   const dir = fixture(t);
 
   assert.deepEqual(
-    validate(dir, { renderer: process.execPath }).findings,
+    validate(dir, { renderer: stubPair(dir) }).findings,
     [],
-    'a program that is a file on disk is one this machine has',
+    'a program that is a file on disk, with the probe it is measured with beside it, is a machine that can deliver',
   );
 
   // A PATH holding nothing at all: the same walk `findCommand` makes finds no `ffmpeg`, so the
@@ -324,12 +335,36 @@ test('a renderer this machine has reports nothing, and the default is looked for
     'one finding and the sentence that closes it, and nothing about the project',
   );
 
-  // The same machine, the same PATH, and a program named that really is a file: nothing to report.
-  const named = run(['validate', dir, '--renderer', process.execPath], dir, {
+  // The same machine, the same PATH, and a stub pair that really is a file: nothing to report - and
+  // one finding, because a machine with neither program is a machine with one repair.
+  const named = run(['validate', dir, '--renderer', stubPair(dir)], dir, {
     env: { ...process.env, PATH: empty },
   });
   assert.equal(named.status, 0, named.stdout);
-  assert.match(named.stdout, /: nothing to report\n$/, 'the stub program is the whole of what was missing');
+  assert.match(named.stdout, /: nothing to report\n$/, 'the stub pair is the whole of what was missing');
+});
+
+test('a machine with the renderer and no probe says what an export would be missing', (t) => {
+  const dir = fixture(t);
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(join(dir, 'bin', 'ffmpeg.cmd'), '@echo off\n');
+
+  // The PATH is emptied for the reason the test above empties it: `ffprobe` is on the machine the
+  // suite happens to run on often enough that the finding would otherwise be about that machine.
+  const empty = join(dir, 'empty');
+  mkdirSync(empty);
+
+  const { status, stdout } = run(['validate', dir, '--renderer', 'bin/ffmpeg.cmd'], dir, {
+    env: { ...process.env, PATH: empty },
+  });
+
+  assert.equal(status, 1, 'a delivery this machine cannot measure is a problem, not a note');
+  assert.equal(
+    stdout,
+    'no program "ffprobe" is on this machine - export reads the film it wrote back before it writes ' +
+      'the record, so install it beside "bin/ffmpeg.cmd", or name one as the renderer\'s probe\n' +
+      `${dir.split(/[\\/]/).pop()}: 1 problem\n`,
+  );
 });
 
 test('--json says which findings are the machine\'s and which are the project\'s', (t) => {

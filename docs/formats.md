@@ -751,9 +751,10 @@ name when the project supplied it: a `4:5` project delivered without a flag land
 ### The record
 
 `exports/<format>.yaml` keeps the settings the render actually used, in this order, with no line for
-anything the run did not state. It is read off the render rather than off the flags, so a record and
-the film beside it cannot disagree, and it carries no timestamp: exporting the same cut twice writes
-the same bytes.
+anything the run did not state. It is read off the render rather than off the flags, and the film
+itself is read back before the record is written - the section below says what an export measures and
+what it refuses - so a record and the film beside it cannot disagree. It carries no timestamp
+either: exporting the same cut twice writes the same bytes.
 
 | Key | What it holds |
 |---|---|
@@ -806,6 +807,21 @@ it.
 
 `ffmpeg` is the default program, looked up on `PATH` the way a person who installed it expects; a
 project may name another command, with its own leading arguments, for a build that lives elsewhere.
+
+`ffprobe` is the second half of that install, and it is what an export measures with. It is looked
+for in three places, in this order: a probe the caller named on the renderer, which is how a build
+that lives elsewhere names its own pair; `ffprobe` beside the program that draws the film, because
+an install is one directory with both in it; and then `ffprobe` on `PATH`. A machine with `ffmpeg`
+and no `ffprobe` is refused before a render is spent rather than after it, and `validate` reports
+the same absence as a machine finding, so a person hears it before they plan, generate and cut a
+film.
+
+The film is read back before its record is written, and the two numbers that matter are held against
+the plan: the frame must be the one the record would state, and the length must be within one frame
+at the record's rate. The allowance is the frame grid's rather than a fudge - a container's duration
+is a float, and the last frame's presentation time is the sum of the ones before it - and beyond it
+the export fails rather than write a record a film does not answer to. `preview` is not measured: it
+writes no record and claims nothing.
 
 The argv is built from the plan rather than from the flags: one input per scene - a colour for a drawn
 scene, a still looped for its length for an image - one input per audio track, a `-filter_complex`

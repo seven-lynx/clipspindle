@@ -27,6 +27,7 @@ import {
   EXPORT_FORMATS,
   ExportError,
   exportProject,
+  findProbe,
   previewProject,
   softwareVersion,
   srtText,
@@ -233,18 +234,54 @@ function recordOf(dir, format) {
 /**
  * The renderer a machine has: a script the test writes and `node` runs, so a render is a real child
  * process without a video tool being installed anywhere the suite runs.
+ *
+ * It is a pair - the program that draws the film and the probe that reads it back - because an
+ * install is one, and an export measures what it wrote before it records it. `probeBody` is the
+ * second half, so a test that is about something else gets a probe that reports the plan's own
+ * numbers and need not mention it.
  */
 let programs = 0;
-function program(dir, body) {
+function program(dir, body, probeBody = MEASURES) {
   programs += 1;
   const path = join(dir, `renderer-${programs}.mjs`);
+  const probePath = join(dir, `probe-${programs}.mjs`);
   writeFileSync(path, body);
-  return { command: process.execPath, args: [path] };
+  writeFileSync(probePath, probeBody);
+  return {
+    command: process.execPath,
+    args: [path],
+    probe: { command: process.execPath, args: [probePath] },
+  };
 }
 
 /** A program that draws the film, and keeps the argv it was handed as the film's bytes. */
 const WRITES = `import { writeFileSync } from 'node:fs';
 writeFileSync(process.argv.at(-1), JSON.stringify(process.argv.slice(2)));
+`;
+
+/**
+ * The plan the stub renderer was handed, read out of the film it left: the frame the graph scales to
+ * and the length `-t` closes it at. Every probe below starts from these two lines.
+ */
+const PLANNED = `import { readFileSync } from 'node:fs';
+const drawn = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
+const [, width, height] = /scale=(\\d+):(\\d+)/.exec(drawn[drawn.indexOf('-filter_complex') + 1]);
+const duration = drawn.at(-2);
+`;
+
+/**
+ * A probe that reports what the plan asked for - the frame and the length - which is what a real one
+ * says about a film that was drawn as it was told to be.
+ */
+const MEASURES = `${PLANNED}process.stdout.write(JSON.stringify({ streams: [{ width: Number(width), height: Number(height) }], format: { duration } }));
+`;
+
+/** A probe that read a film of another shape than the one that was planned and drawn. */
+const MISSHAPEN = `${PLANNED}process.stdout.write(JSON.stringify({ streams: [{ width: Number(width) - 80, height: Number(height) }], format: { duration } }));
+`;
+
+/** A probe that read a film two frames longer than the one the plan asked for. */
+const LONGER = `${PLANNED}process.stdout.write(JSON.stringify({ streams: [{ width: Number(width), height: Number(height) }], format: { duration: String(Number(duration) + 2 / 24) } }));
 `;
 
 /** A program that refuses the graph, the way a renderer does: its own line, and an exit code. */
@@ -1111,4 +1148,83 @@ test('a machine with no such program is refused by name, before a film is writte
     (error) => error instanceof RenderError && /no program "no-such-renderer-clipspindle" is on this machine/.test(error.message),
   );
   assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
+});
+
+test('the probe is the one the renderer names, or the one beside it', (t) => {
+  const dir = workspace(t);
+  mkdirSync(join(dir, 'bin'));
+  for (const name of ['ffmpeg.exe', 'ffprobe.exe']) writeFileSync(join(dir, 'bin', name), 'not really a program');
+
+  assert.deepEqual(
+    findProbe({ dir, renderer: 'bin/ffmpeg.exe' }),
+    { command: join(dir, 'bin', 'ffprobe.exe'), args: [] },
+    'the probe of this install is the one beside the program that draws the film',
+  );
+  assert.deepEqual(
+    findProbe({ dir, renderer: { command: 'ffmpeg', probe: 'a-probe-of-my-own' } }),
+    { command: 'a-probe-of-my-own', args: [] },
+    'a build that lives elsewhere names its own pair',
+  );
+});
+
+test('a delivery is refused when the film it made is another shape than the one planned', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES, MISSHAPEN) }),
+    (error) =>
+      error instanceof ExportError &&
+      /the film is 640x1280 and the record would say 720x1280/.test(error.message),
+  );
+  assert.equal(
+    existsSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml')),
+    false,
+    'a record that disagrees with its film is worse than no record',
+  );
+});
+
+test('a delivery is refused when the film runs more than one frame long', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES, LONGER) }),
+    (error) =>
+      error instanceof ExportError &&
+      /the film runs 16\.0833/.test(error.message) &&
+      /the record would say 16s/.test(error.message) &&
+      /more than one frame apart at 24 fps/.test(error.message),
+  );
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml')), false);
+});
+
+test('a delivery that measured as it was drawn writes the record', async (t) => {
+  const dir = cut(t);
+  const exported = await exportProject({ dir, renderer: program(dir, WRITES, MEASURES) });
+
+  assert.equal(exported.record.resolution, '720x1280', 'the frame the probe read');
+  assert.equal(exported.record.duration_seconds, 16, 'and the length it read');
+  assert.ok(existsSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml')), 'measured, and only then recorded');
+});
+
+test('a machine with no probe is refused before a render is spent', async (t) => {
+  const dir = cut(t);
+  const renderer = { command: process.execPath, args: [join(dir, 'renderer-plain.mjs')] };
+  writeFileSync(join(dir, 'renderer-plain.mjs'), WRITES);
+
+  // A `PATH` holding nothing at all: `ffprobe` is beside no `node`, and this is the machine a person
+  // meets when they installed one half of the pair. Nothing is spawned with it - the refusal comes
+  // before the render - so emptying it for one call costs the suite nothing.
+  const known = process.env.PATH;
+  process.env.PATH = join(dir, 'empty');
+  try {
+    await assert.rejects(
+      () => exportProject({ dir, renderer }),
+      (error) => error instanceof ExportError && /no program "ffprobe" is on this machine/.test(error.message),
+    );
+  } finally {
+    if (known === undefined) delete process.env.PATH;
+    else process.env.PATH = known;
+  }
+
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false, 'nothing was rendered, so nothing was written');
 });
