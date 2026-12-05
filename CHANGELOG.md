@@ -16,6 +16,14 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
+- **pending** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched a
+  `main` that had moved, and the rebase that followed replayed thirteen commits onto it, so five
+  entries named hashes that no longer exist. This one restamps them: the four steps of segment 13
+  (`06b5e55`, `fa8dc81`, `fa0bf73`, `43ebbd9`) and `1c39126` for the docs step, and it records
+  `815690a`, Merge pull request #3 from seven-lynx/feat/variation-mode, the commit no turn could
+  write an entry for, because it did not exist until the forge made it. No source or doc changes
+  beyond this file. Proved by `test/changelog.test.js`.
+
 - **9a30133** · 2026-12-04 · Give the merge commit its entry — `gate --merge` landed the slice as a
   merge commit, and the changelog check counts every commit, including one the forge makes: that is
   the only kind no turn can write into, because it does not exist until it is made. This entry
@@ -463,7 +471,7 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-04 · Document what the film draws — `## Brands` now says what
+- **1c39126** · 2026-12-04 · Document what the film draws — `## Brands` now says what
   `preview` and `export` do with a kit: a drawn scene stands on `colors.background`, a card's
   words in `colors.text` and the type `fonts` names, and the `end_card` closes the film, with
   what a project that wrote no kit is drawn in instead; and it states the one block no renderer
@@ -475,7 +483,7 @@ promotes the heading below to a version and a date.
   and `scenes` say it too. `README.md`'s page paragraph says the film it writes is drawn with
   the kit. Proved by `test/formats.test.js` and `test/package.test.js`.
 
-- **bf80d74** · 2026-12-04 · End on the card — a kit that states an `end_card` closes on it:
+- **43ebbd9** · 2026-12-04 · End on the card — a kit that states an `end_card` closes on it:
   `planRender` pushes one more segment after the last scene, `held_seconds` long and drawn through
   the `drawtext` a card already uses, before anything reads the length, so `duration_seconds`, the
   `-t` `renderArgv` closes the output at and the delivery record's `duration_seconds` all count it
@@ -487,7 +495,7 @@ promotes the heading below to a version and a date.
   card, a project with no kit and a card that states no words all end where the cut ends. Proved by
   `test/render.test.js`.
 
-- **4942d2c** · 2026-12-04 · Draw the cards' words — the words a `title_card` states reach the
+- **fa0bf73** · 2026-12-04 · Draw the cards' words — the words a `title_card` states reach the
   screen: `planRender` carries the `titles` `planOverlays` already returns, each placed rectangle
   scaled into the frame this film is drawn in, so a preview draws the card on the preview rather
   than below it, and `filterText` draws one `drawtext` per placed line inside it, one line height
@@ -499,7 +507,7 @@ promotes the heading below to a version and a date.
   `overlay-font-missing`, refused rather than drawn empty, and a card too long for the safe area
   is still reported and left undrawn. Proved by `test/render.test.js`.
 
-- **04d7ce8** · 2026-12-04 · Wear the kit's colours — a drawn scene is no longer one constant:
+- **fa8dc81** · 2026-12-04 · Wear the kit's colours — a drawn scene is no longer one constant:
   `brandColor` on `src/render.js` reads a role off `plan.brand.colors` and falls back when the kit
   states none, so `renderArgv` fills a card with the background the kit wrote and
   `DRAWN_BACKGROUND` is what a project without one is drawn on. One substitution for every
@@ -507,7 +515,7 @@ promotes the heading below to a version and a date.
   that states no colour keeps the argv it always produced rather than a different one. Proved by
   `test/render.test.js`.
 
-- **927efff** · 2026-12-04 · Carry the kit into the plan — `planRender` reads the kit a project
+- **06b5e55** · 2026-12-04 · Carry the kit into the plan — `planRender` reads the kit a project
   keeps with the overlays it already reads: `applyBrand` for `DEFAULT_KIT` when `brands/` holds
   one and `null` when it holds none, guarded by `listBrandKits` so a project that never wrote a
   kit renders as it always did, applied to the frame the film is drawn in rather than to the
