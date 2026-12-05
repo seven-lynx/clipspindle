@@ -1,5 +1,5 @@
-// The brand kit: the colours, the logo, the fonts and the end card a project draws in - named once, as
-// a file, and applied by name wherever it is drawn.
+// The brand kit: the colours, the logo, the fonts, the end card and the caption theme a project draws
+// in - named once, as a file, and applied by name wherever it is drawn.
 //
 // Six decisions hold the module together, and each is one a person would otherwise have to remember:
 //
@@ -12,10 +12,12 @@
 //                           brand at every frame. An export format that carried its own copy of the
 //                           colours would be a second opinion about one brand, and after one edit the
 //                           two would disagree.
-//   closed lists            `COLOR_ROLES` is what a kit may tint and `DEFAULT_KIT` is the name a
-//                           caller who names none gets. A role outside the list is reported rather
-//                           than stored: a renderer draws the roles it knows, and a typo kept as a
-//                           swatch would be a colour nobody ever sees.
+//   closed lists            `COLOR_ROLES` is what a kit may tint, `CAPTION_RANGES` what a theme's
+//                           numbers may be and `DEFAULT_KIT` is the name a caller who names none
+//                           gets. A role outside the list, a place no caption sits in and a number
+//                           outside its range are reported rather than stored: a renderer draws
+//                           what it knows, and a typo kept as a swatch would be a colour nobody
+//                           ever sees.
 //   the words are borrowed  a logo or a font that is not on disk is `asset-missing`, one that leaves
 //                           the project is `asset-outside-project`, a card length that is not
 //                           seconds is `duration-invalid` and a card too long is `overlay-overflow` -
@@ -45,7 +47,15 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
 
-import { OVERLAY_PRESENCE, fontFile, overlayFrame, wrapOverlayText } from './overlays.js';
+import {
+  CAPTION_POSITIONS,
+  OVERLAY_PRESENCE,
+  captionBand,
+  defaultCaptionTheme,
+  fontFile,
+  overlayFrame,
+  wrapOverlayText,
+} from './overlays.js';
 import { readProject } from './project.js';
 import { YamlError, parse, stringify, toValue } from './yaml.js';
 
@@ -75,7 +85,36 @@ export const COLOR_ROLES = Object.freeze(['background', 'text', 'accent']);
 export const COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
 
 /** The blocks a kit is written in, in the order the file prints them. */
-const KIT_FIELDS = Object.freeze(['colors', 'logo', 'fonts', 'end_card']);
+const KIT_FIELDS = Object.freeze(['colors', 'logo', 'fonts', 'end_card', 'captions']);
+
+/** The keys a `captions` block states, in the order `docs/formats.md` prints them. */
+const CAPTION_KEYS = Object.freeze(['position', 'scale', 'color', 'stroke', 'background']);
+
+/** The keys of the two blocks inside `captions`: what is drawn over the type, and what is behind it. */
+const STROKE_KEYS = Object.freeze(['color', 'width']);
+const BACKGROUND_KEYS = Object.freeze(['color', 'margin']);
+
+/** The two blocks inside `captions`, what each states, and the order the file prints them. */
+const THEME_BLOCKS = Object.freeze({ stroke: STROKE_KEYS, background: BACKGROUND_KEYS });
+
+/**
+ * The range each number of a caption theme is held to, by the field a report names it by.
+ *
+ * A theme is a proportion of the picture rather than a number of pixels: `scale` multiplies the line
+ * height `src/overlays.js` solved for the shape, and the stroke width and the box's margin are fractions
+ * of that height. So the same theme is as thick on a `16:9` film as on a `9:16` one, and a kit drawn at a
+ * preview's size keeps the theme it wrote - which is what a number of pixels could not do.
+ *
+ * The ranges are the ones a caption stays readable inside: a scale under a half is type nobody can read
+ * and one over two is a line the safe area cannot hold, a stroke wider than a quarter of the line eats
+ * the letters it is drawn around, and a box margin over one line height turns a caption into a block.
+ * Zero is a stated value for both - a stroke that is not drawn is a choice, not an absence.
+ */
+export const CAPTION_RANGES = Object.freeze({
+  scale: Object.freeze({ min: 0.5, max: 2 }),
+  'stroke.width': Object.freeze({ min: 0, max: 0.25 }),
+  'background.margin': Object.freeze({ min: 0, max: 1 }),
+});
 
 /** A kit name is a word: a file name under `brands/`, and a key a caller can type. */
 const WORD = /^[A-Za-z_][A-Za-z0-9_-]*$/;
@@ -166,13 +205,21 @@ function presenceOf(dir, path) {
 function checked(relative, kit) {
   if (!isBlock(kit)) {
     throw new BrandError(
-      `${relative} is not a kit - a kit names colors, a logo, fonts and an end card`,
+      `${relative} is not a kit - a kit names colors, a logo, fonts, an end card and a caption theme`,
     );
   }
 
-  for (const block of ['colors', 'end_card']) {
+  for (const block of ['colors', 'end_card', 'captions']) {
     if (kit[block] !== undefined && !isBlock(kit[block])) {
       throw new BrandError(`${relative}: ${block} is not a block - ${block} names fields, not one value`);
+    }
+  }
+
+  for (const block of Object.keys(THEME_BLOCKS)) {
+    if (kit.captions?.[block] !== undefined && !isBlock(kit.captions[block])) {
+      throw new BrandError(
+        `${relative}: captions.${block} is not a block - ${block} names fields, not one value`,
+      );
     }
   }
 
@@ -457,6 +504,183 @@ function endCardLayer(kit, relative, frame, findings) {
   };
 }
 
+/**
+ * The finding a caption theme makes: a key, a place, a colour or a number a kit cannot state.
+ *
+ * One code for the four, because the repair is one - write a key the theme holds, a place a caption
+ * sits in, a role the kit's own `colors` block states, or a number inside the range `CAPTION_RANGES`
+ * gives that field - and the message says which of them went wrong. The field is the path a person
+ * edits, `captions.stroke.width` rather than `width`, because a theme names a colour in three places.
+ */
+function captionFinding({ relative, field, value, message }) {
+  return {
+    code: 'brand-caption-invalid',
+    file: relative,
+    scene: null,
+    field,
+    value: value ?? null,
+    message,
+  };
+}
+
+/** A number a theme states, held to the range its field is given - `fallback` when it states none. */
+function themeNumber(value, { relative, field, fallback, findings }) {
+  if (value === undefined) return fallback;
+
+  const range = CAPTION_RANGES[field];
+  if (typeof value === 'number' && Number.isFinite(value) && value >= range.min && value <= range.max) {
+    return value;
+  }
+
+  findings.push(
+    captionFinding({
+      relative,
+      field: `captions.${field}`,
+      value,
+      message: `${relative}: captions.${field} ${show(value)} is outside the range ${range.min} to ${range.max}`,
+    }),
+  );
+  return fallback;
+}
+
+/**
+ * The role a theme draws part of a caption in - or `null` when it names none, or one this kit cannot.
+ *
+ * A role rather than a colour, so a theme cannot hold a second copy of a palette: `accent` is the accent
+ * the kit states, and a kit that states no accent has none to name, which is the absence `colorLayer`
+ * already reports. The message lists the roles the kit does state, because those are the words that
+ * repair it.
+ */
+function themeRole(value, { relative, field, roles, findings }) {
+  if (value === undefined) return null;
+
+  const role = statedText(value);
+  if (role !== null && roles.includes(role)) return role;
+
+  findings.push(
+    captionFinding({
+      relative,
+      field: `captions.${field}`,
+      value,
+      message:
+        `${relative}: captions.${field} ${show(value)} is not a colour this kit states - ` +
+        (roles.length === 0
+          ? 'the colors block states none, so a theme can name none'
+          : `a theme names a role the colors block states: ${roles.join(', ')}`),
+    }),
+  );
+  return null;
+}
+
+/**
+ * The caption theme a kit states: where a caption sits, the size its type is drawn at, and the colour,
+ * stroke and box drawn with it.
+ *
+ * A kit that states no block is the theme this build draws without one - `defaultCaptionTheme`, the
+ * lower third and the line height the shape solved for, with nothing drawn around the words - and
+ * `stated` says which of the two a caller holds, so nothing has to tell "no theme" from "the theme that
+ * happens to be the default" by comparing numbers.
+ *
+ * Every value is resolved against the frame the film is drawn in rather than kept as a fraction: the
+ * band in the pixels of that picture, the line height the shape solved for multiplied by `scale`, and
+ * the stroke and box margin as fractions of that height. That is what lets `docs/formats.md` state a
+ * theme as a proportion of its type, and what makes the same theme as thick on a preview as on a
+ * delivery.
+ *
+ * A fault is reported and the value it names is dropped, for the reason `colorLayer` drops a role it
+ * cannot draw: the rest of the theme still places a caption, and a caption drawn in half a theme is
+ * better than a film that will not render.
+ */
+function captionsLayer(kit, relative, colors, frame, findings) {
+  const block = kit.captions;
+  // A kit with no block is the theme this build draws without one, coloured by its own text role: the
+  // one thing a theme borrows rather than states, because a caption with no colour of its own is drawn
+  // in the film's words' colour.
+  if (block === undefined) return { ...defaultCaptionTheme(frame), color: colors.text ?? null };
+
+  const roles = Object.keys(colors);
+
+  for (const key of Object.keys(block)) {
+    if (CAPTION_KEYS.includes(key)) continue;
+    findings.push(
+      captionFinding({
+        relative,
+        field: `captions.${key}`,
+        value: block[key],
+        message:
+          `${relative}: captions.${key} is not a field a caption theme states - ` +
+          `a theme states ${CAPTION_KEYS.join(', ')}`,
+      }),
+    );
+  }
+
+  for (const [name, keys] of Object.entries(THEME_BLOCKS)) {
+    for (const key of Object.keys(block[name] ?? {})) {
+      if (keys.includes(key)) continue;
+      findings.push(
+        captionFinding({
+          relative,
+          field: `captions.${name}.${key}`,
+          value: block[name][key],
+          message:
+            `${relative}: captions.${name}.${key} is not a field a caption theme states - ` +
+            `${name} states ${keys.join(', ')}`,
+        }),
+      );
+    }
+  }
+
+  const named = statedText(block.position);
+  if (named !== null && !CAPTION_POSITIONS.includes(named)) {
+    findings.push(
+      captionFinding({
+        relative,
+        field: 'captions.position',
+        value: named,
+        message:
+          `${relative}: captions.position ${show(named)} is not a place a caption sits - ` +
+          `a caption sits at ${CAPTION_POSITIONS.join(', ')}`,
+      }),
+    );
+  }
+
+  const position = named !== null && CAPTION_POSITIONS.includes(named) ? named : 'bottom';
+  const scale = themeNumber(block.scale, { relative, field: 'scale', fallback: 1, findings });
+  const line_height = Math.max(1, Math.round(frame.line_height * scale));
+  const color = themeRole(block.color, { relative, field: 'color', roles, findings });
+  const stroke = {
+    color: themeRole(block.stroke?.color, { relative, field: 'stroke.color', roles, findings }),
+    width: themeNumber(block.stroke?.width, { relative, field: 'stroke.width', fallback: 0, findings }),
+  };
+  const background = {
+    color: themeRole(block.background?.color, { relative, field: 'background.color', roles, findings }),
+    margin: themeNumber(block.background?.margin, {
+      relative,
+      field: 'background.margin',
+      fallback: 0,
+      findings,
+    }),
+  };
+
+  // A role the kit states, as the colour it states it in. Where the theme names no colour of its own the
+  // film's text role answers, which is the one substitution a theme makes rather than a default it keeps.
+  const drawn = (role, fallback) => (role === null ? fallback : colors[role]);
+
+  return {
+    position,
+    scale,
+    band: captionBand(frame.height, position),
+    line_height,
+    color: drawn(color, colors.text ?? null),
+    stroke: { color: drawn(stroke.color, null), width: Math.round(line_height * stroke.width) },
+    background: {
+      color: drawn(background.color, null),
+      margin: Math.round(line_height * background.margin),
+    },
+    stated: true,
+  };
+}
+
 /** What the kit adds up to, in one sentence: the line that closes the report. */
 function summarise({ name, colors, logo, fonts, end_card, findings }) {
   const parts = [
@@ -473,17 +697,18 @@ function summarise({ name, colors, logo, fonts, end_card, findings }) {
 /**
  * Apply the kit the project holds under `name` to a frame.
  *
- * Returns `{ dir, name, relative, colors, logo, fonts, end_card, findings, ok, summary }`: the
- * colours the kit states by role, the logo and the fonts with where each file is, the end card
- * placed in the frame, and every fault that keeps one of them from being drawn. Nothing is written
- * and nothing is copied - one kit, applied at whichever frame a caller is drawing, which is what
- * "by name across exports" buys: a second format asks again rather than making a second kit.
+ * Returns `{ dir, name, relative, colors, logo, fonts, end_card, captions, findings, ok, summary }`:
+ * the colours the kit states by role, the logo and the fonts with where each file is, the end card
+ * placed in the frame, the caption theme resolved against that same frame, and every fault that keeps
+ * one of them from being drawn. Nothing is written and nothing is copied - one kit, applied at whichever
+ * frame a caller is drawing, which is what "by name across exports" buys: a second format asks again
+ * rather than making a second kit.
  *
  * The frame is the project's own `output.resolution` unless a caller passes one, so an export that
  * renders a different size draws the same kit rather than a kit of its own.
  *
  * Findings come in a fixed order, so one change in a kit moves one line rather than shuffling the
- * report: the colours, then the logo, then each font, then the end card.
+ * report: the colours, then the logo, then each font, then the end card, then the caption theme.
  *
  * Throws `BrandError` for a name no kit carries and a kit whose blocks are not blocks, `OverlayError`
  * from `overlayFrame` for a project that states no usable resolution, `ProjectError` from
@@ -504,6 +729,9 @@ export function applyBrand({ dir, name = DEFAULT_KIT, frame = null } = {}) {
   // same metrics rather than one by a measurement and the other by an estimate.
   const placed = frame ?? overlayFrame(loaded.project, { font: fontFile(fonts, loaded.dir) });
   const end_card = endCardLayer(kit, opened.relative, placed, findings);
+  // The theme is resolved against the same frame the card is placed in, so a caption and the card that
+  // closes the film are measured by one picture rather than two - and both by the face the kit names.
+  const captions = captionsLayer(kit, opened.relative, colors, placed, findings);
 
   return {
     dir: loaded.dir,
@@ -513,6 +741,7 @@ export function applyBrand({ dir, name = DEFAULT_KIT, frame = null } = {}) {
     logo,
     fonts,
     end_card,
+    captions,
     findings,
     ok: findings.length === 0,
     summary: summarise({ name, colors, logo, fonts, end_card, findings }),

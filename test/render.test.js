@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { assembleProject } from '../src/assemble.js';
-import { BRAND_DIRECTORY, writeBrandKit } from '../src/brand.js';
+import { applyBrand, BRAND_DIRECTORY, writeBrandKit } from '../src/brand.js';
 import {
   CAPTION_EXTENSION,
   DEFAULT_FORMAT,
@@ -205,6 +205,13 @@ function withAudio(t) {
   return dir;
 }
 
+/** The same cut with its captions on, and a kit that states the theme they are drawn in. */
+function themed(t, captions) {
+  const dir = withAudio(t);
+  writeBrandKit({ dir, kit: { ...KIT, captions } });
+  return dir;
+}
+
 /** The cut's second scene joining with a fade, so one film has both a fade and a cut in it. */
 function faded(dir) {
   const path = join(dir, ROUGH_CUT_FILE);
@@ -381,6 +388,138 @@ test('a kit that will not read refuses the render instead of being ignored', (t)
 });
 
 
+
+test('a kit states where a caption sits, the size of its type and what is drawn around it', (t) => {
+  const dir = themed(t, {
+    position: 'center',
+    scale: 1.5,
+    color: 'accent',
+    stroke: { color: 'background', width: 0.12 },
+    background: { color: 'background', margin: 0.4 },
+  });
+
+  const brand = applyBrand({ dir });
+
+  assert.deepEqual(
+    brand.captions,
+    {
+      position: 'center',
+      scale: 1.5,
+      band: { top: 461, bottom: 819 },
+      line_height: 90,
+      color: KIT.colors.accent,
+      stroke: { color: KIT.colors.background, width: 11 },
+      background: { color: KIT.colors.background, margin: 36 },
+      stated: true,
+    },
+    'the band in the pixels of the picture, and the stroke and box in fractions of the line',
+  );
+  assert.deepEqual(codes(brand), [], 'a theme written as the doc states it is drawn as written');
+});
+
+test('a kit that states no caption theme is drawn in the band this build has always used', (t) => {
+  const brand = applyBrand({ dir: kitted(t) });
+
+  assert.deepEqual(
+    brand.captions,
+    {
+      position: 'bottom',
+      scale: 1,
+      band: { top: 794, bottom: 1152 },
+      line_height: 60,
+      color: KIT.colors.text,
+      stroke: { color: null, width: 0 },
+      background: { color: null, margin: 0 },
+      stated: false,
+    },
+    'the lower third, the line height the shape solved for, and nothing drawn around the words',
+  );
+});
+
+test('a caption theme a kit could not draw is reported by the field that states it', (t) => {
+  const typo = applyBrand({ dir: themed(t, { positon: 'top' }) });
+
+  assert.deepEqual(codes(typo), ['brand-caption-invalid']);
+  assert.equal(typo.findings[0].field, 'captions.positon');
+  assert.match(typo.findings[0].message, /a theme states position, scale, color, stroke, background/);
+  assert.equal(typo.captions.position, 'bottom', 'the band this build draws in, since the typo names none');
+
+  const nested = applyBrand({ dir: themed(t, { stroke: { colour: 'text' } }) });
+  assert.equal(nested.findings[0].field, 'captions.stroke.colour');
+  assert.match(nested.findings[0].message, /stroke states color, width/);
+
+  const middle = applyBrand({ dir: themed(t, { position: 'middle' }) });
+  assert.equal(middle.findings[0].field, 'captions.position');
+  assert.match(middle.findings[0].message, /a caption sits at top, center, bottom/);
+  assert.equal(middle.captions.position, 'bottom');
+
+  const huge = applyBrand({ dir: themed(t, { scale: 9 }) });
+  assert.equal(huge.findings[0].field, 'captions.scale');
+  assert.match(huge.findings[0].message, /outside the range 0\.5 to 2/);
+  assert.equal(huge.captions.scale, 1, 'the size the shape solved for, since nine times it fits nowhere');
+});
+
+test('a theme names a role the kit states, because a kit may state no accent at all', (t) => {
+  const dir = withAudio(t);
+  writeBrandKit({ dir, kit: { colors: { text: '#ffffff' }, captions: { color: 'accent' } } });
+
+  const brand = applyBrand({ dir });
+
+  assert.equal(brand.findings[0].field, 'captions.color');
+  assert.match(
+    brand.findings[0].message,
+    /is not a colour this kit states - a theme names a role the colors block states: text/,
+  );
+  assert.equal(brand.captions.color, '#ffffff', 'and the film\'s text role answers where the theme names none');
+});
+
+test('a captions block that is not a block refuses the kit rather than being guessed at', (t) => {
+  const dir = cut(t);
+  mkdirSync(join(dir, BRAND_DIRECTORY), { recursive: true });
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'default.yaml'), 'captions:\n  stroke: "thick"\n');
+
+  assert.throws(() => applyBrand({ dir }), /captions.stroke is not a block/);
+});
+
+test('a caption theme moves the caption and leaves the card where it was', (t) => {
+  const dir = themed(t, { position: 'top' });
+  const theme = applyBrand({ dir }).captions;
+  const report = planOverlays({ dir, theme });
+
+  const cue = report.captions.cues[0];
+  assert.equal(cue.rect.y + cue.rect.height, theme.band.bottom, 'stacked on the band the theme moved to');
+  assert.ok(cue.rect.y + cue.rect.height < report.frame.height / 2, 'a top theme draws above the middle');
+
+  const card = report.titles[0];
+  assert.deepEqual(card.rect, { x: 43, y: 1092, width: 634, height: 60 }, 'the card stays in the lower third');
+});
+
+test('the caption theme is the kit\'s, so the label a project writes moves nothing', (t) => {
+  const labelled = withAudio(t);
+  setting(labelled, 'caption_theme', '"neon"');
+  const bare = withAudio(t);
+
+  assert.deepEqual(planOverlays({ dir: labelled }).captions, planOverlays({ dir: bare }).captions);
+  assert.equal(
+    planOverlays({ dir: labelled }).captions.theme.position,
+    'bottom',
+    'the theme resolved from the frame rather than the label a project keeps',
+  );
+});
+
+test('a theme\'s scale is the size a caption is wrapped at rather than painted over', (t) => {
+  const dir = themed(t, { scale: 2 });
+  const theme = applyBrand({ dir }).captions;
+
+  assert.equal(theme.line_height, 120, 'twice the line height the shape solved for');
+
+  const scaled = planOverlays({ dir, theme });
+  const unplaced = scaled.captions.cues.filter((cue) => cue.placed === false);
+  assert.ok(unplaced.length > 0, 'twice the type costs lines the band does not hold');
+  assert.equal(scaled.findings.length, unplaced.length, 'each one reported rather than cropped');
+  assert.ok(scaled.findings.every((finding) => finding.reason === 'too-many-lines'));
+  assert.deepEqual(codes(planOverlays({ dir })), [], 'the same words fit at the size the shape solved for');
+});
 
 test('a fade overlaps the scenes it joins, so the film is shorter than the schedule says', (t) => {
   const plan = planRender({ dir: faded(cut(t)) });

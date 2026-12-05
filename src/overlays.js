@@ -45,6 +45,12 @@
 // moves nothing: a frame past it already holds type at the small end, and the lines it would cost to
 // reach that ceiling are captions this build would refuse to draw.
 //
+// The band has three places. A kit may say a caption sits at the top of the picture, across the middle
+// or on the lower third this build draws in, and each place is the same height - so a theme moves where
+// a caption is and what it is drawn in, and never how much of it fits. `CAPTION_BANDS` is the three,
+// `captionBand` turns one into the pixels of a picture, and `src/brand.js` resolves the rest of a theme
+// from the kit that states it; `defaultCaptionTheme` is the theme a project that names none is drawn in.
+//
 // What a glyph costs is measured rather than guessed. A kit names the file its type is drawn from,
 // `src/render.js` already hands that file to `drawtext`, so `overlayFrame` reads it and sums the
 // advance widths of the characters a sentence is made of. The caller names the file rather than this
@@ -85,6 +91,29 @@ export const SAFE_MARGIN = 0.06;
 
 /** The band overlay text is placed in: the lower third, as fractions of the frame's height. */
 export const CAPTION_BAND = Object.freeze({ top: 0.62, bottom: 0.9 });
+
+/**
+ * The three places a caption may sit in the picture, the third being the band this build draws in.
+ *
+ * Closed for the reason `COLOR_ROLES` is in `src/brand.js`: a renderer places a caption in a band it
+ * knows, so a place this list does not hold is a caption nobody would ever see. The names are the words
+ * a kit writes, so the list is also the doc's.
+ */
+export const CAPTION_POSITIONS = Object.freeze(['top', 'center', 'bottom']);
+
+/**
+ * The band each place puts a caption in, as fractions of the picture's height.
+ *
+ * One height for all three, so a theme is a place and a style rather than a budget: the safe area holds
+ * as many lines at the top as it does at the bottom, which is what keeps a theme from turning a caption
+ * that fits into one that is reported. `top` begins at `SAFE_MARGIN` and `center` sits across the middle,
+ * so no two bands touch and `bottom` is exactly the band this build has always placed text in.
+ */
+export const CAPTION_BANDS = Object.freeze({
+  top: Object.freeze({ top: 0.06, bottom: 0.34 }),
+  center: Object.freeze({ top: 0.36, bottom: 0.64 }),
+  bottom: CAPTION_BAND,
+});
 
 /** One line of overlay text, as a fraction of the frame's height - the size a person reads it at. */
 export const CAPTION_LINE_HEIGHT = 0.055;
@@ -293,6 +322,23 @@ export function measureAdvance(file) {
 }
 
 /**
+ * The band a caption sits in, in the pixels of a picture, for the place a theme names.
+ *
+ * Rounded here, once, so the numbers a report gives and the numbers a renderer draws are the same two: a
+ * band computed twice is a rectangle a pixel away from the text inside it. A place no band answers for
+ * falls back to `CAPTION_BAND`, which is what keeps a caller holding an unchecked theme drawing the
+ * lower third rather than nothing at all - the refusal belongs to the kit, and `src/brand.js` reports it.
+ */
+export function captionBand(height, position) {
+  const fractions = CAPTION_BANDS[position] ?? CAPTION_BAND;
+
+  return {
+    top: Math.round(height * fractions.top),
+    bottom: Math.round(height * fractions.bottom),
+  };
+}
+
+/**
  * The frame an overlay is placed in: the picture the project's ratio is drawn in, the margin text keeps
  * from the sides, and the three numbers the safe area gives a line of text - how wide an average glyph
  * is, how many characters fit across one line, and how many lines the band holds.
@@ -324,10 +370,7 @@ export function overlayFrame(project, { font = null } = {}) {
 
   const picture = pictureFrame(size, ratioOf(project?.output?.aspect_ratio));
   const margin = Math.round(picture.width * SAFE_MARGIN);
-  const band = {
-    top: Math.round(picture.height * CAPTION_BAND.top),
-    bottom: Math.round(picture.height * CAPTION_BAND.bottom),
-  };
+  const band = captionBand(picture.height, 'bottom');
   const usable = picture.width - margin * 2;
   const measured = font === null ? null : measureAdvance(font);
   const advance = measured === null ? CAPTION_ADVANCE : measured;
@@ -344,6 +387,57 @@ export function overlayFrame(project, { font = null } = {}) {
     chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * advance))),
     max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
     measured: measured !== null,
+  };
+}
+
+/**
+ * The theme a project that names none is drawn in: the band this build has always placed captions in,
+ * the line height the picture's shape solved for, and no colour, stroke or box of its own.
+ *
+ * Colour is the one absence worth spelling out. A caption is drawn in the film's text role and then in
+ * the constant `src/render.js` keeps, resolved by that one painter for every layer - so a colour stated
+ * here would be a second answer to a question the renderer already asks, and a project that wrote no kit
+ * would stop rendering as it always has. `stroke.width` and `background.margin` are pixels, and zero is
+ * the width a stroke that is not drawn has.
+ *
+ * `stated` is the fact a report needs: a kit that wrote no `captions` block and one that wrote the same
+ * theme by hand place the same caption, and only one of them asked for it.
+ */
+export function defaultCaptionTheme(frame) {
+  return {
+    position: 'bottom',
+    scale: 1,
+    band: { ...frame.band },
+    line_height: frame.line_height,
+    color: null,
+    stroke: { color: null, width: 0 },
+    background: { color: null, margin: 0 },
+    stated: false,
+  };
+}
+
+/**
+ * The frame a caption is wrapped and placed in: the picture's own numbers, moved by the theme.
+ *
+ * Two of them, and both are the theme's: the band a caption sits in, and the line height a scale
+ * multiplies - from which the characters a line holds and the lines the band holds follow, because the
+ * type is the budget. A theme that doubles the height of its lines gets half as many of them, which is
+ * the whole point of a scale and the reason a caption that fits at one size is reported at another
+ * rather than drawn past the edge.
+ *
+ * Everything else is the frame's, untouched: a card is placed in the frame rather than in a band, so the
+ * theme belongs to the lines this returns and to nothing else.
+ */
+function captionFrame(frame, theme) {
+  const usable = frame.width - frame.margin * 2;
+  const lineHeight = Math.max(1, Math.round(theme.line_height));
+
+  return {
+    ...frame,
+    band: theme.band,
+    line_height: lineHeight,
+    chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * frame.advance))),
+    max_lines: Math.max(1, Math.floor((theme.band.bottom - theme.band.top) / lineHeight)),
   };
 }
 
@@ -486,16 +580,20 @@ function brandLayer(dir, project, findings) {
  *
  * `enabled` is `true` only when the edit data says so: absence is not a yes, which is the line
  * `docs/formats.md` draws by writing the block out in full in its example. The language the cut names
- * wins over the project's, and `style.caption_theme` is what both the captions and a renderer's type
- * answer to.
+ * wins over the project's.
+ *
+ * The theme is the caller's, already resolved to the pixels a renderer draws, or the default this module
+ * keeps for a project that names none: what a caption is drawn in is the kit's `captions` block, which
+ * `src/brand.js` owns, and `style.caption_theme` is the label `init` writes and `status` reports rather
+ * than a style - a string this module cannot draw is not a theme.
  */
-function captionsLayer(loaded) {
+function captionsLayer(loaded, theme) {
   const block = loaded.roughCut?.captions;
 
   return {
     enabled: block?.enabled === true,
     language: statedText(block?.language) ?? statedText(loaded.project?.language),
-    theme: statedText(loaded.project?.style?.caption_theme),
+    theme,
   };
 }
 
@@ -599,6 +697,12 @@ function summarise({ audio, captions, titles, findings }) {
  * `frame.measured: false`. A file that is not there is that same absence rather than a finding - the
  * kit's own report already says `asset-missing` about it.
  *
+ * `theme` is the caption theme a caller resolved from the kit, which is `src/brand.js`'s reading of a
+ * `captions` block: the band a caption sits in, the line height its type is drawn at, and the colour,
+ * stroke and box around it. A caller that names none gets `defaultCaptionTheme` - this build's own band
+ * and line height with nothing drawn around the words - so a project that wrote no kit plans the film it
+ * has always planned.
+ *
  * The cut decides which scenes are in the film and where each one starts; the storyboard decides what
  * a scene says and how long it lasts. A cut entry whose scene the storyboard no longer holds, and a
  * scene whose start or length is not a number, contribute nothing: `assemble` owns both facts, and its
@@ -612,7 +716,7 @@ function summarise({ audio, captions, titles, findings }) {
  * `readProject` for a directory that is not a project or a file that will not read, and `TypeError`
  * for a dir that is not a path.
  */
-export function planOverlays({ dir, font = null } = {}) {
+export function planOverlays({ dir, font = null, theme = null } = {}) {
   const loaded = readProject(dir);
 
   if (loaded.storyboard === null) {
@@ -630,7 +734,12 @@ export function planOverlays({ dir, font = null } = {}) {
   findings.push(...audio.findings);
 
   const brand = brandLayer(loaded.dir, loaded.project, findings);
-  const captions = captionsLayer(loaded);
+  // The theme is resolved before a cue is wrapped, because the lines a caption is drawn on are the
+  // theme's: a scale is a size the wrapping follows rather than a size painted over words placed at
+  // another one.
+  const resolved = theme ?? defaultCaptionTheme(frame);
+  const captions = captionsLayer(loaded, resolved);
+  const captionPlacement = captionFrame(frame, resolved);
   const scenes = scenesById(loaded.storyboard);
   const titles = [];
   const cues = [];
@@ -652,7 +761,7 @@ export function planOverlays({ dir, font = null } = {}) {
     }
 
     if (captions.enabled) {
-      const cue = textLayer({ id, field: 'narration', text: scene?.narration, timing, frame });
+      const cue = textLayer({ id, field: 'narration', text: scene?.narration, timing, frame: captionPlacement });
       if (cue.layer !== null) cues.push(cue.layer);
       if (cue.finding !== null) findings.push(cue.finding);
     }

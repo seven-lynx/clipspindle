@@ -411,7 +411,12 @@ test('a caption is placed for every scene that says something, where the cut pla
 
   assert.equal(report.captions.enabled, true);
   assert.equal(report.captions.language, 'en', 'the project language when the cut names none');
-  assert.equal(report.captions.theme, 'brand-default', 'the theme the project set');
+  assert.deepEqual(
+    report.captions.theme.band,
+    report.frame.band,
+    'a project with no kit is drawn in the band this build has always used',
+  );
+  assert.equal(report.captions.theme.stated, false, 'and says the theme was not stated');
   assert.deepEqual(cues.map((cue) => cue.scene), IDS, 'in the order the cut plays them');
   assert.deepEqual(cues.map((cue) => cue.start_seconds), [0, 5, 12], 'starting where the cut starts each scene');
   assert.deepEqual(cues.map((cue) => cue.end_seconds), [5, 12, 16], 'and ending where its length ends it');

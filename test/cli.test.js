@@ -801,7 +801,7 @@ test('brand --write refuses a kit it cannot write, in the engine words', (t) => 
   assert.equal(listed.status, 1);
   assert.match(
     listed.stderr,
-    /brands\/dusk\.yaml is not a kit - a kit names colors, a logo, fonts and an end card/,
+    /brands\/dusk\.yaml is not a kit - a kit names colors, a logo, fonts, an end card and a caption theme/,
   );
 
   const oneValue = refuse(['--write', 'dusk', '--file', stated('colors.yaml', 'colors: not-a-block\n')]);

@@ -291,10 +291,10 @@ the scene the project wrote, so applying `alt-hook` above changes what `scene-01
 
 ## Brands
 
-`brands/<name>.yaml` is a kit: the colours, the logo, the fonts and the end card a project draws in,
-named once as a file. `BRAND_DIRECTORY` and `KIT_EXTENSION` in `src/brand.js` are that path - the
-directory and the form - and a name is one word, as a variant's is, so a third kit is one more file
-rather than a setting edited in place.
+`brands/<name>.yaml` is a kit: the colours, the logo, the fonts, the end card and the caption theme a
+project draws in, named once as a file. `BRAND_DIRECTORY` and `KIT_EXTENSION` in `src/brand.js` are that
+path - the directory and the form - and a name is one word, as a variant's is, so a third kit is one more
+file rather than a setting edited in place.
 
 `brand [dir]` reads the kits a project holds, `brand --name` applies one to the frame in memory, and
 `brand --write <name> --file <kit.yaml>` writes one from a tree a person edited elsewhere. A kit draws
@@ -310,11 +310,12 @@ drawn scene, white type and no card - so a kit changes a value in one place and 
 film. One block is drawn by no renderer yet: `logo`, because no section of this doc states the corner
 it sits in or the size it is drawn at.
 
-The blocks are `colors`, `logo`, `fonts` and `end_card`, in that order: `KIT_FIELDS` in
+The blocks are `colors`, `logo`, `fonts`, `end_card` and `captions`, in that order: `KIT_FIELDS` in
 `src/brand.js`, which is the order the writer prints them, with a block this build does not know
 following rather than dropped. A kit that states only some of them sets only those - nothing is filled
-in with a value the file did not state, so a kit that names no accent has no accent, and one that names
-no end card ends without one.
+in with a value the file did not state, so a kit that names no accent has no accent, one that names
+no end card ends without one, and one that states no `captions` block draws captions the way this build
+always has.
 
 ### The colours
 
@@ -372,11 +373,22 @@ fonts:
 end_card:
   text: "Spring is here. Start free today."
   held_seconds: 4
+captions:
+  position: center
+  scale: 1.2
+  color: text
+  stroke:
+    color: background
+    width: 0.12
+  background:
+    color: background
+    margin: 0.4
 ```
 
 One kit, with every block a kit of this build holds: three colours by role, a logo and a font the
-project holds, and the card it ends on. Written to `brands/default.yaml` by
-`brand --write default --file`, it is the `default` kit `brand` draws without being asked a name.
+project holds, the card it ends on, and the theme its captions are drawn in. Written to
+`brands/default.yaml` by `brand --write default --file`, it is the `default` kit `brand` draws without
+being asked a name.
 
 ## Job record
 

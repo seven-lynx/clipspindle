@@ -471,7 +471,32 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Give a frame room for its shape — the characters a caption was wrapped
+- **pending** · 2026-12-05 · State a caption theme in the kit — `style.caption_theme` was a
+  string `planOverlays` reported and nothing drew, so every caption landed on one band in one size
+  with no colour, stroke or box around it. A kit now states a `captions` block: `position` - `top`,
+  `center` or `bottom`, each a band `src/overlays.js` owns and each the same height, so a theme
+  moves a caption without changing how much of it fits - `scale` on the line height the shape
+  solved for, a `color` that names a role the kit's own `colors` block states, and `stroke` and
+  `background` blocks whose width and margin are fractions of that line. `CAPTION_RANGES` is the
+  range each number is held to, so a theme is a proportion of the picture rather than a pixel size
+  that is wrong at another resolution. An unknown key, a place no caption sits in, a role the kit
+  does not state and a number outside its range are `brand-caption-invalid`, naming the file and
+  the field, and the rest of the theme is still drawn: a caption in half a theme beats a film that
+  will not render. `applyBrand` returns the theme resolved against the frame it placed the card in
+  - the band in that picture's pixels, the scaled line height, the colours as hex - and a kit that
+  states no block resolves to the lower third, the shape's line height and the film's text role,
+  which is the film a project that never wrote one plans today. `planOverlays` takes that theme and
+  reports the resolved values in place of the label, wraps and places captions in the frame the
+  theme makes, and leaves a card on the frame's own band, so a `top` theme moves the caption and
+  not the card. `style.caption_theme` stays a setting `status` reports and nothing reads. Proved by
+  `test/render.test.js`, which states a theme and asserts the pixels it resolves to, states four
+  faults and asserts each is reported by field with the rest drawn, and measures one cut at
+  `scale: 2` to show the scale is the size a caption wraps at rather than a size painted over it;
+  by `test/overlays.test.js`, whose theme is now the resolved object rather than the project's
+  label; and by `test/formats.test.js`, which holds `docs/formats.md` to `KIT_FIELDS` byte for
+  byte, so the worked example states the block every kit of this build holds.
+
+- **dc139f2** · 2026-12-05 · Give a frame room for its shape — the characters a caption was wrapped
   to were a property of the box a project was written in rather than of the shape it is cut for, so
   the same `9:16` film planned 20 characters a line at `1080x1920` and 17 at `720x1280`, and the
   narrowest shape every template points at was the most cramped one. `overlayFrame` now fits
