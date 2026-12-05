@@ -281,10 +281,10 @@ export function scaleFrame(frame, longEdge) {
 /**
  * A rectangle `src/overlays.js` measured, as the same rectangle in the frame this film is drawn in.
  *
- * That module places a card against the project's `output.resolution` while a preview is drawn at
- * `PREVIEW_LONG_EDGE` on its long edge, so its own numbers would put a line below the preview's frame.
- * The two frames hold one shape - `scaleFrame` scales a film rather than cropping it - so the rectangle
- * is the same placement at another size, not a second opinion about where text sits.
+ * That module places a card against the picture the project's ratio is fitted inside, which is the frame
+ * an export is drawn in, while a preview is `scaleFrame`d down to `PREVIEW_LONG_EDGE` - so its own
+ * numbers would put a line below the preview's frame. The two frames hold one shape, so the rectangle is
+ * the same placement at another size, not a second opinion about where text sits.
  */
 function scaleRect(rect, from, to) {
   const across = to.width / from.width;

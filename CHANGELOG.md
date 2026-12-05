@@ -471,7 +471,27 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Measure a caption in its font — `overlayFrame` reads the file a kit
+- **pending** · 2026-12-05 · Give a frame room for its shape — the characters a caption was wrapped
+  to were a property of the box a project was written in rather than of the shape it is cut for, so
+  the same `9:16` film planned 20 characters a line at `1080x1920` and 17 at `720x1280`, and the
+  narrowest shape every template points at was the most cramped one. `overlayFrame` now fits
+  `output.aspect_ratio` inside `output.resolution` the way `fitFrame` fits a film, and measures the
+  picture a viewer sees - `docs/formats.md` already drew that line: the ratio is the shape, the
+  resolution the frame it is drawn in - so a ratio answers the same budget at any resolution of that
+  shape. The line height follows the shape: `CAPTION_LINE_HEIGHT` until that leaves a line fewer
+  characters than a caption reads at, and then the height that reaches `CAPTION_MIN_CHARS` in the
+  face that will draw it, so a portrait frame gets smaller type and a band that holds more lines
+  rather than fewer. `CAPTION_MAX_CHARS` is stated beside them and moves nothing on purpose:
+  a `16:9` frame plans the 54 characters and the five lines it planned before, because raising its
+  type to reach 42 costs it two of them, and a caption that does not fit is a film that does not
+  render. A project that states no ratio is measured in the box it states, which is what
+  `src/render.js` hands a card, so a kit and the cut beside it keep agreeing about the size it
+  draws in. Proved by `test/overlays.test.js`, which states all six ratios at `1080x1920` and
+  `1920x1080` as the table they are and proves a full band of lines still stacks inside the band,
+  and `test/render.test.js`, whose card rectangles and drawtext sizes are the picture's now rather
+  than the box's.
+
+- **fe573ff** · 2026-12-05 · Measure a caption in its font — `overlayFrame` reads the file a kit
   names and sums the advance widths of the letters and the space, so the budget a caption is wrapped
   to is the type it is drawn in rather than one constant standing in for every glyph. A face whose
   average is narrower gets more characters a line, and one that cannot draw the sample measures

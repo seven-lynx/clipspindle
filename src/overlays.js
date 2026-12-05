@@ -32,6 +32,19 @@
 // recorded as a debt here, so the next step changes a constant rather than hunting a number in a
 // renderer.
 //
+// The shape of the frame is the ratio, not the box it is drawn in. `docs/formats.md` draws that line -
+// the ratio is the shape a scene is composed for, `output.resolution` the frame it is drawn in - and a
+// caption is placed against the picture, so a project that states `1080x1920` and asks for `16:9` is
+// measured in the `16:9` picture `src/render.js` fits inside that box rather than in a portrait frame
+// nothing is drawn in. The same rule then answers the same number at any resolution of that shape.
+//
+// The type follows the shape. A line is `CAPTION_LINE_HEIGHT` of the picture until that leaves it fewer
+// characters than a caption's line reads at, and then it is the height that reaches `CAPTION_MIN_CHARS`
+// - so a portrait frame gets smaller type than a landscape one and its band holds more lines rather
+// than fewer. `CAPTION_MAX_CHARS` is the top of the range the floor is drawn from, and it deliberately
+// moves nothing: a frame past it already holds type at the small end, and the lines it would cost to
+// reach that ceiling are captions this build would refuse to draw.
+//
 // What a glyph costs is measured rather than guessed. A kit names the file its type is drawn from,
 // `src/render.js` already hands that file to `drawtext`, so `overlayFrame` reads it and sums the
 // advance widths of the characters a sentence is made of. The caller names the file rather than this
@@ -75,6 +88,20 @@ export const CAPTION_BAND = Object.freeze({ top: 0.62, bottom: 0.9 });
 
 /** One line of overlay text, as a fraction of the frame's height - the size a person reads it at. */
 export const CAPTION_LINE_HEIGHT = 0.055;
+
+/**
+ * The fewest characters a caption's line may hold, and the most a line is worth holding.
+ *
+ * A caption style sheet asks for 20 to 32 characters a line because a narrower line drops a sentence
+ * into four of them and turns the lower third into a wall of type; the floor is the bottom of the range
+ * they all agree on, and a frame that cannot reach it at `CAPTION_LINE_HEIGHT` gets smaller type
+ * instead. The ceiling is where a line has grown long enough that the type around it is already the
+ * small end of the range: a `16:9` frame plans 54 characters and keeps them, because raising the type
+ * to reach 42 costs it the two lines its band holds, and a caption that does not fit is a film this
+ * build refuses to draw.
+ */
+export const CAPTION_MIN_CHARS = 20;
+export const CAPTION_MAX_CHARS = 42;
 
 /**
  * The width the average glyph takes, as a fraction of a line's height, until a font is read.
@@ -151,6 +178,65 @@ function frameSize(resolution) {
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
+/** A ratio as the number it states, `9:16` becoming `0.5625`, or `null` when it states no shape. */
+function ratioOf(aspect_ratio) {
+  if (typeof aspect_ratio !== 'string') return null;
+
+  const match = /^(\d+):(\d+)$/.exec(aspect_ratio);
+  if (match === null) return null;
+
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return width > 0 && height > 0 ? width / height : null;
+}
+
+/** The largest even number at or below `value`: an encoder needs both dimensions to be even. */
+function even(value) {
+  return Math.max(2, Math.floor(value / 2) * 2);
+}
+
+/**
+ * The picture a project of `ratio` shape is drawn in: the largest even-pixel frame of that shape inside
+ * the box `output.resolution` states, and the box itself when no shape is stated.
+ *
+ * The rule `src/render.js` fits a film with (`fitFrame`), restated here rather than imported because
+ * that module reads this one and the arrow cannot point back - the same duplication `frameSize` above
+ * already carries. It is what makes a caption belong to the picture: `1080x1920` asked for in `16:9` is
+ * drawn in a `1080x606` band inside that box, and text measured against the box instead would be text
+ * placed below the picture.
+ */
+function pictureFrame(size, ratio) {
+  if (ratio === null) return size;
+
+  const heightAtFullWidth = size.width / ratio;
+
+  return heightAtFullWidth <= size.height
+    ? { width: even(size.width), height: even(heightAtFullWidth) }
+    : { width: even(size.height * ratio), height: even(size.height) };
+}
+
+/**
+ * The height of one line of this picture's type, in pixels: the size a person reads it at, unless that
+ * size leaves a line fewer characters than the floor.
+ *
+ * The frame that suffers is the portrait one: `CAPTION_LINE_HEIGHT` over a taller picture is a taller
+ * line, so the same width holds fewer characters, and a `9:16` film wrapping at 17 characters is the
+ * corset `overlay-overflow` arrives from. The answer is the type rather than the margin, which is why
+ * text does not touch the edge, and rather than the band, which is where a thumb is: solve for the
+ * height that puts a line at the floor, and the band holds more of the smaller lines.
+ *
+ * The advance is whichever one the frame will be drawn with, so the solve is in the face on disk rather
+ * than in an average of it.
+ */
+function captionLineHeight({ usable, height, advance }) {
+  const preferred = Math.round(height * CAPTION_LINE_HEIGHT);
+  const fitted = Math.floor(usable / (preferred * advance));
+
+  if (fitted >= CAPTION_MIN_CHARS) return preferred;
+
+  return Math.max(1, Math.floor(usable / (CAPTION_MIN_CHARS * advance)));
+}
+
 /**
  * The file a kit draws its type from: the first font that names a path, made absolute.
  *
@@ -207,18 +293,21 @@ export function measureAdvance(file) {
 }
 
 /**
- * The frame an overlay is placed in: the pixels the project's `output.resolution` names, the margin
- * text keeps from the sides, and the three numbers the safe area gives a line of text - how wide an
- * average glyph is, how many characters fit across one line, and how many lines the band holds.
+ * The frame an overlay is placed in: the picture the project's ratio is drawn in, the margin text keeps
+ * from the sides, and the three numbers the safe area gives a line of text - how wide an average glyph
+ * is, how many characters fit across one line, and how many lines the band holds.
  *
  * A frame is required, because a caption is placed against one: `output.resolution` that is not
- * `WIDTHxHEIGHT` is an `OverlayError` naming the field, which is a refusal a person can fix by
- * writing the value `init` writes.
+ * `WIDTHxHEIGHT` is an `OverlayError` naming the field, which is a refusal a person can fix by writing
+ * the value `init` writes. The picture is the largest frame of `output.aspect_ratio` that fits inside
+ * it, so the numbers do not change when the pixels do; a project that states no ratio is measured in
+ * the box it states, which is the one shape a resolution cannot get wrong.
  *
  * `font` is the file the type is drawn from, which the caller knows and this module does not: the
- * budget is measured in that face and reports `measured: true`, and a frame computed without one
- * keeps `CAPTION_ADVANCE` and says `measured: false`. The advance is reported either way, because it
- * is the number the wrapping comes from and the next reader of this frame solves for a line height.
+ * budget is measured in that face and the line height is solved in it, so a frame reports
+ * `measured: true` for both. A frame computed without one keeps `CAPTION_ADVANCE` and says
+ * `measured: false`. The advance is reported either way, because it is the number the wrapping comes
+ * from and the next reader of this frame solves a line height from it.
  */
 export function overlayFrame(project, { font = null } = {}) {
   const stated = project?.output?.resolution;
@@ -233,19 +322,20 @@ export function overlayFrame(project, { font = null } = {}) {
     );
   }
 
-  const margin = Math.round(size.width * SAFE_MARGIN);
-  const lineHeight = Math.round(size.height * CAPTION_LINE_HEIGHT);
+  const picture = pictureFrame(size, ratioOf(project?.output?.aspect_ratio));
+  const margin = Math.round(picture.width * SAFE_MARGIN);
   const band = {
-    top: Math.round(size.height * CAPTION_BAND.top),
-    bottom: Math.round(size.height * CAPTION_BAND.bottom),
+    top: Math.round(picture.height * CAPTION_BAND.top),
+    bottom: Math.round(picture.height * CAPTION_BAND.bottom),
   };
-  const usable = size.width - margin * 2;
+  const usable = picture.width - margin * 2;
   const measured = font === null ? null : measureAdvance(font);
   const advance = measured === null ? CAPTION_ADVANCE : measured;
+  const lineHeight = captionLineHeight({ usable, height: picture.height, advance });
 
   return {
-    width: size.width,
-    height: size.height,
+    width: picture.width,
+    height: picture.height,
     aspect_ratio: typeof project?.output?.aspect_ratio === 'string' ? project.output.aspect_ratio : null,
     margin,
     band,
