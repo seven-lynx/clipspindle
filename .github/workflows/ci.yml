@@ -38,6 +38,31 @@ jobs:
         with:
           node-version: 22
 
+      # The suite skips its one real render when this machine has no program to call, which is what
+      # keeps the gate runnable on a laptop. A runner is not a laptop: this is where the filter graph
+      # is parsed on every push, so the pair an export needs is installed here rather than assumed to
+      # be in the image. Both halves come from one install, and an image that already ships them is
+      # left alone rather than given a second copy.
+      - name: Install the program the fixture test draws with
+        if: runner.os == 'Linux'
+        run: |
+          if ! command -v ffmpeg > /dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Install the program the fixture test draws with
+        if: runner.os == 'Windows'
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+          }
+
+      - name: Say which pair this job has
+        run: |
+          ffmpeg -version
+          ffprobe -version
+
       - name: Install the one runtime dependency
         run: npm install
 

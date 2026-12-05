@@ -836,6 +836,23 @@ A render that fails removes the output it started, so the file a person opens is
 finished. An export from an earlier run is left where it is, because comparing the next attempt
 against it is the point of exporting again.
 
+### What the suite renders
+
+The rest of the renderer's tests read the argv it would be handed. `test/render.test.js` runs a script
+written into the project, which is what proves the graph's text, the quoting of a failure and every
+state a run can end in, on every platform, without a video tool installed anywhere the suite runs.
+
+`test/fixtures.test.js` runs the program itself, because a graph is a claim until something parses it.
+The film it exports is built out of nothing: a source made by `lavfi`'s colour input, which takes the
+same colour, size, rate and length a drawn scene is given, so no binary media enters the repository and
+nothing is downloaded to make one. It then states that the delivery exists, holds bytes, and lasts
+within one frame of the length the cut asks for - measured by the probe rather than read from the
+record, so a record is not the witness to its own claim.
+
+On a machine with no `ffmpeg` that test skips and says what it did not prove, and the suite still exits
+0. That is what keeps `npm test` a gate a stranger can run. The published job is where the graph is
+parsed on every push, and it installs the pair for exactly that reason.
+
 ### The delivery record
 
 A finished export writes it, and it is stated once, under `## Exports`: the film, the record beside it

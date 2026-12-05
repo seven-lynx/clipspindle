@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Ask a better question — a report arrives as "it does not work", and
+- **pending** · 2026-12-05 · Run the renderer once on a fixture film — every test of a render read
+  the argv the renderer would be handed, because the renderer was a script the test wrote: real
+  child processes, real quoting, real failure states on every platform, and not one filter graph
+  parsed by the program that has to parse it. A face without the glyph, a `concat` of two scenes
+  whose rates disagree and a `-t` that closes on zero frames all passed. `test/fixtures.test.js`
+  runs the program: it exports two scenes built on a source `lavfi` makes out of a colour, a size,
+  a rate and a length, so nothing binary enters the tree and nothing is downloaded, and it holds
+  the delivery to a file that exists, holds bytes and lasts within one frame of the cut - measured
+  by the probe rather than read from the record. A machine with no program skips and says what it
+  did not prove, so the suite still exits 0 - the job installs the pair for that reason, and
+  `docs/formats.md` states which half proves what. `test/fixtures.test.js`,
+  `docs/formats.md`, `.github/workflows/ci.yml`. Proved by `test/fixtures.test.js`.
+
+
+- **5e93601** · 2026-12-05 · Ask a better question — a report arrives as "it does not work", and
   the two facts that would make it answerable are the version and the command the person has
   already run to find the fault. The repository asked for neither, so the first round of every
   report was spent asking. Two forms and no more: a fault is asked for as the version, the
