@@ -16,6 +16,12 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
+- **pending** · 2026-12-05 · Give the step its entry, and stamp the one before — recording a step
+  runs its `Verify:` and lands the work in the same command, so the commit carrying segment 16's
+  first step existed before its entry could be written into it. This one records `6275bad` beside
+  it and stamps `d4a9e84`, which was still reading `pending`. No source or doc changes beyond this
+  file. Proved by `test/changelog.test.js`.
+
 - **a4fc710** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched a
   `main` that had moved, and the rebase that followed replayed thirteen commits onto it, so five
   entries named hashes that no longer exist. This one restamps them: the four steps of segment 13
@@ -471,7 +477,19 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Say what the machine lacks — `validate` could name the weights and
+- **6275bad** · 2026-12-05 · Name every shape the project can be — `ASPECT_RATIOS` is six and
+  `EXPORT_FORMATS` was three, and nothing said the delivery side was the short one: a cut planned
+  in `4:5`, `4:3` or `3:4` could be composed and could not be shipped in its own shape. The map
+  holds all six now, under names the document already used - `portrait` for `4:5`, `classic` for
+  `4:3`, `tall` for `3:4` - and in `ASPECT_RATIOS`' own order, so the two lists move together or
+  not at all, and the refusal names the six that exist rather than the three that happened to.
+  `docs/formats.md` states its formats table in that order with the shape each ratio stays in,
+  `## Aspect ratios` says each of its six is also a delivery, and `README.md`'s `export` row names
+  the six. `test/formats.test.js` holds the map's values against `ASPECT_RATIOS` itself, so a
+  ratio added to one list and not the other fails the suite instead of producing a film nobody
+  can request. Proved by `test/render.test.js`, which pins the six names and the refusal.
+
+- **d4a9e84** · 2026-12-05 · Say what the machine lacks — `validate` could name the weights and
   the program a `local` run loads, and had no word for the renderer: the first person to learn
   that this machine cannot draw a film was the one running `preview`, with a plan, an asset per
   scene and a cut already made. `src/validate.js` now probes the program a render would start -
