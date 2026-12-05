@@ -16,18 +16,24 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · The delivery measures its own film — the record's frame, rate and length
-  were the plan's arithmetic, so an encoder that ran out of room or a graph that dropped a scene left
-  a record describing a film nobody had, and every later reader trusted it instead of opening the
-  file. `exportProject` now asks the `ffprobe` that ships beside its `ffmpeg` for the width, the
-  height and the duration of what it wrote, and holds them against the record it is about to write -
-  the frame equal, the length within one frame at the record's rate - refusing with both numbers past
-  that. The probe is resolved before the render, so a machine without one fails before it spends a
-  render rather than after it, and `validate` names the same absence as `renderer-probe-missing`
-  beside `renderer-missing`. `README.md` and `docs/formats.md` name the pair as one install.
-  `src/export.js`, `src/validate.js`, `test/render.test.js`, `test/validate.test.js`,
-  `test/formats.test.js`, `test/cli.test.js`. Proved by `test/render.test.js` and
-  `test/validate.test.js`.
+- **pending** · 2026-12-05 · Wrap the delivery entry at the house line length — three lines of the
+  entry below ran past a hundred columns, which `test/changelog.test.js` reads as a failure, so the
+  segment gate stopped on a file whose only job is to describe work. This one reflows them, and
+  stamps `02ffe95` beside them in the same commit. Proved by `test/changelog.test.js`.
+
+
+- **02ffe95** · 2026-12-05 · The delivery measures its own film — the record's frame, rate and
+  length were the plan's arithmetic, so an encoder that ran out of room or a graph that dropped a
+  scene left a record describing a film nobody had, and every later reader trusted it instead of
+  opening the file. `exportProject` now asks the `ffprobe` that ships beside its `ffmpeg` for the
+  width, the height and the duration of what it wrote, and holds them against the record it is
+  about to write - the frame equal, the length within one frame at the record's rate - refusing
+  with both numbers past that. The probe is resolved before the render, so a machine without one
+  fails before it spends a render rather than after it, and `validate` names the same absence as
+  `renderer-probe-missing` beside `renderer-missing`. `README.md` and `docs/formats.md` name the
+  pair as one install. `src/export.js`, `src/validate.js`, `test/render.test.js`,
+  `test/validate.test.js`, `test/formats.test.js`, `test/cli.test.js`. Proved by
+  `test/render.test.js` and `test/validate.test.js`.
 
 
 - **e87d811** · 2026-12-05 · Export the shape the project states — a delivery that named no format
