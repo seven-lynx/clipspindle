@@ -3,7 +3,7 @@
 //
 // `assemble` schedules the cut and `overlays` places what goes on top; this module is the one reader
 // that turns both into something a renderer can execute, and the one caller of the program that does
-// it. Five decisions hold it together:
+// it. Seven decisions hold it together:
 //
 //   a plan, then a program   the plan is data - `planRender` reads the project and says what the film
 //                            is, with no program and no side effect - and `renderArgv` turns that data
@@ -21,6 +21,18 @@
 //                            that leaves the project, and a caption that would be cropped are
 //                            findings - and a plan with one is not `ok`, so the render refuses
 //                            before the slow part rather than at minute two of an encode.
+//   a card is drawn          the words a title card carries are placed by `src/overlays.js` and drawn
+//                            here, one `drawtext` per line, in the rectangle that module measured and in
+//                            the type the kit names - or in the renderer's own default for a project
+//                            that names none, because a card is the film's rather than the kit's. A kit
+//                            that names fonts and neither a file nor a family has no type to draw one
+//                            in, so the plan reports it rather than the card going out empty.
+//   the film ends on the card  a kit that states an end card adds one segment after the last scene,
+//                            `held_seconds` long, joined the way a cut joins its own last scene. It
+//                            is pushed into the plan before anything reads the length, so the length
+//                            the plan reports, the `-t` that closes the output and the delivery
+//                            record all count it rather than learning it afterwards. A kit that
+//                            states no card, and a project that wrote no kit, end where the cut ends.
 //   the fade has a length  a `fade` overlaps the two scenes it joins for `FADE_SECONDS`, at most half
 //                            of the shorter one, so a scene of one second is not swallowed by its own
 //                            transition. A film with a fade in it is therefore that much shorter than
@@ -45,7 +57,8 @@ import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 
 import { DRAWN_TYPES } from './assemble.js';
-import { OverlayError, planOverlays } from './overlays.js';
+import { DEFAULT_KIT, BrandError, applyBrand, listBrandKits } from './brand.js';
+import { OverlayError, overlayFrame, planOverlays } from './overlays.js';
 import {
   PROJECT_FILE,
   ROUGH_CUT_FILE,
@@ -74,9 +87,32 @@ export const PREVIEW_LONG_EDGE = 480;
 export const FADE_SECONDS = 0.5;
 
 /**
- * The colour a drawn scene - a title card, a placeholder - is filled with until text is burnt in.
+ * The colour a drawn scene - a title card, a placeholder - is filled with when the kit states no
+ * background of its own.
+ *
+ * The kit wins where it speaks: `brand.colors.background` is what a card is painted in, and this is
+ * the value a project that wrote no kit, or a kit that names no background, has always been drawn on.
  */
 export const DRAWN_BACKGROUND = 'black';
+
+/**
+ * The colour a card's words are drawn in when the kit states no `text` role of its own.
+ *
+ * `DRAWN_BACKGROUND`'s other half: a project that never wrote a kit has its cards drawn the way this
+ * build always has, and a kit that is silent about the text role draws them in the same colour rather
+ * than in one nobody named. Both go through `brandColor`, so the kit changes a value in one place.
+ */
+export const DRAWN_TEXT = 'white';
+
+/**
+ * The id of the segment a film ends on when the kit states an end card.
+ *
+ * A name rather than a position, because the card is the film's last segment wherever it is read: the
+ * plan names it, `filterText` finds the words to draw on it by it, and the record of an export lists
+ * it under it. It is not one of the cut's labels - those are the storyboard's - so a film's segments
+ * stay told apart by the name each one has.
+ */
+export const END_CARD_SCENE = 'end-card';
 
 /**
  * The extensions a still image can carry, so a still is held for its scene's length rather than
@@ -243,6 +279,46 @@ export function scaleFrame(frame, longEdge) {
 }
 
 /**
+ * A rectangle `src/overlays.js` measured, as the same rectangle in the frame this film is drawn in.
+ *
+ * That module places a card against the project's `output.resolution` while a preview is drawn at
+ * `PREVIEW_LONG_EDGE` on its long edge, so its own numbers would put a line below the preview's frame.
+ * The two frames hold one shape - `scaleFrame` scales a film rather than cropping it - so the rectangle
+ * is the same placement at another size, not a second opinion about where text sits.
+ */
+function scaleRect(rect, from, to) {
+  const across = to.width / from.width;
+  const down = to.height / from.height;
+
+  return {
+    x: Math.round(rect.x * across),
+    y: Math.round(rect.y * down),
+    width: Math.round(rect.width * across),
+    height: Math.round(rect.height * down),
+  };
+}
+
+/**
+ * The finding that says a kit names fonts and states no type to draw a card in.
+ *
+ * The one case in which a card has no words on screen: a kit that names no font at all leaves the type
+ * to the renderer's own, which is what a project that never wrote a kit has always had, while a kit
+ * that names fonts and gives neither a file nor a family has said something about the type and said
+ * nothing usable - the `src/brand.js` rule that absence is a fact, read the other way round.
+ */
+function missingFont(relative) {
+  return {
+    code: 'overlay-font-missing',
+    file: relative,
+    scene: null,
+    field: 'fonts',
+    message:
+      `${relative}: fonts names neither a file nor a family - a card is drawn in the type a kit names, ` +
+      'so the card is reported rather than drawn empty',
+  };
+}
+
+/**
  * The finding that says a scene's media is not where the storyboard says, by scene label.
  *
  * `validateProject` has already resolved every path against the project directory and decided
@@ -309,8 +385,18 @@ function summarise({ scenes, frame, duration_seconds, captions, findings }) {
 
 /**
  * The film the project in `dir` describes, as data: the frame it fills, its scenes in cut order at the
- * times the cut gave them, the narration and music underneath, the captions a person wrote, and every
- * fault that keeps one of those from being drawn.
+ * times the cut gave them, the narration and music underneath, the cards the cut places and the
+ * captions a person wrote, the brand kit the project keeps - applied to that frame by `applyBrand`, or
+ * `null` for a project that wrote none - and every fault that keeps one of those from being drawn.
+ *
+ * The cards are the overlays report's own, with each placed rectangle scaled into the frame this film
+ * is drawn in: `titles` is what `filterText` draws, so a preview draws the words inside the preview
+ * rather than at the numbers the project's resolution measured.
+ *
+ * A kit that states an end card ends the film on it: the card is one more segment, `held_seconds` long
+ * and joined the way the cut joins its own last scene, so `duration_seconds`, the `-t` a renderer
+ * closes the output at and the record of an export all count it. A kit that states no card, and a
+ * project that wrote no kit, append nothing and end where the cut ends.
  *
  * Nothing is rendered and nothing is written - the plan is what a caller reports, what `renderArgv`
  * executes and what `src/export.js` records. `aspect_ratio` defaults to the project's own, so a
@@ -321,9 +407,10 @@ function summarise({ scenes, frame, duration_seconds, captions, findings }) {
  * a scene holds and how long it lasts. A cut entry whose scene the storyboard no longer holds
  * contributes nothing: `assemble` owns that fact and says so in its own report.
  *
- * Throws `RenderError` for a project with no storyboard, no cut, no frame, and for a cut that names no
- * scene this film can draw; `ProjectError` from `readProject` for a directory that is not a project or
- * a file that will not read; and `TypeError` for a dir that is not a path.
+ * Throws `RenderError` for a project with no storyboard, no cut, no frame, for a cut that names no
+ * scene this film can draw, and for a kit that will not read; `ProjectError` from `readProject` for a
+ * directory that is not a project or a file that will not read; and `TypeError` for a dir that is not a
+ * path.
  */
 export function planRender({ dir, aspect_ratio = null, longEdge = null, path = PREVIEW_FILE } = {}) {
   const loaded = readProject(dir);
@@ -455,6 +542,57 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   }
   for (const finding of overlays.findings) addFinding(finding);
 
+  // The kit is read for the reason the overlays are: `src/brand.js` decides what a kit states and where
+  // its card sits, and a plan that placed a colour or a card a second way would be the opinion its header
+  // refuses. The read is guarded by `listBrandKits`, because a project that wrote no kit has none rather
+  // than a fault while `applyBrand` refuses a name no file carries - `DEFAULT_KIT` is the name
+  // `docs/formats.md` gives a caller who names none. The frame handed over is the one this film is drawn
+  // in rather than the project's resolution, so a preview places the card that fits the preview.
+  let brand = null;
+  if (listBrandKits({ dir: loaded.dir }).length > 0) {
+    try {
+      brand = applyBrand({
+        dir: loaded.dir,
+        name: DEFAULT_KIT,
+        frame: overlayFrame({ output: { resolution: frame.resolution } }),
+      });
+    } catch (error) {
+      if (error instanceof BrandError) throw new RenderError(error.message, error);
+      throw error;
+    }
+
+    for (const finding of brand.findings) addFinding(finding);
+  }
+
+  // The cards ride the same report, moved into the frame this film is drawn in: the rectangle
+  // `src/overlays.js` measured against the project's resolution is that module's answer, and
+  // `filterText` draws it rather than measuring the words a second time.
+  const titles = overlays.titles.map((layer) => ({
+    ...layer,
+    rect: layer.rect === null ? null : scaleRect(layer.rect, overlays.frame, frame),
+  }));
+
+  // The film ends where the kit says it does. The card is one more segment, pushed before anything
+  // reads the length rather than added to the end of a render: `duration_seconds` below, the `-t`
+  // `renderArgv` closes the output at and the record `src/export.js` writes all read that one number.
+  // Its words are a layer of `titles` because that is what `filterText` draws, and its join is the
+  // `cut` the loop above makes between two scenes - no second way to append a segment.
+  const endCard = endCardSegment(brand, at);
+  if (endCard !== null) {
+    scenes.push(endCard.scene);
+    titles.push(endCard.layer);
+    joins.push({ index: scenes.length - 1, kind: 'cut' });
+    at = round(at + endCard.scene.duration_seconds);
+  }
+
+  // A card with no type to draw it in is the one absence a renderer cannot paint over, and a kit that
+  // names fonts yet neither a file nor a family is the only way to reach it. Reported once, here, so a
+  // film with three cards says `overlay-font-missing` once rather than once per card.
+  const font = titleFont(brand);
+  if (font === null && brand !== null && brand.fonts.length > 0 && titles.some((layer) => layer.placed)) {
+    addFinding(missingFont(brand.relative));
+  }
+
   const captions = { enabled: overlays.captions.enabled, cues: overlays.captions.cues };
   const duration_seconds = round(at);
   const absolute = resolve(loaded.dir, path);
@@ -465,7 +603,9 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     scenes,
     joins,
     audio,
+    titles,
     captions,
+    brand,
     subtitles: loaded.project?.output?.subtitles === true,
     duration_seconds,
     path: absolute,
@@ -508,16 +648,147 @@ function audioTracks(plan) {
 }
 
 /**
+ * A value as the filter graph carries it, escaped for both levels ffmpeg reads it at.
+ *
+ * `-filter_complex` is split into filters first - `,`, `;` and a bracket end one - and the filter then
+ * splits its own options on `:`, so a value is read twice and each read has its own special characters:
+ * `\`, `'` and `:` in the filter's words, and `\`, `'`, `;`, `,`, `[` and `]` in the graph's. A value
+ * quoted once is unquoted by the first read and split by the second, which is how an apostrophe in a
+ * card became a parse error until the graph was handed to a renderer and asked.
+ *
+ * Every value this module puts in a graph goes through here, so the two reads are escaped where the
+ * graph is built rather than remembered in each option.
+ */
+function escapeGraph(value) {
+  const filter = value.replace(/[\\':]/g, (character) => `\\${character}`);
+  return filter.replace(/[\\';,[\]]/g, (character) => `\\${character}`);
+}
+
+/**
+ * The type a card is drawn in, as the option `drawtext` takes - or `null` for a kit that names no font.
+ *
+ * The first font that names a file wins, made absolute the way every other input is, because the
+ * renderer runs in the project directory but a caller running the same argv elsewhere would find a
+ * relative path only by luck. Its separators become forward slashes on the way in: the graph reads a
+ * backslash as an escape at both levels it parses, so a Windows path travels as `C:/dir/file.ttf` and
+ * arrives as the file it names - which a renderer on this machine was asked, rather than assumed. A
+ * family with no file is a type the renderer may already have, which `docs/formats.md` calls not a
+ * fault, so it is named rather than refused.
+ */
+function titleFont(brand) {
+  const fonts = Array.isArray(brand?.fonts) ? brand.fonts : [];
+  const filed = fonts.find((font) => typeof font.path === 'string' && font.path !== '');
+  if (filed !== undefined) {
+    const path = resolve(brand.dir, filed.path).split('\\').join('/');
+    return `fontfile=${escapeGraph(path)}`;
+  }
+
+  const named = fonts.find((font) => typeof font.family === 'string' && font.family !== '');
+  return named === undefined ? null : `font=${escapeGraph(named.family)}`;
+}
+
+/**
+ * The segment a kit's end card is, and the layer that draws it - or `null` when the film ends on the
+ * cut instead.
+ *
+ * A card is a segment rather than a fact the record learns afterwards: pushed into the plan before
+ * anything reads the length, it is counted by `duration_seconds`, by the `-t` `renderArgv` closes the
+ * output at and by the record `src/export.js` writes, so the three cannot disagree about it. It is
+ * joined the way the cut joins its own last scene - a `cut`, the same `concat` - rather than by a rule
+ * of its own, and a fade would make a card shorter than the seconds it is held.
+ *
+ * `null` for a card that is not placed: a kit that names no end card has none, and a card whose words
+ * do not fit, or that states no words at all, is reported by `src/brand.js` and adds no seconds to a
+ * film nobody could read.
+ *
+ * The colours the layer carries are what the card's own block states, or `null` where it states none,
+ * so the two painters below fall back to the kit's roles and then to this build's constants - the
+ * order `brandColor` keeps for every other layer.
+ */
+function endCardSegment(brand, start_seconds) {
+  const card = brand?.end_card;
+  if (card === null || card === undefined || !card.placed || card.rect === null) return null;
+
+  const held = statedSeconds(card.held_seconds);
+  if (held === null || held <= 0) return null;
+
+  const start = round(start_seconds);
+
+  return {
+    scene: {
+      id: END_CARD_SCENE,
+      start_seconds: start,
+      duration_seconds: held,
+      transition_in: 'cut',
+      drawn: true,
+      path: null,
+      absolute: null,
+      end_card: true,
+      background: card.background,
+    },
+    layer: {
+      scene: END_CARD_SCENE,
+      start_seconds: start,
+      end_seconds: round(start + held),
+      text: card.text,
+      lines: card.lines,
+      rect: card.rect,
+      placed: true,
+      text_color: card.text_color,
+    },
+  };
+}
+
+/**
+ * The `drawtext` a placed layer becomes: one per line, in the rectangle `src/overlays.js` measured.
+ *
+ * A line rather than a layer because a newline cannot travel inside a filtergraph option - the graph
+ * would have to carry a raw one - and because each line then lands on the row that module reserved for
+ * it: the rectangle is as many lines high as the layer holds, so one line of it is one line height,
+ * at whichever size the rectangle was measured. `expansion=none` because a card is words a person
+ * wrote - a `%` in one is a percent sign, not the start of a template.
+ */
+function drawtexts(layer, { color, font }) {
+  const size = Math.round(layer.rect.height / layer.lines.length);
+
+  return layer.lines.map((line, index) =>
+    `drawtext=${[
+      `text=${escapeGraph(line)}`,
+      ...(font === null ? [] : [font]),
+      `fontsize=${size}`,
+      `fontcolor=${escapeGraph(color)}`,
+      `x=${layer.rect.x}`,
+      `y=${layer.rect.y + index * size}`,
+      'expansion=none',
+    ].join(':')}`,
+  );
+}
+
+/**
  * The filter graph a plan is drawn by: one chain per scene, the joins between them, and the audio mix.
  *
  * Every scene is fitted into the frame rather than cropped to it, and forced to the same pixel format
  * and rate, because `concat` and `xfade` refuse inputs that disagree about either. The first scene
  * fades up from black when the cut opens with a fade; every later fade is an `xfade`, and every later
  * cut is a `concat`. The last label is `[v]`, which is what `renderArgv` maps.
+ *
+ * A card is drawn on the scene that carries it rather than on the finished film, so its words are up
+ * for exactly the seconds that scene is and a fade takes them up with the frame they sit on - no time
+ * arithmetic, and nothing to go wrong when a fade shortens the film. The kit's end card is a scene of
+ * its own for the same reason: the words are up for exactly the seconds the card is held, and the
+ * segment that holds them is the one `duration_seconds` counts.
  */
 export function filterText(plan) {
   const { frame } = plan;
   const lines = [];
+  const font = titleFont(plan.brand);
+  const cards = new Map();
+
+  // One card per scene: a drawn scene states one `on_screen_text`, and a layer that did not fit keeps
+  // no rectangle to be drawn in - its `overlay-overflow` finding is the whole of what it says.
+  for (const layer of plan.titles ?? []) {
+    if (layer.placed && layer.rect !== null && !cards.has(layer.scene)) cards.set(layer.scene, layer);
+  }
 
   plan.scenes.forEach((scene, index) => {
     const chain = [
@@ -529,6 +800,9 @@ export function filterText(plan) {
       'setpts=PTS-STARTPTS',
       'format=yuv420p',
     ];
+
+    const card = cards.get(scene.id);
+    if (card !== undefined) chain.push(...drawtexts(card, { color: layerColor(plan, card), font }));
 
     if (index === 0 && scene.transition_in === 'fade') {
       chain.push(`fade=t=in:st=0:d=${round(Math.min(FADE_SECONDS, scene.duration_seconds / 2))}`);
@@ -584,14 +858,44 @@ function programOf(renderer) {
 }
 
 /**
+ * The colour a layer of the film is drawn in: the kit's own for that role, or `fallback` when the kit
+ * states none.
+ *
+ * `plan.brand` is `null` for a project that wrote no kit, and `brand.colors` holds only the roles a
+ * kit states - absence is a fact `src/brand.js` reports rather than fills in - so the substitution
+ * happens here, once, for every painter: the background a card is filled with below, and the colour
+ * the words on it are drawn in. A kit that says nothing about a role draws the value this build has
+ * always used, which is what keeps a plan without a kit rendering byte for byte as it did.
+ */
+function brandColor(plan, role, fallback) {
+  const stated = plan.brand?.colors?.[role];
+  return typeof stated === 'string' && stated !== '' ? stated : fallback;
+}
+
+/**
+ * The colour a layer's words are drawn in: the one the layer itself states, or the film's text role.
+ *
+ * A card the cut places states no colour of its own, so it is drawn in `brand.colors.text` and then in
+ * `DRAWN_TEXT` - while the kit's end card names `background` and `text_color` for itself, and
+ * `docs/formats.md` calls that card one "drawn in" the pair it states. Where the card states none, the
+ * kit's roles answer, and where it is silent too, this build's constant does: one substitution, in the
+ * order `brandColor` keeps, so a card is never drawn in a colour nobody named.
+ */
+function layerColor(plan, layer) {
+  const stated = layer.text_color;
+  return typeof stated === 'string' && stated !== '' ? stated : brandColor(plan, 'text', DRAWN_TEXT);
+}
+
+/**
  * The argv and filter graph a renderer is run with, derived from the plan and from nothing else.
  *
- * The inputs are the scenes in cut order - a drawn scene as a colour source of its own length, a
- * still held for its scene, a clip as it is - then the narration and the music. The graph rides in the
- * argv as one argument, because that is the form every ffmpeg since the first one reads: the
- * `-filter_complex_script` file form was removed in ffmpeg 8, and a graph handed over as a path is a
- * render that fails on the machine a person actually has. A film long enough for the platform's
- * argument limit is a debt this line accepts, and one a many-scene render will pay.
+ * The inputs are the scenes in cut order - a drawn scene as a colour source of its own length, painted
+ * in the background the kit states, a still held for its scene, a clip as it is - then the narration
+ * and the music. The graph rides in the argv as one argument, because that is the form every ffmpeg
+ * since the first one reads: the `-filter_complex_script` file form was removed in ffmpeg 8, and a
+ * graph handed over as a path is a render that fails on the machine a person actually has. A film long
+ * enough for the platform's argument limit is a debt this line accepts, and one a many-scene render
+ * will pay.
  *
  * `-t` closes the output at the length the plan reports, which is what keeps a music bed longer than
  * the film from making a longer film. The script is returned as well as placed, so the graph can be
@@ -604,11 +908,14 @@ export function renderArgv({ plan, renderer = DEFAULT_RENDERER, quality = DELIVE
 
   for (const scene of plan.scenes) {
     if (scene.drawn) {
+      // A drawn scene stands on the background the kit states, and the kit's end card on the one its
+      // own block names - `brandColor` is what a segment that states neither is painted in.
+      const background = scene.background ?? brandColor(plan, 'background', DRAWN_BACKGROUND);
       args.push(
         '-f',
         'lavfi',
         '-i',
-        `color=c=${DRAWN_BACKGROUND}:s=${plan.frame.resolution}:r=${plan.frame.fps}:d=${scene.duration_seconds}`,
+        `color=c=${background}:s=${plan.frame.resolution}:r=${plan.frame.fps}:d=${scene.duration_seconds}`,
       );
       continue;
     }

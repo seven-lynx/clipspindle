@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { assembleProject } from '../src/assemble.js';
+import { BRAND_DIRECTORY, writeBrandKit } from '../src/brand.js';
 import {
   CAPTION_EXTENSION,
   DEFAULT_FORMAT,
@@ -36,6 +37,8 @@ import { PROJECT_FILE, ROUGH_CUT_FILE } from '../src/project.js';
 import {
   DEFAULT_RENDERER,
   DELIVERY_QUALITY,
+  DRAWN_TEXT,
+  END_CARD_SCENE,
   FADE_SECONDS,
   IMAGE_EXTENSIONS,
   PREVIEW_FILE,
@@ -108,6 +111,47 @@ function cut(t) {
   lengths(dir, [5, 7, 4]);
   updateScene(dir, 'scene-03', { on_screen_text: 'Try it today' });
   assembleProject({ dir });
+  return dir;
+}
+
+/**
+ * A project whose kit states the three colours and the card it ends on - the example
+ * `docs/formats.md` prints under "Brands", written by the engine rather than typed into the test.
+ */
+const KIT = {
+  colors: { background: '#0b1f3a', text: '#ffffff', accent: '#f5a524' },
+  end_card: { text: 'Try it today.', held_seconds: 4 },
+};
+
+/** The same cut, with a kit in `brands/` that a person wrote before rendering. */
+function kitted(t) {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: KIT });
+  return dir;
+}
+
+/**
+ * The same cut, with a kit that places its card but states no colour at all: a kit can say where the
+ * film ends without saying anything about how it is drawn.
+ */
+function cardOnly(t) {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { end_card: KIT.end_card } });
+  return dir;
+}
+
+/** A font file in the project, at the project-relative path a kit names its type by. */
+function fontFile(dir) {
+  const relative = 'assets/graphics/brand/inter.ttf';
+  mkdirSync(join(dir, 'assets/graphics/brand'), { recursive: true });
+  writeFileSync(join(dir, relative), 'not really a font');
+  return relative;
+}
+
+/** The same cut, with a kit that states the colours and the type its cards are drawn in. */
+function typed(t) {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { ...KIT, fonts: [{ family: 'Inter', path: fontFile(dir) }] } });
   return dir;
 }
 
@@ -268,6 +312,52 @@ test('the plan names the film the cut and the storyboard describe', (t) => {
   assert.equal(plan.relative, PREVIEW_FILE);
   assert.equal(plan.summary, '3 scenes at 720x1280, 16s, captions off');
 });
+test('the kit a project keeps is applied to the frame the film is drawn in', (t) => {
+  const dir = kitted(t);
+  const plan = planRender({ dir });
+
+  assert.equal(plan.brand.relative, 'brands/default.yaml');
+  assert.deepEqual(plan.brand.colors, KIT.colors, 'the colours by role, as the kit states them');
+  assert.ok(plan.brand.end_card.placed, 'the card is placed in the frame this film fills');
+  assert.deepEqual(plan.findings, [], 'a kit that reads as written adds no fault');
+
+  const preview = planRender({ dir, longEdge: PREVIEW_LONG_EDGE });
+
+  assert.equal(Math.max(preview.frame.width, preview.frame.height), PREVIEW_LONG_EDGE);
+  assert.ok(
+    preview.brand.end_card.rect.width < plan.brand.end_card.rect.width,
+    'a preview places the card that fits the preview, not the delivery',
+  );
+});
+
+test('a project that wrote no kit plans none, rather than refusing the render', (t) => {
+  const plan = planRender({ dir: cut(t) });
+
+  assert.equal(plan.brand, null);
+  assert.equal(plan.ok, true);
+});
+
+test('a kit that is not a colour is the plan\'s fault, in the kit\'s own sentence', (t) => {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { colors: { background: 'navy' } } });
+
+  const plan = planRender({ dir });
+
+  assert.deepEqual(codes(plan), ['brand-color-invalid']);
+  assert.equal(plan.ok, false);
+  assert.equal(plan.findings[0].file, 'brands/default.yaml');
+});
+
+test('a kit that will not read refuses the render instead of being ignored', (t) => {
+  const dir = cut(t);
+  mkdirSync(join(dir, BRAND_DIRECTORY), { recursive: true });
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'default.yaml'), 'colors: "not a block"\n');
+
+  assert.throws(() => planRender({ dir }), RenderError);
+  assert.throws(() => planRender({ dir }), /colors is not a block/);
+});
+
+
 
 test('a fade overlaps the scenes it joins, so the film is shorter than the schedule says', (t) => {
   const plan = planRender({ dir: faded(cut(t)) });
@@ -380,6 +470,217 @@ test('the argv names the inputs, the graph and the film, in that order', (t) => 
   assert.ok(args.includes(String(plan.duration_seconds)), 'the film ends where the plan says');
   assert.equal(args.at(-1), plan.path, 'the output is the last thing named');
   assert.equal(script, filterText(plan), 'the graph beside the argv is the graph the plan draws');
+});
+
+test('a drawn scene is filled with the background the kit states', (t) => {
+  const plan = planRender({ dir: kitted(t) });
+  const { args } = renderArgv({ plan });
+
+  assert.equal(plan.brand.colors.background, KIT.colors.background, 'the plan carries the role');
+  assert.ok(
+    args.includes(`color=c=${KIT.colors.background}:s=720x1280:r=24:d=4`),
+    'the closing card stands on the colour the kit wrote, not on a constant',
+  );
+});
+
+test('a kit that states no background draws the colour this build has always used', (t) => {
+  const silent = planRender({ dir: cardOnly(t) });
+  const stated = planRender({ dir: kitted(t) });
+  const fallback = 'color=c=black:s=720x1280:r=24:d=4';
+
+  assert.deepEqual(silent.brand.colors, {}, 'the kit is here and says nothing about a colour');
+  assert.deepEqual(silent.findings, [], 'a kit that names no colour is not a fault');
+  assert.ok(renderArgv({ plan: silent }).args.includes(fallback), 'the drawn scene still has a fill');
+  assert.equal(
+    renderArgv({ plan: silent }).args.indexOf(fallback),
+    renderArgv({ plan: stated }).args.indexOf(`color=c=${KIT.colors.background}:s=720x1280:r=24:d=4`),
+    'the kit changes a value in one place, not the shape of the command',
+  );
+});
+
+test('a card states its words in the rectangle the overlays measured', (t) => {
+  const dir = typed(t);
+  const plan = planRender({ dir });
+  const script = filterText(plan);
+  const [card] = plan.titles;
+
+  assert.equal(card.scene, 'scene-03', 'the closing card is a layer of the plan');
+  assert.deepEqual(
+    card.rect,
+    { x: 43, y: 1082, width: 634, height: 70 },
+    'the safe margin, the foot of the band and one line of it',
+  );
+  assert.ok(script.includes('drawtext=text=Try it today:fontfile='), script);
+  assert.ok(script.includes('inter.ttf'), 'the type the kit names its file for');
+  assert.ok(
+    script.includes(
+      `fontsize=${card.rect.height}:fontcolor=${KIT.colors.text}:x=${card.rect.x}:y=${card.rect.y}:expansion=none`,
+    ),
+    'the size, the colour and the corner are the ones the plan measured rather than constants',
+  );
+});
+
+test('a project with no kit draws the card in the colour this build has always used', (t) => {
+  const plan = planRender({ dir: cut(t) });
+  const script = filterText(plan);
+
+  assert.equal(plan.ok, true, 'a card is the film\'s, not the kit\'s');
+  assert.ok(
+    script.includes(`drawtext=text=Try it today:fontsize=70:fontcolor=${DRAWN_TEXT}:x=43:y=1082:expansion=none`),
+    script,
+  );
+  assert.equal(script.includes('fontfile='), false, 'and in the type the renderer keeps, because no kit named one');
+});
+
+test('a card that wraps is one drawtext per line, stacked down its rectangle', (t) => {
+  const dir = typed(t);
+  updateScene(dir, 'scene-03', { on_screen_text: 'Spring is here. Start free today.' });
+  const script = filterText(planRender({ dir }));
+
+  assert.ok(script.includes('drawtext=text=Spring is here.'), script);
+  assert.ok(script.includes(':x=43:y=1012:expansion=none,drawtext=text=Start free today.'), script);
+  assert.ok(script.includes(':x=43:y=1082:expansion=none'), 'the second line sits one line lower than the first');
+});
+
+test('a card that does not fit is reported and not drawn at all', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-03', { on_screen_text: 'Supercalifragilisticexpialidocious' });
+
+  const plan = planRender({ dir });
+
+  assert.deepEqual(codes(plan), ['overlay-overflow']);
+  assert.equal(plan.titles[0].placed, false);
+  assert.equal(plan.titles[0].rect, null, 'there is no rectangle to draw it in');
+  assert.equal(filterText(plan).includes('drawtext'), false, 'so no half of it is drawn');
+});
+
+test('a preview draws the card inside the preview rather than below it', (t) => {
+  const preview = planRender({ dir: typed(t), longEdge: PREVIEW_LONG_EDGE });
+  const [card] = preview.titles;
+  const script = filterText(preview);
+
+  assert.equal(preview.frame.resolution, '270x480');
+  assert.ok(
+    card.rect.y + card.rect.height <= preview.frame.height,
+    `the words land on the frame: ${JSON.stringify(card.rect)}`,
+  );
+  assert.ok(script.includes(`x=${card.rect.x}:y=${card.rect.y}:expansion=none`), script);
+});
+
+test('a kit that names fonts and no type is reported rather than drawn empty', (t) => {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { fonts: [{ family: 12 }] } });
+
+  const plan = planRender({ dir });
+
+  assert.equal(plan.ok, false);
+  assert.deepEqual(codes(plan), ['overlay-font-missing']);
+  assert.equal(plan.findings[0].file, 'brands/default.yaml', 'the kit that has no type to name');
+  assert.equal(plan.findings[0].field, 'fonts');
+});
+
+test('a kit that states an end card ends the film on it', (t) => {
+  const dir = kitted(t);
+  const plan = planRender({ dir });
+  const rect = plan.brand.end_card.rect;
+
+  assert.deepEqual(plan.findings, []);
+  assert.equal(plan.duration_seconds, 20, 'the cut is sixteen seconds, and the card is held for four more');
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), [...IDS, END_CARD_SCENE]);
+  assert.deepEqual(
+    plan.scenes.at(-1),
+    {
+      id: END_CARD_SCENE,
+      start_seconds: 16,
+      duration_seconds: KIT.end_card.held_seconds,
+      transition_in: 'cut',
+      drawn: true,
+      path: null,
+      absolute: null,
+      end_card: true,
+      background: null,
+    },
+    'the card is a segment of the film, where the cut ended and for as long as the kit says',
+  );
+  assert.deepEqual(plan.joins.at(-1), { index: 3, kind: 'cut' }, 'joined the way the cut joins its own scenes');
+
+  const { args, script } = renderArgv({ plan });
+
+  assert.equal(args[args.lastIndexOf('-t') + 1], '20', 'the output is closed at the length the plan reports');
+  assert.ok(
+    script.includes(
+      `drawtext=text=${KIT.end_card.text}:fontsize=${rect.height}:fontcolor=${KIT.colors.text}` +
+        `:x=${rect.x}:y=${rect.y}:expansion=none`,
+    ),
+    `the card is drawn in the rectangle the kit placed and the text role it states: ${script}`,
+  );
+  assert.ok(script.includes('[x2][s3]concat=n=2:v=1:a=0[v]'), 'the card is appended by the join, not beside it');
+});
+
+test('an end card draws in the colours its own block states', (t) => {
+  const dir = cut(t);
+  writeBrandKit({
+    dir,
+    kit: { ...KIT, end_card: { ...KIT.end_card, background: '#101010', text_color: '#ff0000' } },
+  });
+
+  const { args, script } = renderArgv({ plan: planRender({ dir }) });
+
+  assert.ok(
+    args.includes('color=c=#101010:s=720x1280:r=24:d=4'),
+    'the card stands on the background its own block names rather than on the kit\'s role',
+  );
+  assert.ok(script.includes('fontcolor=#ff0000'), 'and its words in the text colour it names');
+  assert.ok(
+    script.includes(`fontcolor=${KIT.colors.text}`),
+    'while the card the cut places still draws in the role the kit states',
+  );
+});
+
+test('a delivery counts the end card in its length and in its scenes', async (t) => {
+  const dir = kitted(t);
+  const exported = await exportProject({ dir, renderer: program(dir, WRITES) });
+
+  assert.equal(exported.record.duration_seconds, 20, 'the record repeats the film the card lengthened');
+  assert.deepEqual(exported.record.scenes.map((scene) => scene.id), [...IDS, END_CARD_SCENE]);
+  assert.equal(exported.record.scenes.at(-1).duration_seconds, KIT.end_card.held_seconds);
+});
+
+test('a kit that states no end card ends where the cut ends', (t) => {
+  const dir = kitted(t);
+  assert.equal(planRender({ dir }).duration_seconds, 20);
+
+  // The same project with the block taken off its kit: the length it planned before there was a card.
+  writeBrandKit({ dir, kit: { colors: KIT.colors } });
+  const plan = planRender({ dir });
+
+  assert.deepEqual(plan.findings, []);
+  assert.equal(plan.duration_seconds, 16);
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), IDS);
+  assert.equal(plan.titles.length, 1, 'the card the cut places, and nothing after it');
+  assert.equal(filterText(plan).includes(`text=${KIT.end_card.text}`), false, 'so nothing draws it');
+});
+
+test('a card with no words is not a segment the film ends on', (t) => {
+  const dir = cut(t);
+  writeBrandKit({ dir, kit: { end_card: { held_seconds: KIT.end_card.held_seconds } } });
+
+  const plan = planRender({ dir });
+
+  assert.deepEqual(plan.findings, [], 'a card that states no words is an absence, not a fault');
+  assert.equal(plan.duration_seconds, 16, 'and a card nobody can read adds no seconds');
+  assert.deepEqual(plan.scenes.map((scene) => scene.id), IDS);
+});
+
+test('a word a graph would read as its own is drawn as the word it is', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-03', { on_screen_text: "It's 100%: free, today" });
+
+  const script = filterText(planRender({ dir }));
+
+  assert.ok(script.includes(String.raw`text=It\\\'s 100%\\: free\,:fontsize=70`), script);
+  assert.ok(script.includes(',drawtext=text=today:fontsize=70'), 'the second line is its own drawtext');
+  assert.ok(script.includes(':x=43:y=1082:expansion=none[s2]'), script);
 });
 
 test('a film with no audio is muxed with no audio track at all', (t) => {

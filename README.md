@@ -113,7 +113,8 @@ node gui/server.js spring-launch
 That serves the storyboard, the settings, the job and its log, the cut as a timeline you can reorder
 and re-time, and a preview - over the same functions the command line calls, so the page is a second
 caller of the engine rather than a second pipeline. The file it writes is the film the CLI previews
-and exports. `--port <n>` picks a port; without one it asks for a free one and prints the URL.
+and exports, with the kit's colours, type and end card drawn into it. `--port <n>` picks a port;
+without one it asks for a free one and prints the URL.
 
 ## Status
 
