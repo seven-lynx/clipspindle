@@ -24,7 +24,7 @@ spring-launch/
   storyboard.yaml   the scenes in order: the words, the timing, exactly one visual each
   assets/           source/, generated/, audio/, graphics/ - media, by project-relative path
   edit/             rough-cut.yaml and variants.yaml: the edit decisions, kept apart from the storyboard
-  brands/           a kit per file: colours, a logo, fonts and the end card, drawn by name
+  brands/           a kit per file: colours, a logo, fonts, an end card and the caption theme, drawn by name
   exports/ jobs/ logs/   written by the steps that fill them, not promised in advance
 ```
 
@@ -34,18 +34,27 @@ record a job leaves, and the YAML subset the reader accepts.
 
 ## Requirements
 
-- Node 22 or newer. ClipSpindle is ESM and has no runtime dependencies.
-- `ffmpeg` on `PATH` for `preview` and `export`, which is where the frames are drawn.
+- Node 22 or newer. ClipSpindle is ESM, and it has one runtime dependency: `fontkit`, which reads
+  the font a kit names so a caption is measured in the type it is drawn in rather than in a guess.
+- `ffmpeg` and `ffprobe` on `PATH` for `preview` and `export`: the first draws the frames, and the
+  second reads the delivery back so its record cannot claim a film nobody has. They ship as one
+  install.
 - Nothing else, and nothing leaves the machine: the page binds `127.0.0.1` and the tool opens no
   connection of its own.
+
+`SECURITY.md` says where to send a hole privately, and what counts as one.
 
 ## Get it
 
 ```powershell
 git clone https://github.com/seven-lynx/clipspindle.git
 cd clipspindle
+npm install
 node bin/clipspindle.js --help
 ```
+
+`npm install` fetches that one dependency; `npm test` runs the suite, which reads the project's own
+files and needs no browser, no media and no network.
 
 `npm link` puts `clipspindle` on the `PATH` if you would rather type that than a path into `bin/`.
 
@@ -98,7 +107,7 @@ Every action has a command, and each one is a thin verb over the engine in `src/
 | `variant [dir]` | Read the alternates `edit/variants.yaml` holds, apply one with `--name`, or record one from a patch file with `--record`. |
 | `brand [dir]` | Read the kits `brands/` holds: one row per kit with its file and the blocks it states. |
 | `preview [dir]` | Render the cut at preview size, to `edit/preview.mp4`. |
-| `export [dir]` | Render a delivery version of the cut, into `exports/`. |
+| `export [dir]` | Render a delivery version of the cut, into `exports/`, in one of `landscape`, `vertical`, `square`, `portrait`, `classic` or `tall`. |
 
 `--json` prints any report as data rather than as text, which is what a script wants. The exit codes
 keep "it did it" (`0`) apart from "the project says no" (`1`) and "you typed it wrong" (`2`), so a
@@ -113,8 +122,8 @@ node gui/server.js spring-launch
 That serves the storyboard, the settings, the job and its log, the cut as a timeline you can reorder
 and re-time, and a preview - over the same functions the command line calls, so the page is a second
 caller of the engine rather than a second pipeline. The file it writes is the film the CLI previews
-and exports, with the kit's colours, type and end card drawn into it. `--port <n>` picks a port;
-without one it asks for a free one and prints the URL.
+and exports, with the kit's colours, type, caption theme and end card drawn into it. `--port <n>`
+picks a port; without one it asks for a free one and prints the URL.
 
 ## Status
 
@@ -137,7 +146,22 @@ npm test
 ```
 
 The suite reads tracked files only, so a clone has everything the gate needs and CI needs nothing
-local.
+local. What a green run does not prove is worth the same honesty:
+
+- **No program is called.** Every renderer test reads the argv a renderer would be handed, except
+  `test/fixtures.test.js`, which runs the one this machine has. What covers it: that test on a
+  machine with `ffmpeg`, and the published job, which installs the pair for exactly that.
+- **No model is loaded.** A backend is proved against `mock` and against a script, never against
+  weights. What covers it: a `local` generation run, which needs the two things `project.yaml`
+  states - the weights and the program.
+- **No connection is opened.** The page is served in-process and every test reads files. What
+  covers it: nothing here, on purpose - a test that reached the network would be a gate that fails
+  on a train.
+- **No media is decoded.** Except the fixture film, which a program draws and measures. What
+  covers it: `test/fixtures.test.js`, on a machine where the program exists.
+- **No font is measured on a machine without one.** `test/overlays.test.js` skips the caption
+  budget and `test/render.test.js` skips a caption wrapped in the kit's own type, where no system
+  font is installed. What covers it: a machine with a font, which every desktop has.
 
 ## Licence
 

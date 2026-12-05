@@ -7,12 +7,23 @@
 // narration file deleted between the run that made it and the render, a path that points out of the
 // project, a project that never turned captions on, a narration longer than the safe area holds, and a
 // word no line is wide enough for.
+//
+// The budget a caption is wrapped to is measured in the type the kit names, and the tree ships no
+// font: the measured half of this file reads the first face the machine has - Windows, Linux and
+// macOS are all listed - and skips rather than failing where there is none. The half that never skips
+// is the estimate, so the numbers a project with no kit plans are proved on every machine.
+//
+// The shape a frame is measured in is the ratio the project states, so the table here is six ratios in
+// two boxes apiece: a caption does not get more cramped because the pixels are, and a portrait frame
+// that planned 17 characters a line planned a sentence in four of them.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+
+import { openSync } from 'fontkit';
 
 import { assembleProject } from '../src/assemble.js';
 import { initProject } from '../src/init.js';
@@ -20,16 +31,28 @@ import {
   CAPTION_ADVANCE,
   CAPTION_BAND,
   CAPTION_LINE_HEIGHT,
+  CAPTION_MAX_CHARS,
+  CAPTION_MIN_CHARS,
+  FONT_SAMPLE,
   OVERFLOW_REASONS,
   OVERLAY_PRESENCE,
   OverlayError,
   SAFE_MARGIN,
+  fontFile,
+  measureAdvance,
   overlayFrame,
   planOverlays,
   wrapOverlayText,
 } from '../src/overlays.js';
 import { planProject } from '../src/planner.js';
-import { PROJECT_FILE, ProjectError, ROUGH_CUT_FILE, readProject, validateProject } from '../src/project.js';
+import {
+  ASPECT_RATIOS,
+  PROJECT_FILE,
+  ProjectError,
+  ROUGH_CUT_FILE,
+  readProject,
+  validateProject,
+} from '../src/project.js';
 import { ASSET_PRESENCE } from '../src/status.js';
 import { updateScene } from '../src/storyboard.js';
 
@@ -38,6 +61,57 @@ function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'clipspindle-overlays-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+/**
+ * The faces a machine that runs this suite may have: three Windows ships, two a Linux runner carries,
+ * and two macOS has. A measured budget needs a font, and the tree ships none - a fixture font in this
+ * repository would be bytes under a licence nobody here can grant - so the tests read the machine's
+ * own face and say so in the file rather than half-proving a number against a built-in.
+ */
+const SYSTEM_FONTS = [
+  'C:/Windows/Fonts/arial.ttf',
+  'C:/Windows/Fonts/segoeui.ttf',
+  'C:/Windows/Fonts/tahoma.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+  '/System/Library/Fonts/Supplemental/Arial.ttf',
+  '/Library/Fonts/Arial.ttf',
+];
+
+/** The fonts the machine has, in the order above, so a test can ask for the first or the first two. */
+const systemFonts = () => SYSTEM_FONTS.filter((path) => existsSync(path));
+
+/** The first font on this machine, or the test skipped: there is nothing to measure without one. */
+function systemFont(t) {
+  const [path] = systemFonts();
+  if (path === undefined) {
+    t.skip('no system font on this machine, so a measured budget has nothing to read');
+    return null;
+  }
+  return path;
+}
+
+/**
+ * A line's width in pixels, read from the file rather than from any average: the sum of its glyphs'
+ * advance widths over the face's units per em, times the line height the frame chose. This is what the
+ * renderer's `drawtext` will put on one row, so a line wider than the usable width is the crop the
+ * whole budget exists to avoid.
+ */
+function linePixels(path, line, lineHeight) {
+  const opened = openSync(path);
+  const font = Array.isArray(opened.fonts) ? opened.fonts[0] : opened;
+  const total = [...line].reduce(
+    (sum, character) => sum + font.glyphForCodePoint(character.codePointAt(0)).advanceWidth,
+    0,
+  );
+
+  return (total / font.unitsPerEm) * lineHeight;
+}
+
+/** The width a frame leaves between its margins: the pixels a line of text may fill. */
+function usable(frame) {
+  return frame.width - frame.margin * 2;
 }
 
 /** The three beats the brief below holds, in the order the file writes them. */
@@ -138,9 +212,13 @@ test('the words and the geometry a placement is made of are the closed lists it 
   assert.ok(CAPTION_LINE_HEIGHT > 0, 'a line takes some of the height');
   assert.ok(CAPTION_LINE_HEIGHT <= CAPTION_BAND.bottom - CAPTION_BAND.top, 'and one line fits the band');
   assert.ok(CAPTION_ADVANCE > 0 && CAPTION_ADVANCE < 1, 'a glyph takes a part of a line, not all of it');
+  assert.ok(CAPTION_MIN_CHARS >= 20, 'a line holds at least the characters a caption style sheet asks for');
+  assert.ok(CAPTION_MAX_CHARS > CAPTION_MIN_CHARS, 'and there is a ceiling above the floor to state the range');
+  assert.ok(FONT_SAMPLE.length > 1 && FONT_SAMPLE.includes(' '), 'the sample is letters and the space between them');
+  assert.equal(new Set(FONT_SAMPLE).size, FONT_SAMPLE.length, 'and no character of it is measured twice');
 });
 
-test('the frame is the resolution the project states, and the line budget the safe area holds', (t) => {
+test('the frame is the picture the project\'s shape is drawn in, and the line budget the safe area holds', (t) => {
   const dir = planned(t);
   const { project } = readProject(dir);
 
@@ -150,14 +228,17 @@ test('the frame is the resolution the project states, and the line budget the sa
     aspect_ratio: '9:16',
     margin: 43,
     band: { top: 794, bottom: 1152 },
-    line_height: 70,
-    chars_per_line: 17,
+    line_height: 60,
+    advance: CAPTION_ADVANCE,
+    chars_per_line: 20,
     max_lines: 5,
-  });
+    measured: false,
+  }, 'a project whose kit names no font plans a smaller line, so a portrait frame reaches the floor');
 
   const landscape = overlayFrame({ output: { resolution: '1280x720', aspect_ratio: '16:9' } });
   assert.equal(landscape.chars_per_line, 54, 'a wider frame holds more characters on a line');
   assert.equal(landscape.max_lines, 5, 'and as many lines, because the band is a fraction of the height');
+  assert.equal(landscape.measured, false, 'and reports that nothing measured it');
 
   assert.throws(() => overlayFrame({ output: { resolution: '720' } }), (error) => {
     assert.ok(error instanceof OverlayError, 'a frame that is not WIDTHxHEIGHT is a refusal, not a finding');
@@ -165,6 +246,87 @@ test('the frame is the resolution the project states, and the line budget the sa
     return true;
   });
   assert.throws(() => overlayFrame({}), /output\.resolution is missing/);
+});
+
+/**
+ * The pair every ratio plans, in the two boxes a project is written in: the picture the ratio is fitted
+ * inside, the line height solved for it, and the characters and lines that follow.
+ *
+ * Written out rather than derived, because this is the trade the segment exists to make and a test that
+ * recomputed it would agree with whatever the module did. A ratio answers the same budget at either
+ * resolution - `1080x1920` and `1920x1080` are two boxes for one shape - and where the two rows differ
+ * by one it is a margin or a line height rounded up, which is why both are written here.
+ */
+const SHAPES = [
+  { ratio: '16:9', box: '1080x1920', picture: '1080x606', line_height: 33, chars: 55 },
+  { ratio: '16:9', box: '1920x1080', picture: '1920x1080', line_height: 59, chars: 55 },
+  { ratio: '9:16', box: '1080x1920', picture: '1080x1920', line_height: 91, chars: 20 },
+  { ratio: '9:16', box: '1920x1080', picture: '606x1080', line_height: 51, chars: 20 },
+  { ratio: '1:1', box: '1080x1920', picture: '1080x1080', line_height: 59, chars: 30 },
+  { ratio: '1:1', box: '1920x1080', picture: '1080x1080', line_height: 59, chars: 30 },
+  { ratio: '4:5', box: '1080x1920', picture: '1080x1350', line_height: 74, chars: 24 },
+  { ratio: '4:5', box: '1920x1080', picture: '864x1080', line_height: 59, chars: 24 },
+  { ratio: '4:3', box: '1080x1920', picture: '1080x810', line_height: 45, chars: 40 },
+  { ratio: '4:3', box: '1920x1080', picture: '1440x1080', line_height: 59, chars: 41 },
+  { ratio: '3:4', box: '1080x1920', picture: '1080x1440', line_height: 79, chars: 23 },
+  { ratio: '3:4', box: '1920x1080', picture: '810x1080', line_height: 59, chars: 23 },
+];
+
+test('every ratio plans a caption line at the floor or above it, whichever box it is written in', () => {
+  assert.deepEqual(
+    [...new Set(SHAPES.map((shape) => shape.ratio))],
+    ASPECT_RATIOS,
+    'the table holds every ratio a project may state, in the order the module holds them',
+  );
+
+  for (const shape of SHAPES) {
+    const frame = overlayFrame({ output: { resolution: shape.box, aspect_ratio: shape.ratio } });
+    const where = `${shape.ratio} in ${shape.box}`;
+
+    assert.equal(`${frame.width}x${frame.height}`, shape.picture, `${where} is drawn in the picture of its own shape`);
+    assert.equal(frame.line_height, shape.line_height, `${where} solves one line height`);
+    assert.equal(frame.chars_per_line, shape.chars, `${where} plans one budget`);
+    assert.ok(frame.chars_per_line >= CAPTION_MIN_CHARS, `${where} plans ${shape.chars}, under the floor`);
+    assert.ok(frame.max_lines >= 5, `${where} keeps the five lines the band held before`);
+    assert.ok(
+      frame.band.bottom - frame.max_lines * frame.line_height >= frame.band.top,
+      `${where} stacks a full band of lines inside the band`,
+    );
+    assert.ok(frame.margin > 0 && frame.margin * 2 < frame.width, `${where} keeps its margin`);
+  }
+});
+
+test('a portrait box is the one that had to shrink, and a landscape one keeps the type it had', () => {
+  const portrait = overlayFrame({ output: { resolution: '1080x1920', aspect_ratio: '9:16' } });
+  const landscape = overlayFrame({ output: { resolution: '1920x1080', aspect_ratio: '16:9' } });
+
+  assert.ok(
+    portrait.line_height < Math.round(portrait.height * CAPTION_LINE_HEIGHT),
+    'a 9:16 frame draws smaller type than the size a frame is read at, because 17 characters is a corset',
+  );
+  assert.equal(
+    landscape.line_height,
+    Math.round(landscape.height * CAPTION_LINE_HEIGHT),
+    'a 16:9 frame keeps it: it is already past the ceiling, and its five lines are worth more than its size',
+  );
+  assert.ok(landscape.chars_per_line > CAPTION_MAX_CHARS, 'which is why the ceiling moves no type');
+});
+
+test('a film is measured in the shape it states, not in the box the shape is written in', () => {
+  const portraitShape = overlayFrame({ output: { resolution: '1080x1920', aspect_ratio: '9:16' } });
+  const landscapeShape = overlayFrame({ output: { resolution: '1080x1920', aspect_ratio: '16:9' } });
+  const boxOnly = overlayFrame({ output: { resolution: '1080x1920' } });
+
+  assert.equal(landscapeShape.height, 606, 'a 16:9 film in a portrait box is a 16:9 picture inside it');
+  assert.equal(landscapeShape.chars_per_line, 55, 'and is wrapped to the budget a landscape frame holds');
+  assert.ok(
+    landscapeShape.chars_per_line > portraitShape.chars_per_line,
+    'the same pixels in two shapes are two budgets, which the box alone could not have said',
+  );
+
+  assert.equal(boxOnly.aspect_ratio, null, 'a project that states no ratio states none');
+  assert.equal(boxOnly.line_height, portraitShape.line_height, 'and is measured in the box it does state');
+  assert.equal(boxOnly.chars_per_line, portraitShape.chars_per_line);
 });
 
 test('overlay text is wrapped on whole words, and no word is dropped or broken', () => {
@@ -249,16 +411,21 @@ test('a caption is placed for every scene that says something, where the cut pla
 
   assert.equal(report.captions.enabled, true);
   assert.equal(report.captions.language, 'en', 'the project language when the cut names none');
-  assert.equal(report.captions.theme, 'brand-default', 'the theme the project set');
+  assert.deepEqual(
+    report.captions.theme.band,
+    report.frame.band,
+    'a project with no kit is drawn in the band this build has always used',
+  );
+  assert.equal(report.captions.theme.stated, false, 'and says the theme was not stated');
   assert.deepEqual(cues.map((cue) => cue.scene), IDS, 'in the order the cut plays them');
   assert.deepEqual(cues.map((cue) => cue.start_seconds), [0, 5, 12], 'starting where the cut starts each scene');
   assert.deepEqual(cues.map((cue) => cue.end_seconds), [5, 12, 16], 'and ending where its length ends it');
 
   const first = cues[0];
   assert.equal(first.text, BEATS[0], 'the words are the scene\'s narration, as written');
-  assert.deepEqual(first.lines, ['Meet a clearer', 'way to organize', 'your work.']);
+  assert.deepEqual(first.lines, ['Meet a clearer way', 'to organize your', 'work.']);
   assert.equal(first.placed, true);
-  assert.deepEqual(first.rect, { x: 43, y: 942, width: 634, height: 210 }, 'three lines stacked on the band');
+  assert.deepEqual(first.rect, { x: 43, y: 972, width: 634, height: 180 }, 'three lines stacked on the band');
 
   assert.deepEqual(report.findings, [], 'nothing about this project stops a layer being drawn');
 });
@@ -301,7 +468,7 @@ test('a scene drawn from its own words is a card, and a scene with media behind 
   assert.equal(card.start_seconds, 12);
   assert.equal(card.end_seconds, 16);
   assert.equal(card.placed, true);
-  assert.deepEqual(card.rect, { x: 43, y: 1082, width: 634, height: 70 }, 'one line on the band');
+  assert.deepEqual(card.rect, { x: 43, y: 1092, width: 634, height: 60 }, 'one line on the band');
 });
 
 test('text too long for the safe area is reported, and every word of it is kept', (t) => {
@@ -446,5 +613,114 @@ test('the report closes with what was placed, in the words a person reads', (t) 
   const quiet = planOverlays({ dir: cut(t) });
   assert.equal(quiet.summary, 'captions off, 1 title card, no audio', 'and a project with nothing on top');
   assert.equal(quiet.ok, true);
+});
+
+
+test('a caption is measured in the font the caller names, and every line it gets fits', (t) => {
+  const path = systemFont(t);
+  if (path === null) return;
+
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir, font: path });
+  const { frame } = report;
+  const usable = frame.width - frame.margin * 2;
+
+  assert.equal(frame.measured, true, 'the budget was read from the file rather than assumed');
+  assert.ok(frame.advance > 0 && frame.advance < 1, 'a glyph takes a part of a line, whichever face it is');
+  assert.equal(frame.advance, measureAdvance(path), "the advance is the file's own, summed over the sample");
+  assert.ok(
+    frame.chars_per_line >= CAPTION_MIN_CHARS,
+    'and the line height was solved in that face, so a portrait frame reaches the floor in the type it draws',
+  );
+  assert.equal(
+    frame.chars_per_line,
+    Math.max(1, Math.floor(usable / (frame.line_height * frame.advance))),
+    'the budget is the width divided by what a glyph of that face costs',
+  );
+  assert.ok(
+    Math.abs(frame.chars_per_line - usable / (frame.line_height * frame.advance)) < 1,
+    'and it is within one character of what those widths allow',
+  );
+
+  const cue = report.captions.cues[0];
+  assert.deepEqual(cue.lines, wrapOverlayText(cue.text, frame.chars_per_line), 'the words are wrapped to it');
+  for (const line of cue.lines) {
+    const pixels = linePixels(path, line, frame.line_height);
+    assert.ok(pixels <= usable, `${JSON.stringify(line)} is ${Math.round(pixels)}px of a ${usable}px line`);
+  }
+  assert.equal(cue.placed, true, 'so the caption is drawn rather than reported');
+  assert.deepEqual(codes(report), [], 'and a font that measured the words is not a fault');
+});
+
+test('two faces budget a line differently, so the number follows the file', (t) => {
+  const [first, second] = systemFonts();
+  if (first === undefined || second === undefined) {
+    return t.skip('one font on this machine, so there is nothing to compare it against');
+  }
+
+  const dir = cut(t);
+  const one = planOverlays({ dir, font: first }).frame;
+  const two = planOverlays({ dir, font: second }).frame;
+
+  assert.notEqual(one.advance, two.advance, 'two faces, two averages');
+
+  for (const frame of [one, two]) {
+    assert.equal(
+      frame.chars_per_line,
+      Math.max(1, Math.floor(usable(frame) / (frame.line_height * frame.advance))),
+      'and each budget is the usable width divided by the average of the face it was measured in',
+    );
+  }
+});
+
+test('a font collection is read as the face a renderer would draw', (t) => {
+  const collection = ['C:/Windows/Fonts/msgothic.ttc', '/System/Library/Fonts/Helvetica.ttc'].find(existsSync);
+  if (collection === undefined) return t.skip('no font collection on this machine');
+
+  const advance = measureAdvance(collection);
+
+  assert.ok(advance > 0 && advance < 1, 'a collection answers with its first face rather than nothing');
+});
+
+test('a font that is not there, or is not a font, keeps the estimate and says so', (t) => {
+  const dir = cut(t);
+  mkdirSync(join(dir, 'assets/graphics/brand'), { recursive: true });
+  const relative = 'assets/graphics/brand/inter.ttf';
+  const absolute = join(dir, relative);
+  const estimated = overlayFrame(readProject(dir).project);
+
+  const absent = planOverlays({ dir, font: absolute });
+
+  assert.equal(absent.frame.measured, false, 'a path with nothing at it measured nothing');
+  assert.equal(absent.frame.advance, CAPTION_ADVANCE, 'so the budget is the one this build always planned');
+  assert.equal(absent.frame.chars_per_line, estimated.chars_per_line);
+  assert.deepEqual(codes(absent), [], "a font that is not there is not this module's complaint");
+
+  writeFileSync(absolute, 'not really a font');
+
+  const junk = planOverlays({ dir, font: absolute });
+
+  assert.equal(junk.frame.measured, false, 'and a file that is not a font is the same absence');
+  assert.equal(junk.frame.chars_per_line, estimated.chars_per_line);
+  assert.deepEqual(codes(junk), []);
+  assert.equal(measureAdvance(absolute), null);
+  assert.equal(measureAdvance(''), null, 'and no path measures nothing rather than throwing');
+  assert.equal(measureAdvance(undefined), null);
+});
+
+test('the type a kit names is the first font that states a file', (t) => {
+  const dir = workspace(t);
+
+  assert.equal(fontFile([{ family: 'Inter' }], dir), null, 'a family alone is a type the renderer may have');
+  assert.equal(fontFile([], dir), null);
+  assert.equal(fontFile(undefined, dir), null);
+  assert.equal(
+    fontFile([{ family: 'Inter' }, { family: 'Mono', path: 'assets/mono.ttf' }], dir),
+    join(dir, 'assets/mono.ttf'),
+    'the first font with a file, made absolute against the project',
+  );
+  assert.throws(() => fontFile([{ path: 'mono.ttf' }]), TypeError, "a dir that is not a path is the caller's bug");
 });
 

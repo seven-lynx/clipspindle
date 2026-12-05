@@ -16,7 +16,115 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched a
+- **pending** · 2026-12-05 · Name the last entry after the step it repeats — the entry for the
+  segment's last step was written in its own words rather than in the step's title, so the check
+  that pairs every commit with an entry saw one with none, and the segment gate stopped on the one
+  file whose only job is to describe work. This one names it after the step, stamps `6d5abdf`
+  beside it, and records this commit. `CHANGELOG.md`. Proved by `test/changelog.test.js`.
+
+
+- **6d5abdf** · 2026-12-05 · The suite says what it does not run — the README said what the suite is
+  and never what a green run leaves unproven, so a reader deciding whether to trust one had to read
+  the headers of twenty-odd test files to find out, and a reader does not. It is a list now, each
+  gap paired with what would cover it: no program is called except by the fixture film, no model is
+  loaded, no connection is opened, no media is decoded, and no font is measured on a machine
+  without one. The list is paired with the suite the way `docs/formats.md` is paired with the
+  modules - `test/package.test.js` reads every test file for a `skip` and fails when one it finds
+  is not named, so the list cannot drift behind the suite that made it true. It caught its own
+  first draft: three files skip, not the two the step's prose implied. `README.md`,
+  `test/package.test.js`. Proved by `test/package.test.js`.
+
+
+- **609f3fd** · 2026-12-05 · Run the renderer once on a fixture film — every test of a render read
+  the argv the renderer would be handed, because the renderer was a script the test wrote: real
+  child processes, real quoting, real failure states on every platform, and not one filter graph
+  parsed by the program that has to parse it. A face without the glyph, a `concat` of two scenes
+  whose rates disagree and a `-t` that closes on zero frames all passed. `test/fixtures.test.js`
+  runs the program: it exports two scenes built on a source `lavfi` makes out of a colour, a size,
+  a rate and a length, so nothing binary enters the tree and nothing is downloaded, and it holds
+  the delivery to a file that exists, holds bytes and lasts within one frame of the cut - measured
+  by the probe rather than read from the record. A machine with no program skips and says what it
+  did not prove, so the suite still exits 0 - the job installs the pair for that reason, and
+  `docs/formats.md` states which half proves what. `test/fixtures.test.js`,
+  `docs/formats.md`, `.github/workflows/ci.yml`. Proved by `test/fixtures.test.js`.
+
+
+- **5e93601** · 2026-12-05 · Ask a better question — a report arrives as "it does not work", and
+  the two facts that would make it answerable are the version and the command the person has
+  already run to find the fault. The repository asked for neither, so the first round of every
+  report was spent asking. Two forms and no more: a fault is asked for as the version, the
+  command, what it printed and what was expected, all four required, so a report without them
+  cannot be submitted; an idea is asked for as the command that got in the way and what the
+  person was making, because a feature stated as a verb can be argued about and one stated as a
+  feeling cannot. The blank issue is off, and the one report that must not be public is offered
+  the private channel instead. `.github/ISSUE_TEMPLATE/bug_report.yml`,
+  `.github/ISSUE_TEMPLATE/feature_request.yml`, `.github/ISSUE_TEMPLATE/config.yml`,
+  `test/package.test.js`. Proved by `test/package.test.js`.
+
+
+- **42b1812** · 2026-12-05 · Say how to report a hole — the tool runs a project's media through
+  `ffmpeg` and serves a page over the same functions the command line calls, and a person who
+  finds a way past that had nowhere to send it but a public issue, where a usable report is a
+  usable exploit. `SECURITY.md` names the private advisory flow as the channel, lists what counts
+  as a hole - a path out of the project, a command the project did not name, a page that serves
+  something outside `gui/`, a secret read from another program's file - and what does not, so a
+  reporter is not guessing about a loopback page or a model doing something the tool never asked
+  for. It says what an answer looks like and by when. `README.md` points at it in the requirements,
+  before the install step, because a policy nobody links is one nobody reads. `SECURITY.md`,
+  `README.md`, `test/package.test.js`. Proved by `test/package.test.js`.
+
+
+- **2c97e61** · 2026-12-05 · Run the suite on every push — `npm test` is the one check between a
+  change and `main`, and it ran when somebody remembered to run it: the README already promised
+  that a clone had everything the gate needed, and nothing acted on the promise. The workflow is
+  that act - on a push and on a pull request, on `ubuntu-latest` and on `windows-latest`, on the
+  Node major `engines` states, with no secret, no cache and no path that lives only in a local
+  clone, so a path test that disagrees with itself across the two platforms fails on the platform
+  it disagrees with rather than after a release. `test/package.test.js` holds the file to the
+  promise from the other side: the events and their lack of a branch filter, the version read from
+  `package.json` rather than repeated, both runners, the `npm test` step, and the three ways a job
+  starts depending on one machine. `.github/workflows/ci.yml`, `test/package.test.js`.
+  Proved by `test/package.test.js`.
+
+
+- **e433cf2** · 2026-12-05 · Wrap the delivery entry at the house line length — three lines of the
+  entry below ran past a hundred columns, which `test/changelog.test.js` reads as a failure, so the
+  segment gate stopped on a file whose only job is to describe work. This one reflows them, and
+  stamps `02ffe95` beside them in the same commit. Proved by `test/changelog.test.js`.
+
+
+- **02ffe95** · 2026-12-05 · The delivery measures its own film — the record's frame, rate and
+  length were the plan's arithmetic, so an encoder that ran out of room or a graph that dropped a
+  scene left a record describing a film nobody had, and every later reader trusted it instead of
+  opening the file. `exportProject` now asks the `ffprobe` that ships beside its `ffmpeg` for the
+  width, the height and the duration of what it wrote, and holds them against the record it is
+  about to write - the frame equal, the length within one frame at the record's rate - refusing
+  with both numbers past that. The probe is resolved before the render, so a machine without one
+  fails before it spends a render rather than after it, and `validate` names the same absence as
+  `renderer-probe-missing` beside `renderer-missing`. `README.md` and `docs/formats.md` name the
+  pair as one install. `src/export.js`, `src/validate.js`, `test/render.test.js`,
+  `test/validate.test.js`, `test/formats.test.js`, `test/cli.test.js`. Proved by
+  `test/render.test.js` and `test/validate.test.js`.
+
+
+- **e87d811** · 2026-12-05 · Export the shape the project states — a delivery that named no format
+  followed `DEFAULT_FORMAT`, so a project stating `4:5` was delivered as `9:16` while `preview` of
+  the same project was `4:5`: two commands describing one film in two shapes, and neither saying so.
+  `exportProject` now reads the shape off `project.yaml` before the render - the film's name is made
+  of it, so a `4:5` project lands in `exports/portrait.mp4` - and keeps the format as it was asked
+  for, or `null` where the project supplied the shape. The record writes no `format` line in that
+  case, because the YAML subset has no form for a `null` and the shape is stated once in
+  `aspect_ratio`; `--json` still reports `"format": null`. `src/export.js`, `bin/clipspindle.js`,
+  `docs/formats.md`. Proved by `test/formats.test.js` and `test/render.test.js`.
+
+
+- **6ba9a60** · 2026-12-05 · Give the step its entry, and stamp the one before — recording a step
+  runs its `Verify:` and lands the work in the same command, so the commit carrying segment 16's
+  first step existed before its entry could be written into it. This one records `6275bad` beside
+  it and stamps `d4a9e84`, which was still reading `pending`. No source or doc changes beyond this
+  file. Proved by `test/changelog.test.js`.
+
+- **a4fc710** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched a
   `main` that had moved, and the rebase that followed replayed thirteen commits onto it, so five
   entries named hashes that no longer exist. This one restamps them: the four steps of segment 13
   (`06b5e55`, `fa8dc81`, `fa0bf73`, `43ebbd9`) and `1c39126` for the docs step, and it records
@@ -470,6 +578,176 @@ promotes the heading below to a version and a date.
   fresh record. Proved by `test/reliability.test.js`. Engine only: no command calls it yet.
 
 ### 3. Assembly and export
+
+- **6275bad** · 2026-12-05 · Name every shape the project can be — `ASPECT_RATIOS` is six and
+  `EXPORT_FORMATS` was three, and nothing said the delivery side was the short one: a cut planned
+  in `4:5`, `4:3` or `3:4` could be composed and could not be shipped in its own shape. The map
+  holds all six now, under names the document already used - `portrait` for `4:5`, `classic` for
+  `4:3`, `tall` for `3:4` - and in `ASPECT_RATIOS`' own order, so the two lists move together or
+  not at all, and the refusal names the six that exist rather than the three that happened to.
+  `docs/formats.md` states its formats table in that order with the shape each ratio stays in,
+  `## Aspect ratios` says each of its six is also a delivery, and `README.md`'s `export` row names
+  the six. `test/formats.test.js` holds the map's values against `ASPECT_RATIOS` itself, so a
+  ratio added to one list and not the other fails the suite instead of producing a film nobody
+  can request. Proved by `test/render.test.js`, which pins the six names and the refusal.
+
+- **d4a9e84** · 2026-12-05 · Say what the machine lacks — `validate` could name the weights and
+  the program a `local` run loads, and had no word for the renderer: the first person to learn
+  that this machine cannot draw a film was the one running `preview`, with a plan, an asset per
+  scene and a cut already made. `src/validate.js` now probes the program a render would start -
+  the one `src/render.js` refuses by name, looked up by the walk
+  `generation.local.runtime.command` already gets - and reports `renderer-missing` when it is
+  not there. `validate` takes `--renderer`, so the flag that names another program reaches the
+  check and the render both; and the probe is asked of every project rather than of the ones
+  that name a local model, because a `mock` project renders like any other and the program is
+  missing for both. Every finding this computer contributes says `scope: 'machine'`, which is
+  what lets a caller reading `--json` print what its owner edits apart from what this machine
+  installs. Proved by `test/validate.test.js`, which holds the finding against a PATH with no
+  `ffmpeg` on it and its absence against a program that is a file, and leaves every other
+  finding's wording where it was.
+
+- **b5b2b69** · 2026-12-05 · Refuse a run over its budget — the total a run was priced at was
+  printed and never acted on, so a queue nobody could afford still started. `generate --max-seconds
+  <n>` states the budget as a whole number of seconds, and a fold over it stops the run with
+  `BudgetError` before the first step. `src/generate.js` keeps the comparison in `priceRun`, which
+  both `generateProject` and `runJob` price with, so the engine and the flag cannot answer one queue
+  two ways; `runJob` asks it before the lock, the record and the log's `opened` line, which is what
+  keeps a refused run from looking like one that started and stopped. The refusal is exit `2` and
+  one sentence naming the total, the budget and the flag that raises it - `clipspindle: generate:
+  26s to fill, over the budget of 5s - raise --max-seconds to 26 or more, or fill fewer scenes` -
+  and `--json` carries the same fact as a `generate-budget-exceeded` finding, so a script reads two
+  numbers rather than prose. A queue that states no cost is never refused, because a budget held
+  against a `null` is not a budget met: `report.budget` and the cost line both say so (`no budget
+  applied - no scene stated a cost`), where reading the absence as a zero would stop every run on a
+  backend that declares nothing. `parseFlags` learns to read a hyphen in a flag name - matched as
+  a person types it, read under its camel-case name - which no earlier flag needed. Proved by
+  `test/generate.test.js` for the engine and `test/cli.test.js` for the exit code, the sentence and
+  the untouched tree.
+
+- **f0d4ce9** · 2026-12-05 · Ask before the queue — what a run costs was only ever visible after the
+  fact: `estimate` had no caller anywhere in `src/`, so the first time a person learned what
+  `generate` would take was when the assets were already on disk. `src/generate.js` now folds it
+  before anything is queued (`costOf`): one `estimate` per scene, seconds summed because they are
+  spent in turn, memory at its highest because it is held all at once, and `null` where a backend
+  states nothing - `0` is this engine's spelling of "nothing declared", so printing it would be a
+  measurement nobody made. The fold is `report.cost`, `onCost` is handed it the moment it lands,
+  `src/jobs.js` forwards that callback, and `generate` prints the line above its summary while the
+  run can still be called off, `--json` carrying the same numbers. A backend that cannot answer
+  stops the run with no scene queued and no file written. Proved by `test/generate.test.js` and
+  `test/jobs.test.js`; the printed line by `test/cli.test.js`.
+
+- **cddc624** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched
+  `main` and rebased this one onto it, which rewrote every commit the entries named, so the hash
+  column pointed at four subjects no file holds any more. The four hashes now name the commits
+  their entries describe, `changelog.mjs --stamp` filled in the one that was still `pending`, and
+  the merge the rebase brought with it is recorded below. No code moved: the entries say what they
+  said, and the check that holds a hash to its subject is green again. Proved by
+  `test/changelog.test.js`.
+
+- **d72f82e** · 2026-12-05 · Document what a caption may say — the doc carried a kit's colours,
+  logo, fonts and end card and reached captions only as the sidecar an export leaves behind, so a
+  reader who wanted their narration at the top of the frame, in the kit's type, with a stroke
+  behind it had nothing to read. `## Brands` gains `### The caption theme`: the five keys, the
+  three places with the band each resolves to, the ranges `CAPTION_RANGES` holds, what a colour
+  may name and what absence draws. A new `## Captions` beside `## Aspect ratios` states what a
+  caption is, the shape-to-size rule with `CAPTION_MIN_CHARS` and `CAPTION_MAX_CHARS`, that a
+  line is neither broken mid-word nor cropped, and the one script this build cannot serve - text
+  that puts no spaces between its words is one line and `word-too-long` rather than a word split
+  at a character. `### The caption file` says the sidecar rides beside a picture that carries the
+  same lines, and `README.md` says a kit styles captions too. Proved by `test/formats.test.js`,
+  which reads the worked example back and asserts it states every field `src/brand.js` accepts in
+  the order the writer prints them, asserts the three places and the bands they resolve to are the
+  ones `src/overlays.js` holds, and asserts the section states the floor, the ceiling and the
+  whitespace limit the module implements.
+
+- **0ec07d0** · 2026-12-05 · Draw the theme — `filterText` drew the cards and the end card and
+  left every caption to the `.srt` sidecar, so the theme the previous step resolved had nothing
+  to be drawn on. A cue is now a layer the graph draws, on the rule a card already keeps: the
+  scene it captions draws it, in the rectangle `src/overlays.js` measured, so a line is up for
+  exactly the seconds that scene is and a fade takes it up with the frame it sits on.
+  `drawtexts` takes the theme and adds the three options a theme can: `borderw=` and
+  `bordercolor=` for the stroke, in the width resolved from the line height, and `box=1` with
+  `boxcolor=` and `boxborderw=` for the background. A caller with no theme - every card, and a
+  kit that states no `captions` block - emits the option list this build has always emitted, so
+  a project that never wrote a theme renders as it did. `src/overlays.js` derives the band and
+  the line height from the theme's `position` and `scale` against the frame it is handed rather
+  than reading the pixels a kit was resolved to, and `planRender` scales a cue's rectangle into
+  the film's frame the way it scales a card's, so a preview draws the caption the delivery draws
+  at its own size. `plan.captions` reports the theme beside its cues, and `src/export.js`'s
+  caption file is now the sidecar beside the picture rather than the only place a caption lives.
+  Proved by `test/render.test.js`, which draws a stated theme and counts a stroke, a box and a
+  colour on every line, draws the same cut with no theme and asserts the lines carry none, and
+  measures a preview against its delivery - and by the graph test, whose first scene now carries
+  its caption before the fade takes the frame up.
+
+- **5389cca** · 2026-12-05 · State a caption theme in the kit — `style.caption_theme` was a
+  string `planOverlays` reported and nothing drew, so every caption landed on one band in one size
+  with no colour, stroke or box around it. A kit now states a `captions` block: `position` - `top`,
+  `center` or `bottom`, each a band `src/overlays.js` owns and each the same height, so a theme
+  moves a caption without changing how much of it fits - `scale` on the line height the shape
+  solved for, a `color` that names a role the kit's own `colors` block states, and `stroke` and
+  `background` blocks whose width and margin are fractions of that line. `CAPTION_RANGES` is the
+  range each number is held to, so a theme is a proportion of the picture rather than a pixel size
+  that is wrong at another resolution. An unknown key, a place no caption sits in, a role the kit
+  does not state and a number outside its range are `brand-caption-invalid`, naming the file and
+  the field, and the rest of the theme is still drawn: a caption in half a theme beats a film that
+  will not render. `applyBrand` returns the theme resolved against the frame it placed the card in
+  - the band in that picture's pixels, the scaled line height, the colours as hex - and a kit that
+  states no block resolves to the lower third, the shape's line height and the film's text role,
+  which is the film a project that never wrote one plans today. `planOverlays` takes that theme and
+  reports the resolved values in place of the label, wraps and places captions in the frame the
+  theme makes, and leaves a card on the frame's own band, so a `top` theme moves the caption and
+  not the card. `style.caption_theme` stays a setting `status` reports and nothing reads. Proved by
+  `test/render.test.js`, which states a theme and asserts the pixels it resolves to, states four
+  faults and asserts each is reported by field with the rest drawn, and measures one cut at
+  `scale: 2` to show the scale is the size a caption wraps at rather than a size painted over it;
+  by `test/overlays.test.js`, whose theme is now the resolved object rather than the project's
+  label; and by `test/formats.test.js`, which holds `docs/formats.md` to `KIT_FIELDS` byte for
+  byte, so the worked example states the block every kit of this build holds.
+
+- **17494f8** · 2026-12-05 · Give a frame room for its shape — the characters a caption was wrapped
+  to were a property of the box a project was written in rather than of the shape it is cut for, so
+  the same `9:16` film planned 20 characters a line at `1080x1920` and 17 at `720x1280`, and the
+  narrowest shape every template points at was the most cramped one. `overlayFrame` now fits
+  `output.aspect_ratio` inside `output.resolution` the way `fitFrame` fits a film, and measures the
+  picture a viewer sees - `docs/formats.md` already drew that line: the ratio is the shape, the
+  resolution the frame it is drawn in - so a ratio answers the same budget at any resolution of that
+  shape. The line height follows the shape: `CAPTION_LINE_HEIGHT` until that leaves a line fewer
+  characters than a caption reads at, and then the height that reaches `CAPTION_MIN_CHARS` in the
+  face that will draw it, so a portrait frame gets smaller type and a band that holds more lines
+  rather than fewer. `CAPTION_MAX_CHARS` is stated beside them and moves nothing on purpose:
+  a `16:9` frame plans the 54 characters and the five lines it planned before, because raising its
+  type to reach 42 costs it two of them, and a caption that does not fit is a film that does not
+  render. A project that states no ratio is measured in the box it states, which is what
+  `src/render.js` hands a card, so a kit and the cut beside it keep agreeing about the size it
+  draws in. Proved by `test/overlays.test.js`, which states all six ratios at `1080x1920` and
+  `1920x1080` as the table they are and proves a full band of lines still stacks inside the band,
+  and `test/render.test.js`, whose card rectangles and drawtext sizes are the picture's now rather
+  than the box's.
+
+- **45f9d7d** · 2026-12-05 · Measure a caption in its font — `overlayFrame` reads the file a kit
+  names and sums the advance widths of the letters and the space, so the budget a caption is wrapped
+  to is the type it is drawn in rather than one constant standing in for every glyph. A face whose
+  average is narrower gets more characters a line, and one that cannot draw the sample measures
+  nothing rather than a smaller number that looks measured. The frame reports the `advance` it used
+  and whether it `measured` one, and a project whose kit names no file - or names one that is not
+  there, or is not a font - keeps the estimate and says so. `fontkit` is the tree's first runtime
+  dependency, admitted because ffmpeg draws type but reports no advance widths and a probe render
+  would spend a second of encoding on a number a parser returns in a millisecond. `src/render.js`
+  reads the kit before the overlays so the file whose budget wraps a caption is the file `drawtext`
+  is handed, and `src/brand.js` measures its own frame the same way, so a card and the caption
+  beside it cannot disagree. `README.md` states the dependency instead of claiming the tree has
+  none, and `test/package.test.js` holds the front page and `package.json` to each other. Proved by
+  `test/overlays.test.js`, which asserts the measured budget and the fitting lines against a face on
+  the machine and the estimate on every machine, and `test/render.test.js`, which asserts that a
+  film's cues are wrapped to the face its kit names.
+
+
+- **bad988d** · 2026-12-04 · Merge pull request #5 from seven-lynx/feat/variation-mode — the merge
+  that landed the last slice in `main`, which reached this branch with the rebase and is a commit
+  the changelog counts. A merge is the one commit no turn can write into, because the forge makes it
+  after the work is pushed, so its entry is written by the next commit that touches this file.
+  Proved by `test/changelog.test.js`.
 
 - **1c39126** · 2026-12-04 · Document what the film draws — `## Brands` now says what
   `preview` and `export` do with a kit: a drawn scene stands on `colors.background`, a card's

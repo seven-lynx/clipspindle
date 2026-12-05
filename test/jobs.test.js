@@ -207,6 +207,27 @@ test('the seed a step records is the seed the backend was handed, so a second at
   assert.match(after, new RegExp(`^  seed: ${seedFor('take-2', 'scene-01')}$`, 'm'));
 });
 
+test('a run hands its cost to the caller before it fills anything', async (t) => {
+  const dir = planned(t);
+  const { backend, calls } = recorded(createMockBackend({ dir }));
+  const seen = [];
+
+  const run = await runJob({ dir, backend, onCost: (cost) => seen.push({ cost, calls: [...calls] }) });
+
+  assert.deepEqual(
+    seen,
+    [
+      {
+        cost: { duration_seconds: null, memory_mb: null, scenes: ['scene-01', 'scene-02'] },
+        calls: ['inspect', 'estimate', 'estimate'],
+      },
+    ],
+    'the total arrives before the model is loaded, before a step is filled and before a scene is touched',
+  );
+  assert.deepEqual(run.report.cost, seen[0].cost, 'and the report the caller prints carries the same numbers');
+  assert.equal(run.state, 'complete', 'the run went on to fill the queue it had priced');
+});
+
 test('an interrupted run leaves the steps it finished, and a resume runs only the rest', async (t) => {
   const dir = planned(t);
   const asset = join(dir, 'assets', 'generated', 'scene-01.mp4');

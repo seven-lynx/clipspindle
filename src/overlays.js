@@ -32,11 +32,40 @@
 // recorded as a debt here, so the next step changes a constant rather than hunting a number in a
 // renderer.
 //
+// The shape of the frame is the ratio, not the box it is drawn in. `docs/formats.md` draws that line -
+// the ratio is the shape a scene is composed for, `output.resolution` the frame it is drawn in - and a
+// caption is placed against the picture, so a project that states `1080x1920` and asks for `16:9` is
+// measured in the `16:9` picture `src/render.js` fits inside that box rather than in a portrait frame
+// nothing is drawn in. The same rule then answers the same number at any resolution of that shape.
+//
+// The type follows the shape. A line is `CAPTION_LINE_HEIGHT` of the picture until that leaves it fewer
+// characters than a caption's line reads at, and then it is the height that reaches `CAPTION_MIN_CHARS`
+// - so a portrait frame gets smaller type than a landscape one and its band holds more lines rather
+// than fewer. `CAPTION_MAX_CHARS` is the top of the range the floor is drawn from, and it deliberately
+// moves nothing: a frame past it already holds type at the small end, and the lines it would cost to
+// reach that ceiling are captions this build would refuse to draw.
+//
+// The band has three places. A kit may say a caption sits at the top of the picture, across the middle
+// or on the lower third this build draws in, and each place is the same height - so a theme moves where
+// a caption is and what it is drawn in, and never how much of it fits. `CAPTION_BANDS` is the three,
+// `captionBand` turns one into the pixels of a picture, and `src/brand.js` resolves the rest of a theme
+// from the kit that states it; `defaultCaptionTheme` is the theme a project that names none is drawn in.
+//
+// What a glyph costs is measured rather than guessed. A kit names the file its type is drawn from,
+// `src/render.js` already hands that file to `drawtext`, so `overlayFrame` reads it and sums the
+// advance widths of the characters a sentence is made of. The caller names the file rather than this
+// module looking one up, because a kit belongs to `src/brand.js` and that module reads
+// `OVERLAY_PRESENCE` from here - the other direction would close a cycle neither survives. A frame
+// computed with no file keeps `CAPTION_ADVANCE` and reports `measured: false`, so a project with no
+// kit plans exactly the characters it plans today.
+//
 // This module reads no flag and no `process.argv`. The caller names the project directory; the CLI is
 // one caller of it, and a future GUI is a second caller rather than a second pipeline.
 
 import { readdirSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
+
+import { openSync } from 'fontkit';
 
 import { DRAWN_TYPES } from './assemble.js';
 import {
@@ -63,18 +92,66 @@ export const SAFE_MARGIN = 0.06;
 /** The band overlay text is placed in: the lower third, as fractions of the frame's height. */
 export const CAPTION_BAND = Object.freeze({ top: 0.62, bottom: 0.9 });
 
+/**
+ * The three places a caption may sit in the picture, the third being the band this build draws in.
+ *
+ * Closed for the reason `COLOR_ROLES` is in `src/brand.js`: a renderer places a caption in a band it
+ * knows, so a place this list does not hold is a caption nobody would ever see. The names are the words
+ * a kit writes, so the list is also the doc's.
+ */
+export const CAPTION_POSITIONS = Object.freeze(['top', 'center', 'bottom']);
+
+/**
+ * The band each place puts a caption in, as fractions of the picture's height.
+ *
+ * One height for all three, so a theme is a place and a style rather than a budget: the safe area holds
+ * as many lines at the top as it does at the bottom, which is what keeps a theme from turning a caption
+ * that fits into one that is reported. `top` begins at `SAFE_MARGIN` and `center` sits across the middle,
+ * so no two bands touch and `bottom` is exactly the band this build has always placed text in.
+ */
+export const CAPTION_BANDS = Object.freeze({
+  top: Object.freeze({ top: 0.06, bottom: 0.34 }),
+  center: Object.freeze({ top: 0.36, bottom: 0.64 }),
+  bottom: CAPTION_BAND,
+});
+
 /** One line of overlay text, as a fraction of the frame's height - the size a person reads it at. */
 export const CAPTION_LINE_HEIGHT = 0.055;
 
 /**
- * The width the average glyph takes, as a fraction of a line's height.
+ * The fewest characters a caption's line may hold, and the most a line is worth holding.
  *
- * A character budget rather than a measurement: the frame carries no font metrics, and a placement
- * that waited for a renderer to measure would be a placement nothing could report on. A renderer
- * holding real metrics may draw a line this estimate called short; what it may not do is crop one
- * this module called too long.
+ * A caption style sheet asks for 20 to 32 characters a line because a narrower line drops a sentence
+ * into four of them and turns the lower third into a wall of type; the floor is the bottom of the range
+ * they all agree on, and a frame that cannot reach it at `CAPTION_LINE_HEIGHT` gets smaller type
+ * instead. The ceiling is where a line has grown long enough that the type around it is already the
+ * small end of the range: a `16:9` frame plans 54 characters and keeps them, because raising the type
+ * to reach 42 costs it the two lines its band holds, and a caption that does not fit is a film this
+ * build refuses to draw.
+ */
+export const CAPTION_MIN_CHARS = 20;
+export const CAPTION_MAX_CHARS = 42;
+
+/**
+ * The width the average glyph takes, as a fraction of a line's height, until a font is read.
+ *
+ * The answer a frame falls back to when no font file is named, or the one a kit names is not on disk
+ * or will not parse: a project with no kit plans exactly the characters it plans today. A renderer
+ * holding real metrics may draw a line this estimate called short; what it may not do is crop one this
+ * module called too long.
  */
 export const CAPTION_ADVANCE = 0.52;
+
+/**
+ * The characters a budget is measured over: the space and the lower-case letters, which is what a
+ * sentence is mostly made of.
+ *
+ * A fixed sample rather than the project's own words, because a budget belongs to the frame and the
+ * type in it: a film wrapped scene by scene would give one frame as many answers as it has captions.
+ * A face that maps no glyph for every character here - an icon font, a subset - is measured as
+ * absence rather than as a smaller budget that looks like a measurement.
+ */
+export const FONT_SAMPLE = 'abcdefghijklmnopqrstuvwxyz ';
 
 /** Why overlay text does not fit the safe area: more lines than the band holds, or a word too wide. */
 export const OVERFLOW_REASONS = Object.freeze(['too-many-lines', 'word-too-long']);
@@ -130,16 +207,155 @@ function frameSize(resolution) {
   return width > 0 && height > 0 ? { width, height } : null;
 }
 
+/** A ratio as the number it states, `9:16` becoming `0.5625`, or `null` when it states no shape. */
+function ratioOf(aspect_ratio) {
+  if (typeof aspect_ratio !== 'string') return null;
+
+  const match = /^(\d+):(\d+)$/.exec(aspect_ratio);
+  if (match === null) return null;
+
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  return width > 0 && height > 0 ? width / height : null;
+}
+
+/** The largest even number at or below `value`: an encoder needs both dimensions to be even. */
+function even(value) {
+  return Math.max(2, Math.floor(value / 2) * 2);
+}
+
 /**
- * The frame an overlay is placed in: the pixels the project's `output.resolution` names, the margin
- * text keeps from the sides, and the two numbers the safe area gives a line of text - how many
- * characters fit across one, and how many lines the band holds.
+ * The picture a project of `ratio` shape is drawn in: the largest even-pixel frame of that shape inside
+ * the box `output.resolution` states, and the box itself when no shape is stated.
+ *
+ * The rule `src/render.js` fits a film with (`fitFrame`), restated here rather than imported because
+ * that module reads this one and the arrow cannot point back - the same duplication `frameSize` above
+ * already carries. It is what makes a caption belong to the picture: `1080x1920` asked for in `16:9` is
+ * drawn in a `1080x606` band inside that box, and text measured against the box instead would be text
+ * placed below the picture.
+ */
+function pictureFrame(size, ratio) {
+  if (ratio === null) return size;
+
+  const heightAtFullWidth = size.width / ratio;
+
+  return heightAtFullWidth <= size.height
+    ? { width: even(size.width), height: even(heightAtFullWidth) }
+    : { width: even(size.height * ratio), height: even(size.height) };
+}
+
+/**
+ * The height of one line of this picture's type, in pixels: the size a person reads it at, unless that
+ * size leaves a line fewer characters than the floor.
+ *
+ * The frame that suffers is the portrait one: `CAPTION_LINE_HEIGHT` over a taller picture is a taller
+ * line, so the same width holds fewer characters, and a `9:16` film wrapping at 17 characters is the
+ * corset `overlay-overflow` arrives from. The answer is the type rather than the margin, which is why
+ * text does not touch the edge, and rather than the band, which is where a thumb is: solve for the
+ * height that puts a line at the floor, and the band holds more of the smaller lines.
+ *
+ * The advance is whichever one the frame will be drawn with, so the solve is in the face on disk rather
+ * than in an average of it.
+ */
+function captionLineHeight({ usable, height, advance }) {
+  const preferred = Math.round(height * CAPTION_LINE_HEIGHT);
+  const fitted = Math.floor(usable / (preferred * advance));
+
+  if (fitted >= CAPTION_MIN_CHARS) return preferred;
+
+  return Math.max(1, Math.floor(usable / (CAPTION_MIN_CHARS * advance)));
+}
+
+/**
+ * The file a kit draws its type from: the first font that names a path, made absolute.
+ *
+ * One rule in one place, because three callers ask it - `src/render.js` when it builds the
+ * `fontfile=` option, `src/brand.js` when it places a card, and `overlayFrame` when it measures a
+ * budget - and three answers would be three different types in one film. A font that names only a
+ * family has no file: it is a type the renderer may already have, which `docs/formats.md` calls not a
+ * fault, and it is not something this tree can measure.
+ *
+ * Throws `TypeError` for a dir that is not a path, since a path is what the answer is relative to.
+ */
+export function fontFile(fonts, dir) {
+  const list = Array.isArray(fonts) ? fonts : [];
+  const filed = list.find((font) => typeof font?.path === 'string' && font.path !== '');
+
+  return filed === undefined ? null : resolve(dir, filed.path);
+}
+
+/**
+ * The width an average glyph of `file` takes, as a fraction of the line's height - or `null` when
+ * there is no number to have.
+ *
+ * Summed from the file rather than assumed: one advance width per character of `FONT_SAMPLE`, over
+ * the face's own units per em. Every absence answers `null` instead of throwing, because a font is
+ * media a person drops in: a path with nothing at it, a file that is not a font at all, a collection
+ * with no face in it, and a face that maps no glyph for one of the sampled characters are all states
+ * of a project rather than faults in this module.
+ *
+ * A collection (`.ttc`, which is what the system fonts on Windows are) is read as its first face,
+ * which is the one a renderer reaches for when it is handed the file.
+ */
+export function measureAdvance(file) {
+  if (typeof file !== 'string' || file === '') return null;
+
+  try {
+    const opened = openSync(file);
+    const font = Array.isArray(opened?.fonts) ? opened.fonts[0] : opened;
+    const units = font?.unitsPerEm;
+
+    if (typeof units !== 'number' || units <= 0) return null;
+
+    let total = 0;
+    for (const character of FONT_SAMPLE) {
+      const point = character.codePointAt(0);
+      if (!font.hasGlyphForCodePoint(point)) return null;
+      total += font.glyphForCodePoint(point).advanceWidth;
+    }
+
+    const advance = total / FONT_SAMPLE.length / units;
+    return Number.isFinite(advance) && advance > 0 ? advance : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The band a caption sits in, in the pixels of a picture, for the place a theme names.
+ *
+ * Rounded here, once, so the numbers a report gives and the numbers a renderer draws are the same two: a
+ * band computed twice is a rectangle a pixel away from the text inside it. A place no band answers for
+ * falls back to `CAPTION_BAND`, which is what keeps a caller holding an unchecked theme drawing the
+ * lower third rather than nothing at all - the refusal belongs to the kit, and `src/brand.js` reports it.
+ */
+export function captionBand(height, position) {
+  const fractions = CAPTION_BANDS[position] ?? CAPTION_BAND;
+
+  return {
+    top: Math.round(height * fractions.top),
+    bottom: Math.round(height * fractions.bottom),
+  };
+}
+
+/**
+ * The frame an overlay is placed in: the picture the project's ratio is drawn in, the margin text keeps
+ * from the sides, and the three numbers the safe area gives a line of text - how wide an average glyph
+ * is, how many characters fit across one line, and how many lines the band holds.
  *
  * A frame is required, because a caption is placed against one: `output.resolution` that is not
- * `WIDTHxHEIGHT` is an `OverlayError` naming the field, which is a refusal a person can fix by
- * writing the value `init` writes.
+ * `WIDTHxHEIGHT` is an `OverlayError` naming the field, which is a refusal a person can fix by writing
+ * the value `init` writes. The picture is the largest frame of `output.aspect_ratio` that fits inside
+ * it, so the numbers do not change when the pixels do; a project that states no ratio is measured in
+ * the box it states, which is the one shape a resolution cannot get wrong.
+ *
+ * `font` is the file the type is drawn from, which the caller knows and this module does not: the
+ * budget is measured in that face and the line height is solved in it, so a frame reports
+ * `measured: true` for both. A frame computed without one keeps `CAPTION_ADVANCE` and says
+ * `measured: false`. The advance is reported either way, because it is the number the wrapping comes
+ * from and the next reader of this frame solves a line height from it.
  */
-export function overlayFrame(project) {
+export function overlayFrame(project, { font = null } = {}) {
   const stated = project?.output?.resolution;
   const size = frameSize(stated);
 
@@ -152,23 +368,79 @@ export function overlayFrame(project) {
     );
   }
 
-  const margin = Math.round(size.width * SAFE_MARGIN);
-  const lineHeight = Math.round(size.height * CAPTION_LINE_HEIGHT);
-  const band = {
-    top: Math.round(size.height * CAPTION_BAND.top),
-    bottom: Math.round(size.height * CAPTION_BAND.bottom),
-  };
-  const usable = size.width - margin * 2;
-  const advance = lineHeight * CAPTION_ADVANCE;
+  const picture = pictureFrame(size, ratioOf(project?.output?.aspect_ratio));
+  const margin = Math.round(picture.width * SAFE_MARGIN);
+  const band = captionBand(picture.height, 'bottom');
+  const usable = picture.width - margin * 2;
+  const measured = font === null ? null : measureAdvance(font);
+  const advance = measured === null ? CAPTION_ADVANCE : measured;
+  const lineHeight = captionLineHeight({ usable, height: picture.height, advance });
 
   return {
-    width: size.width,
-    height: size.height,
+    width: picture.width,
+    height: picture.height,
     aspect_ratio: typeof project?.output?.aspect_ratio === 'string' ? project.output.aspect_ratio : null,
     margin,
     band,
     line_height: lineHeight,
-    chars_per_line: Math.max(1, Math.floor(usable / advance)),
+    advance,
+    chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * advance))),
+    max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
+    measured: measured !== null,
+  };
+}
+
+/**
+ * The theme a project that names none is drawn in: the band this build has always placed captions in,
+ * the line height the picture's shape solved for, and no colour, stroke or box of its own.
+ *
+ * Colour is the one absence worth spelling out. A caption is drawn in the film's text role and then in
+ * the constant `src/render.js` keeps, resolved by that one painter for every layer - so a colour stated
+ * here would be a second answer to a question the renderer already asks, and a project that wrote no kit
+ * would stop rendering as it always has. `stroke.width` and `background.margin` are pixels, and zero is
+ * the width a stroke that is not drawn has.
+ *
+ * `stated` is the fact a report needs: a kit that wrote no `captions` block and one that wrote the same
+ * theme by hand place the same caption, and only one of them asked for it.
+ */
+export function defaultCaptionTheme(frame) {
+  return {
+    position: 'bottom',
+    scale: 1,
+    band: { ...frame.band },
+    line_height: frame.line_height,
+    color: null,
+    stroke: { color: null, width: 0 },
+    background: { color: null, margin: 0 },
+    stated: false,
+  };
+}
+
+/**
+ * The frame a caption is wrapped and placed in: the picture's own numbers, moved by the theme.
+ *
+ * The two numbers a theme changes are derived from the frame at hand rather than read off the theme.
+ * `position` picks a band and `scale` multiplies the line height the shape solved for, so a preview and
+ * the delivery it is cut for place the same caption in the same place, proportionally - which is what
+ * `src/render.js` already does with a card's rectangle, and what a theme resolved once against one frame
+ * could not do.
+ *
+ * The characters a line holds and the lines a band holds follow from those two, because the type is the
+ * budget: a theme that doubles the height of its lines gets half as many of them, which is the whole
+ * point of a scale and the reason a caption that fits at one size is reported at another rather than
+ * drawn past the edge. Everything else is the frame's, untouched - a card is placed in the frame rather
+ * than in a band, so the theme belongs to the lines this returns and to nothing else.
+ */
+function captionFrame(frame, theme) {
+  const usable = frame.width - frame.margin * 2;
+  const lineHeight = Math.max(1, Math.round(frame.line_height * theme.scale));
+  const band = captionBand(frame.height, theme.position);
+
+  return {
+    ...frame,
+    band,
+    line_height: lineHeight,
+    chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * frame.advance))),
     max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
   };
 }
@@ -312,16 +584,20 @@ function brandLayer(dir, project, findings) {
  *
  * `enabled` is `true` only when the edit data says so: absence is not a yes, which is the line
  * `docs/formats.md` draws by writing the block out in full in its example. The language the cut names
- * wins over the project's, and `style.caption_theme` is what both the captions and a renderer's type
- * answer to.
+ * wins over the project's.
+ *
+ * The theme is the caller's, already resolved to the pixels a renderer draws, or the default this module
+ * keeps for a project that names none: what a caption is drawn in is the kit's `captions` block, which
+ * `src/brand.js` owns, and `style.caption_theme` is the label `init` writes and `status` reports rather
+ * than a style - a string this module cannot draw is not a theme.
  */
-function captionsLayer(loaded) {
+function captionsLayer(loaded, theme) {
   const block = loaded.roughCut?.captions;
 
   return {
     enabled: block?.enabled === true,
     language: statedText(block?.language) ?? statedText(loaded.project?.language),
-    theme: statedText(loaded.project?.style?.caption_theme),
+    theme,
   };
 }
 
@@ -420,6 +696,17 @@ function summarise({ audio, captions, titles, findings }) {
  * fault that keeps a layer from being placed. Nothing is written - the report is what a renderer
  * draws from and what a person reads.
  *
+ * `font` is the file the film's type is drawn from, which the caller reads from the kit: a caption is
+ * wrapped to the budget that file's metrics allow, and a caller that names none gets the estimate and
+ * `frame.measured: false`. A file that is not there is that same absence rather than a finding - the
+ * kit's own report already says `asset-missing` about it.
+ *
+ * `theme` is the caption theme a caller resolved from the kit, which is `src/brand.js`'s reading of a
+ * `captions` block: the band a caption sits in, the line height its type is drawn at, and the colour,
+ * stroke and box around it. A caller that names none gets `defaultCaptionTheme` - this build's own band
+ * and line height with nothing drawn around the words - so a project that wrote no kit plans the film it
+ * has always planned.
+ *
  * The cut decides which scenes are in the film and where each one starts; the storyboard decides what
  * a scene says and how long it lasts. A cut entry whose scene the storyboard no longer holds, and a
  * scene whose start or length is not a number, contribute nothing: `assemble` owns both facts, and its
@@ -433,7 +720,7 @@ function summarise({ audio, captions, titles, findings }) {
  * `readProject` for a directory that is not a project or a file that will not read, and `TypeError`
  * for a dir that is not a path.
  */
-export function planOverlays({ dir } = {}) {
+export function planOverlays({ dir, font = null, theme = null } = {}) {
   const loaded = readProject(dir);
 
   if (loaded.storyboard === null) {
@@ -445,13 +732,18 @@ export function planOverlays({ dir } = {}) {
     throw new OverlayError(`${ROUGH_CUT_FILE} holds no scene - an overlay is placed over a cut; assemble first`);
   }
 
-  const frame = overlayFrame(loaded.project);
+  const frame = overlayFrame(loaded.project, { font });
   const findings = [];
   const audio = audioLayer(loaded, validateProject(loaded));
   findings.push(...audio.findings);
 
   const brand = brandLayer(loaded.dir, loaded.project, findings);
-  const captions = captionsLayer(loaded);
+  // The theme is resolved before a cue is wrapped, because the lines a caption is drawn on are the
+  // theme's: a scale is a size the wrapping follows rather than a size painted over words placed at
+  // another one.
+  const resolved = theme ?? defaultCaptionTheme(frame);
+  const captions = captionsLayer(loaded, resolved);
+  const captionPlacement = captionFrame(frame, resolved);
   const scenes = scenesById(loaded.storyboard);
   const titles = [];
   const cues = [];
@@ -473,7 +765,7 @@ export function planOverlays({ dir } = {}) {
     }
 
     if (captions.enabled) {
-      const cue = textLayer({ id, field: 'narration', text: scene?.narration, timing, frame });
+      const cue = textLayer({ id, field: 'narration', text: scene?.narration, timing, frame: captionPlacement });
       if (cue.layer !== null) cues.push(cue.layer);
       if (cue.finding !== null) findings.push(cue.finding);
     }

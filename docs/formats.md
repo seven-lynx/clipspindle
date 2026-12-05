@@ -291,10 +291,10 @@ the scene the project wrote, so applying `alt-hook` above changes what `scene-01
 
 ## Brands
 
-`brands/<name>.yaml` is a kit: the colours, the logo, the fonts and the end card a project draws in,
-named once as a file. `BRAND_DIRECTORY` and `KIT_EXTENSION` in `src/brand.js` are that path - the
-directory and the form - and a name is one word, as a variant's is, so a third kit is one more file
-rather than a setting edited in place.
+`brands/<name>.yaml` is a kit: the colours, the logo, the fonts, the end card and the caption theme a
+project draws in, named once as a file. `BRAND_DIRECTORY` and `KIT_EXTENSION` in `src/brand.js` are that
+path - the directory and the form - and a name is one word, as a variant's is, so a third kit is one more
+file rather than a setting edited in place.
 
 `brand [dir]` reads the kits a project holds, `brand --name` applies one to the frame in memory, and
 `brand --write <name> --file <kit.yaml>` writes one from a tree a person edited elsewhere. A kit draws
@@ -304,17 +304,19 @@ that has written no kit has none - not an empty directory, and not a fault - so 
 exits 0, and `DEFAULT_KIT` is the name a caller who names none gets.
 
 `preview` and `export` draw that frame rather than a brand of their own: a drawn scene stands on
-`colors.background`, a card's words are drawn in `colors.text` and in the type `fonts` names, and the
-`end_card` closes the film. A project that wrote no kit renders as this build always has - a black
-drawn scene, white type and no card - so a kit changes a value in one place and never the shape of the
-film. One block is drawn by no renderer yet: `logo`, because no section of this doc states the corner
-it sits in or the size it is drawn at.
+`colors.background`, a card's words are drawn in `colors.text` and in the type `fonts` names, the
+`captions` theme draws the narration in the band it names, and the `end_card` closes the film. A project
+that wrote no kit renders as this build always has - a black drawn scene, white type, the lower third for
+a caption and no card - so a kit changes a value in one place and never the shape of the film. One block
+is drawn by no renderer yet: `logo`, because no section of this doc states the corner it sits in or the
+size it is drawn at.
 
-The blocks are `colors`, `logo`, `fonts` and `end_card`, in that order: `KIT_FIELDS` in
+The blocks are `colors`, `logo`, `fonts`, `end_card` and `captions`, in that order: `KIT_FIELDS` in
 `src/brand.js`, which is the order the writer prints them, with a block this build does not know
 following rather than dropped. A kit that states only some of them sets only those - nothing is filled
-in with a value the file did not state, so a kit that names no accent has no accent, and one that names
-no end card ends without one.
+in with a value the file did not state, so a kit that names no accent has no accent, one that names
+no end card ends without one, and one that states no `captions` block draws captions the way this build
+always has.
 
 ### The colours
 
@@ -358,6 +360,51 @@ colours.
 A card that states no words adds no seconds to the film, and neither does one whose words do not fit:
 there is nothing to draw, so there is nothing to hold.
 
+### The caption theme
+
+`captions` is how the narration is drawn: where in the frame it sits, the size of its type, and the
+colour, stroke and box around the words. A kit that states the block states a theme; a kit that states
+none draws the film this build has always drawn.
+
+| Key | What it states |
+|---|---|
+| `position` | Where the caption sits: `top`, `center` or `bottom`. |
+| `scale` | The line height, as a multiple of the one the frame's shape solves for. |
+| `color` | The role the words are drawn in, as `colors` names it. |
+| `stroke` | `color` and `width`: the outline around each line, in a fraction of the line height. |
+| `background` | `color` and `margin`: the box behind each line, its margin in a fraction of the line height. |
+
+`position` is one of `CAPTION_POSITIONS` and nothing else, and each name is a band `CAPTION_BANDS` holds,
+as fractions of the picture's height:
+
+| Position | The band it resolves to |
+|---|---|
+| `top` | `0.06` to `0.34`: above the middle, under the margin no text crosses. |
+| `center` | `0.36` to `0.64`: across the middle. |
+| `bottom` | `0.62` to `0.9`: the lower third this build draws in when a kit says nothing. |
+
+The three bands are the same height, so a theme moves a caption and never how much of it fits: the safe
+area holds as many lines at the top of the picture as at the bottom. What it holds is measured at the
+size the theme draws, which is the rule the section on captions states.
+
+`scale` multiplies the line height the frame's shape solved for, and `stroke.width` and
+`background.margin` are fractions of that height - so a theme is a proportion of its type rather than a
+number of pixels that means one size at `720x1280` and another at `1080x1920`. `CAPTION_RANGES` is the
+range each number is held to: `scale` between `0.5` and `2`, `stroke.width` between `0` and `0.25` of the
+line, and `background.margin` between `0` and `1`. A key the theme does not hold, a `position` no caption
+sits in, a number outside its range and a colour the kit does not state are `brand-caption-invalid`,
+naming the file and the field, and the rest of the theme is still drawn - a caption in half a theme beats
+a film that will not render.
+
+Every colour is a role the kit's own `colors` block states, never a hex of its own: one file owns the
+palette, so `accent` is the accent that file names, and a kit that states no accent has none to name. A
+theme that names no colour draws its words in `colors.text`, and one that states no `captions` block
+draws the lower third at the size the shape solved for with nothing around the words - which is the film
+a project that never wrote a theme plans today.
+
+The box `drawtext` draws is a rectangle. A rounded card is not something a filter can express, so a theme
+states the colour and the margin and this build draws no radius.
+
 ### The file
 
 ```yaml
@@ -372,11 +419,22 @@ fonts:
 end_card:
   text: "Spring is here. Start free today."
   held_seconds: 4
+captions:
+  position: center
+  scale: 1.2
+  color: text
+  stroke:
+    color: background
+    width: 0.12
+  background:
+    color: background
+    margin: 0.4
 ```
 
 One kit, with every block a kit of this build holds: three colours by role, a logo and a font the
-project holds, and the card it ends on. Written to `brands/default.yaml` by
-`brand --write default --file`, it is the `default` kit `brand` draws without being asked a name.
+project holds, the card it ends on, and the theme its captions are drawn in. Written to
+`brands/default.yaml` by `brand --write default --file`, it is the `default` kit `brand` draws without
+being asked a name.
 
 ## Job record
 
@@ -517,7 +575,37 @@ same six.
 
 The ratio is the shape a scene is composed for; `output.resolution` is the frame it is drawn in, and
 a render fits the largest even-pixel frame of that shape inside the resolution rather than cropping
-the picture into another one.
+the picture into another one. Each of the six is also a delivery, under one `--format` name apiece
+(`Exports`), so a project stated in `4:5` is a film that can be planned in `4:5` and shipped in `4:5`.
+
+## Captions
+
+A caption is a scene's `narration`, drawn in the picture for exactly the seconds that scene is in the
+film and wrapped to the frame the plan measured. `captions.enabled` is what turns it on and absence is
+not a yes: a cut that says nothing draws no caption at all, and a scene that says nothing has none.
+Where the lines sit and what they are drawn in is the kit's `captions` theme, stated under `## Brands`;
+what they say is the scene's own words, unchanged.
+
+The type follows the shape. A line is `CAPTION_LINE_HEIGHT` of the picture's height - `0.055`, the size
+a person reads it at - until that leaves the line fewer characters than `CAPTION_MIN_CHARS` - `20`, the
+bottom of the range caption style sheets agree on - and then the line height is the one that reaches it in
+the face that will draw it, so a portrait frame gets smaller type and its band holds more lines rather
+than fewer. `CAPTION_MAX_CHARS` is the ceiling that floor is drawn from and it moves nothing on purpose: a
+`16:9` frame plans 54 characters and keeps them, because raising its type to reach 42 costs it the two
+lines its band holds, and a caption that does not fit is a film that does not render.
+
+Two rules keep a caption honest. A line is never broken mid-word: a word wider than the budget is left
+whole on a line of its own, because a split word is not the word the narration says. And nothing is
+cropped: a caption that needs more lines than the band holds, or holds a word wider than one line, is
+reported `overlay-overflow` with every word still there and no rectangle to draw in.
+
+One limit is worth reading before it is discovered. Words are broken on whitespace, so a script that
+does not put spaces between the words it may break at - Japanese, Chinese, Thai - arrives as one line
+and is reported `word-too-long` rather than split at a character.
+
+A caption is drawn into the picture and written beside it. `output.subtitles: true` writes
+`exports/<format>.srt` as well, because a player, an upload form and a translator read text rather than
+pixels - the same cues, in the same seconds, with the same lines.
 
 ## Backends
 
@@ -636,28 +724,43 @@ new project: a directory nothing reads yet is a promise the tool cannot keep.
 
 ### Formats
 
-`--format` is one of these and nothing else, and each value is the ratio that name fills. A format
-this table does not hold is refused with the ones it does, rather than rendered into a frame nothing
-was planned for.
+`--format` is one of these, nothing else, or nothing at all. A format this table does not hold is
+refused with the ones it does, rather than rendered into a frame nothing was planned for. A delivery
+that names no format is drawn in the shape `project.yaml` states - the rule the preview already
+follows, because absence means the project's own rather than a shape of the command's - so `preview`
+and `export` of one project are two films of one shape. The one project delivered in the shape
+`vertical` fills, with nobody asking for it, is a project that states no shape a film can fill.
+
+The six are the six ratios a project may state, one name each and in the same order, so a shape a
+project may be composed for is a shape a delivery may ask for: a cut stated in `4:5` is a cut
+delivered in `4:5`, and a ratio that reached one list alone would be a delivery nobody can request.
+
+A delivery is filed under a name, and it is the format's name when one was named and the shape's
+name when the project supplied it: a `4:5` project delivered without a flag lands in
+`exports/portrait.mp4`, with `portrait` every place below that reads `<format>`.
 
 | Format | What it fills |
 |---|---|
-| `vertical` | `9:16`, the shape `init` writes and the one the product-ad template starts in. |
-| `landscape` | `16:9`, a guide or a walkthrough watched on a desktop. |
+| `landscape` | `16:9`, a guide, a walkthrough or anything watched on a desktop. |
+| `vertical` | `9:16`, a social clip, the shape `init` writes and the product-ad template starts in - and the answer for a project that states no shape of its own. |
 | `square` | `1:1`, a feed post, with the least room for captions. |
+| `portrait` | `4:5`, a taller feed post - more room than square, less than vertical. |
+| `classic` | `4:3`, footage or a capture that was not shot wide. |
+| `tall` | `3:4`, a poster, or a handset card that fills the screen. |
 
 ### The record
 
 `exports/<format>.yaml` keeps the settings the render actually used, in this order, with no line for
-anything the run did not state. It is read off the render rather than off the flags, so a record and
-the film beside it cannot disagree, and it carries no timestamp: exporting the same cut twice writes
-the same bytes.
+anything the run did not state. It is read off the render rather than off the flags, and the film
+itself is read back before the record is written - the section below says what an export measures and
+what it refuses - so a record and the film beside it cannot disagree. It carries no timestamp
+either: exporting the same cut twice writes the same bytes.
 
 | Key | What it holds |
 |---|---|
 | `schema_version` | The version of the project format the record was written under. |
-| `format` | The name from the table above that the delivery was asked for. |
-| `aspect_ratio` | The ratio that name fills. |
+| `format` | The name from the table above that the delivery was asked for, and no line at all when the project supplied the shape. |
+| `aspect_ratio` | The shape the film is in: the ratio that name fills, or the ratio `project.yaml` states. |
 | `resolution` | The frame the render drew, as a width and a height. |
 | `fps` | The frame rate the film was drawn at. |
 | `renderer` | The command that drew it, not its whole argv. |
@@ -667,7 +770,11 @@ the same bytes.
 | `scenes` | One line per segment, in the film's order, each with the `id` it had and the `duration_seconds` it drew - the kit's end card included, as `end-card`. |
 
 A `captions` line joins the record only when a caption file was written, because an export with
-captions off and an export whose captions were empty are two different runs.
+captions off and an export whose captions were empty are two different runs. A `format` line is
+written the same way: a delivery that followed the project's shape was asked for no format, the YAML
+subset has no form for a `null`, and the shape is already stated once in `aspect_ratio` - so that
+line is left out rather than written empty. The `--json` report of the same run says
+`"format": null`, because a program reading it can tell the two apart and the file cannot.
 
 A second export of the same cut writes over the first record rather than appending to it: the record
 is the run's, not a history of runs. A job record keeps its steps because a resume needs them; a
@@ -677,7 +784,10 @@ delivery has nothing to resume.
 
 `exports/<format>.srt` is written beside the film, and it is owed only when the project says
 `output.subtitles: true`, the cut turns captions on, and there is at least one cue. Those are three
-absences with three meanings, and none of them is a file written empty.
+absences with three meanings, and none of them is a file written empty. It is the sidecar beside a
+picture that already carries the same lines - `## Captions` says what those lines are and how they are
+wrapped - because a player, an upload form and a translator read text rather than pixels, and the film
+alone would leave each of them with nothing to read.
 
 ## Preview and render
 
@@ -698,6 +808,21 @@ it.
 `ffmpeg` is the default program, looked up on `PATH` the way a person who installed it expects; a
 project may name another command, with its own leading arguments, for a build that lives elsewhere.
 
+`ffprobe` is the second half of that install, and it is what an export measures with. It is looked
+for in three places, in this order: a probe the caller named on the renderer, which is how a build
+that lives elsewhere names its own pair; `ffprobe` beside the program that draws the film, because
+an install is one directory with both in it; and then `ffprobe` on `PATH`. A machine with `ffmpeg`
+and no `ffprobe` is refused before a render is spent rather than after it, and `validate` reports
+the same absence as a machine finding, so a person hears it before they plan, generate and cut a
+film.
+
+The film is read back before its record is written, and the two numbers that matter are held against
+the plan: the frame must be the one the record would state, and the length must be within one frame
+at the record's rate. The allowance is the frame grid's rather than a fudge - a container's duration
+is a float, and the last frame's presentation time is the sum of the ones before it - and beyond it
+the export fails rather than write a record a film does not answer to. `preview` is not measured: it
+writes no record and claims nothing.
+
 The argv is built from the plan rather than from the flags: one input per scene - a colour for a drawn
 scene, a still looped for its length for an image - one input per audio track, a `-filter_complex`
 graph that fits every frame to the ratio and draws the fades, the words on a card and the kit's end
@@ -710,6 +835,23 @@ longer film. A delivery encodes `medium` at `crf 20`.
 A render that fails removes the output it started, so the file a person opens is always a film that
 finished. An export from an earlier run is left where it is, because comparing the next attempt
 against it is the point of exporting again.
+
+### What the suite renders
+
+The rest of the renderer's tests read the argv it would be handed. `test/render.test.js` runs a script
+written into the project, which is what proves the graph's text, the quoting of a failure and every
+state a run can end in, on every platform, without a video tool installed anywhere the suite runs.
+
+`test/fixtures.test.js` runs the program itself, because a graph is a claim until something parses it.
+The film it exports is built out of nothing: a source made by `lavfi`'s colour input, which takes the
+same colour, size, rate and length a drawn scene is given, so no binary media enters the repository and
+nothing is downloaded to make one. It then states that the delivery exists, holds bytes, and lasts
+within one frame of the length the cut asks for - measured by the probe rather than read from the
+record, so a record is not the witness to its own claim.
+
+On a machine with no `ffmpeg` that test skips and says what it did not prove, and the suite still exits
+0. That is what keeps `npm test` a gate a stranger can run. The published job is where the graph is
+parsed on every push, and it installs the pair for exactly that reason.
 
 ### The delivery record
 

@@ -1,7 +1,7 @@
 // A scene filled from a backend: the decisions around `src/backends/`, which only knows how to make
 // one file.
 //
-// Four decisions hold the module together, and each is one a person would otherwise have to remember:
+// Five decisions hold the module together, and each is one a person would otherwise have to remember:
 //
 //   work is a state            `docs/formats.md` names `planned` and `stale` as the two states a
 //                              `generate` run treats as work to do, and that is the filter: a
@@ -16,6 +16,17 @@
 //                              `inspect` gave, before any scene moves. The alternative is twenty
 //                              scenes each written `failed` for one missing model, which is the same
 //                              fact twenty times and a worse thing to read.
+//   the cost is asked first    `estimate` answers per scene without loading anything, so a run's total
+//                              is a fold over the queue rather than a side effect of filling it:
+//                              seconds summed, memory at its highest, and `null` where a backend
+//                              states neither. The caller is handed that total before the first scene
+//                              moves, and a backend that cannot answer stops the run with nothing
+//                              queued - the run that most needs a cost is the one that should never
+//                              have started. A caller that gave the run a budget is refused with
+//                              `BudgetError` when the total is over it, so the number can stop a run
+//                              rather than decorate one; a total nobody can state is never over a
+//                              budget, because a `null` read as a zero would stop every run on a
+//                              backend that does not know.
 //   one failure, one scene     a `BackendError` marks that scene `failed` and the run carries on:
 //                              five scenes should not lose four to one bad prompt. A cancel is not a
 //                              failure - nothing ran, so the scenes it had taken go back to the state
@@ -59,6 +70,29 @@ export class GenerationError extends Error {
   }
 }
 
+/**
+ * A run whose queue costs more than the budget it was given.
+ *
+ * A refusal rather than a `TypeError`, because the numbers are both real and the person holding them
+ * is the one who can change either: the queue is the project's and the budget is the invocation's.
+ * Nothing has been asked of a machine and nothing has been written when this is thrown - it is
+ * raised where the cost is folded, which is the last moment before the first scene is queued - so a
+ * caller can print it and leave the tree alone.
+ *
+ * The two numbers travel on the error as well as in the sentence: a caller naming the budget to
+ * raise is arithmetic rather than a second fold, and a GUI showing the refusal has the same two
+ * numbers the message has. The message names the fact only - which flag carries the budget is the
+ * caller's vocabulary, and this module reads no flag.
+ */
+export class BudgetError extends GenerationError {
+  constructor({ duration_seconds, max_seconds }) {
+    super(`generate: ${seconds(duration_seconds)} to fill, over the budget of ${max_seconds}s`);
+    this.name = 'BudgetError';
+    this.duration_seconds = duration_seconds;
+    this.max_seconds = max_seconds;
+  }
+}
+
 /** A value as a message shows it: a string quoted, anything else as itself, nothing as a word. */
 function show(value) {
   if (value === undefined) return 'nothing';
@@ -70,6 +104,9 @@ const word = (value) => (typeof value === 'string' && value !== '' ? value : nul
 
 /** A setting a project states as a number, or `null` where it states none. */
 const count = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+
+/** Seconds as a sentence shows them: milliseconds at most, the way the cost of a run is printed. */
+const seconds = (value) => `${Math.round(value * 1000) / 1000}s`;
 
 /**
  * What a backend is asked for, as the settings it records.
@@ -167,21 +204,109 @@ export function selectScenes({ storyboard, ids = null } = {}) {
 }
 
 /**
+ * A cost a backend stated, or `null` where it stated nothing.
+ *
+ * `0` folds to `null` rather than to itself: `src/backends/local.js` spells "nothing has declared
+ * what this model needs" as a memory of `0`, so a zero carried through would print as a measured
+ * zero and a person would read a run that needs no memory. One meaning of absent beats two.
+ */
+const statedCost = (value) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null);
+
+/**
+ * What a run of `scenes` will cost, folded from what `backend` says about each one.
+ *
+ * One question per scene, asked before anything is queued: `estimate` is the one call that answers
+ * without loading a model or writing a file, which is why `src/backends/index.js` puts it before
+ * `load`. Seconds are summed where they are stated and memory is the highest one stated - a run's
+ * second is spent in turn and its memory is held all at once, so the two fold differently and both
+ * are the truth a person is deciding with.
+ *
+ * Returns `{ duration_seconds, memory_mb, scenes }`, the ids being the ones the total covers. A
+ * backend that states neither number gets `null` for it, because a project whose cost nobody knows
+ * is a fact a caller can print; `0` there would be the one number no one could act on. Throws what a
+ * backend throws, so a machine that cannot run is refused before a scene moves rather than after
+ * eleven of them.
+ */
+export async function costOf({ backend, project = null, scenes = [] } = {}) {
+  const made = assertBackend(backend);
+  if (!Array.isArray(scenes)) {
+    throw new TypeError(`scenes is the list of scenes a run will fill, not ${show(scenes)}`);
+  }
+
+  const ids = [];
+  let total = null;
+  let memory = null;
+
+  for (const [index, scene] of scenes.entries()) {
+    const stated = await made.estimate({ scene, settings: settingsFor(project, scene) });
+    ids.push(sceneLabel(scene, index));
+
+    const spent = statedCost(stated?.duration_seconds);
+    if (spent !== null) total = (total ?? 0) + spent;
+
+    const held = statedCost(stated?.memory_mb);
+    if (held !== null) memory = memory === null ? held : Math.max(memory, held);
+  }
+
+  return { duration_seconds: total, memory_mb: memory, scenes: ids };
+}
+
+/**
+ * What a run of `scenes` will cost, and the refusal when the budget it was given is under it.
+ *
+ * `costOf` is the fold and this is the decision the fold is for: a total over `max_seconds` stops the
+ * run before the first scene is queued, with `BudgetError` naming both numbers. One function rather
+ * than a comparison at each call site, because a run is priced in two places - this module, for a
+ * caller that hands its backend straight to `generateProject`, and `src/jobs.js`, which has to
+ * refuse before it writes a record - and two copies of the rule would be two answers to one
+ * question.
+ *
+ * `max_seconds` is a whole number of seconds, or `null` for no budget. A total nobody can state is
+ * never over a budget: `costOf` reports absence as `null` rather than as a zero, and refusing on a
+ * zero would stop every run on a backend that declares nothing. Anything else that is not a whole
+ * number is this module's `TypeError`, the way a `scenes` that is not a list is.
+ */
+export async function priceRun({ backend, project = null, scenes = [], max_seconds = null } = {}) {
+  if (max_seconds !== null && (!Number.isInteger(max_seconds) || max_seconds < 0)) {
+    throw new TypeError(`max_seconds is a whole number of seconds, or null for no budget, not ${show(max_seconds)}`);
+  }
+
+  const cost = await costOf({ backend, project, scenes });
+  if (max_seconds !== null && cost.duration_seconds !== null && cost.duration_seconds > max_seconds) {
+    throw new BudgetError({ duration_seconds: cost.duration_seconds, max_seconds });
+  }
+
+  return cost;
+}
+
+/**
  * Fill the scenes of the project in `dir` from `backend`.
  *
- * Returns `{ dir, backend, model, scenes, skipped, cancelled, unloaded }`: what each scene the run
- * touched ended as, the scenes it passed over and why, and whether the stop was a cancel. A caller
- * prints that rather than describing it, and exits non-zero when a scene came out `failed`.
+ * Returns `{ dir, backend, model, cost, budget, scenes, skipped, cancelled, unloaded }`: what each
+ * scene the run touched ended as, the scenes it passed over and why, and whether the stop was a
+ * cancel. `cost` is `costOf`'s fold over the queue, folded before the first scene moved - `null` when
+ * the run owed nothing, since a run that fills nothing costs nothing to know about. A caller prints
+ * that rather than describing it, and exits non-zero when a scene came out `failed`.
  *
- * `ids` limits the run to the scenes named - `['scene-02']` is the rerun one scene needs - and
- * `onProgress` is handed to the backend as the progress ticks arrive.
+ * `ids` limits the run to the scenes named - `['scene-02']` is the rerun one scene needs - and the
+ * cost is folded over exactly those, so a one-scene rerun is priced as one scene. `onProgress` is
+ * handed to the backend as the progress ticks arrive, and `onCost` is handed the fold as it lands,
+ * before any scene is queued: the point of knowing a cost is knowing it while the run can still be
+ * called off.
+ *
+ * `max_seconds` is the budget the run was given, or `null` for none. A total over it is refused with
+ * `BudgetError` by `priceRun`, at the fold, so the run that could not afford its queue leaves the
+ * project as it found it. A run that proceeds reports what the budget did in `budget` -
+ * `{ max_seconds, applied, reason }` - where `applied` is false and `reason` names the absence when
+ * no scene stated a cost, because a budget held against nothing is not a budget met.
  *
  * A scene moves `planned|stale -> queued -> generating -> ready`, or to `failed` with the backend's
  * own reason in the report. Throws `GenerationError` for a project with no storyboard, an id the
- * storyboard does not hold and a backend that is not on this machine, `TypeError` for a backend that
- * is not one, and `ProjectError` from `readProject` for a directory that is not a project.
+ * storyboard does not hold and a backend that is not on this machine, `BudgetError` for a queue over
+ * the budget, `TypeError` for a backend that is not one and a budget that is not whole seconds, and
+ * `ProjectError` from `readProject` for a directory that is not a project.
  */
-export async function generateProject({ dir, backend, ids = null, onProgress } = {}) {
+export async function generateProject({ dir, backend, ids = null, onProgress, onCost, max_seconds = null } = {}) {
   const made = assertBackend(backend);
   const loaded = readProject(dir);
 
@@ -195,6 +320,8 @@ export async function generateProject({ dir, backend, ids = null, onProgress } =
     dir: loaded.dir,
     backend: null,
     model: null,
+    cost: null,
+    budget: null,
     scenes: [],
     skipped,
     cancelled: false,
@@ -213,6 +340,20 @@ export async function generateProject({ dir, backend, ids = null, onProgress } =
 
   report.backend = state.backend ?? null;
   report.model = state.model ?? null;
+
+  // The last question asked before anything moves, and the one that can still be answered with no
+  // consequence: `estimate` loads nothing, so a run whose cost cannot be folded - or whose total the
+  // budget will not cover - has queued no scene and left nothing to put back.
+  report.cost = await priceRun({ backend: made, project: loaded.project, scenes: work, max_seconds });
+  report.budget =
+    max_seconds === null
+      ? null
+      : {
+          max_seconds,
+          applied: report.cost.duration_seconds !== null,
+          reason: report.cost.duration_seconds === null ? 'no scene stated a cost' : null,
+        };
+  if (typeof onCost === 'function') onCost(report.cost);
 
   /** Put these scenes back where the run found them, for a stop that filled none of them. */
   const restore = (scenes) => {

@@ -1,0 +1,8 @@
+# A report that comes through one of the forms can be answered; a blank issue is the one that
+# arrives as "it does not work". The one thing that must never be an issue is a hole, so the link
+# beside them offers the private channel instead.
+blank_issues_enabled: false
+contact_links:
+  - name: Report a hole privately
+    url: https://github.com/seven-lynx/clipspindle/security/advisories/new
+    about: Something that reads a file it should not, or runs a command the project did not name.

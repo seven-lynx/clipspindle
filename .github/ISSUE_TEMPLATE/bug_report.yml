@@ -1,0 +1,53 @@
+# What a report needs and rarely has: the version, the command, and what it printed. The gate this
+# repository runs is three lines a person has already run by the time they write one of these, so
+# the form asks for them in the order the gate prints them.
+name: Something is wrong
+description: A command did not do what the documentation says it does.
+title: "Something is wrong: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. The four questions below are the ones that decide whether this can
+        be answered without a round trip, so please answer all of them.
+
+        If what you found is a hole rather than a fault - something that reads a file it should
+        not, or a page that serves something outside the page - this is not the form for it.
+        `SECURITY.md` says where to send it privately.
+
+  - type: input
+    id: version
+    attributes:
+      label: Which version are you running?
+      description: The `version` in the `package.json` of the copy you are running.
+      placeholder: 0.0.0
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: What did you run?
+      description: The whole command, with the verb and the project it was pointed at.
+      placeholder: node bin/clipspindle.js export spring-launch --format vertical
+      render: powershell
+    validations:
+      required: true
+
+  - type: textarea
+    id: printed
+    attributes:
+      label: What did it print?
+      description: Everything it wrote, and the exit code if you have it.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+      description: What the documentation says, or what the same command does on another project.
+    validations:
+      required: true

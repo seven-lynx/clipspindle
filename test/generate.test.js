@@ -24,9 +24,11 @@ import { LOCAL_TYPES } from '../src/backends/local.js';
 import { MOCK_TYPES, createMockBackend } from '../src/backends/mock.js';
 import { backendFor } from '../src/backends/select.js';
 import {
+  BudgetError,
   GENERATED_TYPES,
   GenerationError,
   WORK_STATES,
+  costOf,
   generateProject,
   selectScenes,
   settingsFor,
@@ -161,8 +163,10 @@ function recorded(backend) {
 /**
  * A backend a test stages: the seven calls, a machine that says whether it is there, and a `run`
  * that does what the test wrote - reject to stage a failure, or answer the asset to stage a success.
+ * `estimate` answers `{memory_mb: 0}` - a model that has declared nothing, which is what the two real
+ * backends say - unless the test stages an answer of its own.
  */
-function staged({ available = true, reason = null, run = null } = {}) {
+function staged({ available = true, reason = null, run = null, estimate = null } = {}) {
   const calls = [];
   const log = (name) => calls.push(name);
 
@@ -179,9 +183,9 @@ function staged({ available = true, reason = null, run = null } = {}) {
       log('inspect');
       return { backend: 'staged', model: 'staged-1', software: 'test', available, reason };
     },
-    async estimate() {
+    async estimate(task) {
       log('estimate');
-      return { memory_mb: 0 };
+      return estimate === null ? { memory_mb: 0 } : estimate(task);
     },
     async load() {
       log('load');
@@ -264,8 +268,208 @@ test('a planned scene is filled, and the asset lands where the scene says it is'
   assert.deepEqual(validateProject(readProject(dir)), [], 'every path the storyboard names is a file');
   assert.deepEqual(
     calls,
-    ['inspect', 'load', 'run', 'run', 'unload'],
-    'one load, one run per scene, one unload',
+    ['inspect', 'estimate', 'estimate', 'load', 'run', 'run', 'unload'],
+    'the machine is asked, then the cost of both scenes, then one load, one run per scene, one unload',
+  );
+});
+
+test('a run states what it will cost before the first scene moves', async (t) => {
+  const dir = planned(t);
+  const { storyboard } = readProject(dir);
+  const asked = [];
+  const { backend, calls } = staged({
+    estimate: (task) => {
+      asked.push(task.scene.id);
+      return {
+        duration_seconds: task.scene.duration_seconds,
+        memory_mb: task.scene.id === 'scene-02' ? 2048 : 512,
+      };
+    },
+  });
+
+  // The moment each total arrived, and how much of the run had happened by then.
+  const seen = [];
+  const report = await generateProject({ dir, backend, onCost: (cost) => seen.push({ cost, calls: [...calls] }) });
+
+  const [first, second] = storyboard.scenes;
+  assert.deepEqual(
+    report.cost,
+    {
+      duration_seconds: first.duration_seconds + second.duration_seconds,
+      memory_mb: 2048,
+      scenes: ['scene-01', 'scene-02'],
+    },
+    'seconds are spent in turn so they add up; memory is held all at once so it is the highest stated',
+  );
+  assert.deepEqual(asked, ['scene-01', 'scene-02'], 'one question per scene, in the order it will run');
+  assert.deepEqual(
+    seen,
+    [{ cost: report.cost, calls: ['inspect', 'estimate', 'estimate'] }],
+    'the total arrived with no model loaded and no scene queued',
+  );
+  assert.equal(calls.indexOf('load'), 3, 'the load waits behind the estimate, and then the run starts');
+  assert.deepEqual(report.scenes.map((each) => each.status), ['ready', 'ready'], 'and the run went on to fill both');
+});
+
+test('a cost can be asked for on its own, and asking writes nothing', async (t) => {
+  const dir = planned(t);
+  const { project, storyboard } = readProject(dir);
+  const before = storyboardText(dir);
+  const { work } = selectScenes({ storyboard });
+  const backend = createMockBackend({ dir });
+
+  assert.deepEqual(
+    await costOf({ backend, project, scenes: work }),
+    { duration_seconds: null, memory_mb: null, scenes: ['scene-01', 'scene-02'] },
+    'the mock makes a placeholder: it states no time, and nothing has declared its memory',
+  );
+  assert.deepEqual(
+    await costOf({ backend, project, scenes: [] }),
+    { duration_seconds: null, memory_mb: null, scenes: [] },
+    'and a run with no scene has no cost to state rather than a zero',
+  );
+  assert.equal(storyboardText(dir), before, 'asking a question is not queueing a scene');
+
+  await assert.rejects(
+    () => costOf({ backend: { estimate: 'no' }, scenes: work }),
+    TypeError,
+    'a backend missing a call is a bug here too, not a refusal',
+  );
+});
+
+test('a run whose backend states no cost reports the absence, not a zero', async (t) => {
+  const dir = planned(t);
+  // The closing card becomes a third scene a model makes, so the fold covers three of them.
+  updateScene(dir, 'scene-03', { 'visual.type': 'generated_image' });
+
+  const report = await generateProject({ dir, backend: createMockBackend({ dir }) });
+
+  assert.deepEqual(report.scenes.map((each) => each.status), ['ready', 'ready', 'ready'], 'all three were filled');
+  assert.deepEqual(
+    report.cost,
+    { duration_seconds: null, memory_mb: null, scenes: ['scene-01', 'scene-02', 'scene-03'] },
+    'the ids are known and the numbers are not: the run says which scenes and states no total',
+  );
+
+  updateScene(dir, 'scene-01', { 'visual.status': 'stale' });
+  const declared = await generateProject({ dir, backend: staged().backend, ids: ['scene-01'] });
+  assert.deepEqual(
+    declared.cost,
+    { duration_seconds: null, memory_mb: null, scenes: ['scene-01'] },
+    'a stated zero is "nothing declared", never a measurement a reader would act on',
+  );
+
+  updateScene(dir, 'scene-01', { 'visual.status': 'stale' });
+  const silent = await generateProject({ dir, backend: staged({ estimate: () => ({}) }).backend, ids: ['scene-01'] });
+  assert.deepEqual(
+    silent.cost,
+    { duration_seconds: null, memory_mb: null, scenes: ['scene-01'] },
+    'and a backend that answers nothing says nothing, rather than answering zero',
+  );
+});
+
+test('a backend that cannot state a cost stops the run before a scene is queued', async (t) => {
+  const dir = planned(t);
+  const before = storyboardText(dir);
+  const { backend, calls } = staged({
+    estimate: () => {
+      throw new BackendError('staged cannot estimate scene-01 - the model needs 9 GB and this machine has 8');
+    },
+  });
+
+  await assert.rejects(
+    () => generateProject({ dir, backend }),
+    (error) => {
+      assert.ok(error instanceof BackendError, 'the backend\'s refusal, not a crash');
+      assert.match(error.message, /needs 9 GB/, 'and its own words reach the caller');
+      return true;
+    },
+  );
+
+  assert.deepEqual(calls, ['inspect', 'estimate'], 'the refusal came before the first scene moved');
+  assert.equal(storyboardText(dir), before, 'no scene was queued, so there was nothing to put back');
+  assert.equal(existsSync(join(dir, 'assets', 'generated', 'scene-01.mp4')), false, 'and nothing was written');
+});
+
+/** The seconds the two scenes a run fills would spend, which is the total a budget is held against. */
+function spentBy(dir) {
+  const [one, two] = readProject(dir).storyboard.scenes;
+  return one.duration_seconds + two.duration_seconds;
+}
+
+test('a queue over the budget it was given is refused before the first scene moves', async (t) => {
+  const dir = planned(t);
+  const before = storyboardText(dir);
+  const spent = spentBy(dir);
+  const { backend, calls } = staged({ estimate: (task) => ({ duration_seconds: task.scene.duration_seconds }) });
+
+  await assert.rejects(
+    () => generateProject({ dir, backend, max_seconds: spent - 1 }),
+    (error) => {
+      assert.ok(error instanceof BudgetError, 'a refusal carrying the two numbers, not a crash');
+      assert.equal(
+        error.message,
+        `generate: ${spent}s to fill, over the budget of ${spent - 1}s`,
+        'the fact and both numbers, in the engine\'s own words - the flag is the caller\'s',
+      );
+      assert.equal(error.duration_seconds, spent, 'the total the fold found travels on the error');
+      assert.equal(error.max_seconds, spent - 1, 'and so does the budget it was held against');
+      return true;
+    },
+  );
+
+  assert.deepEqual(calls, ['inspect', 'estimate', 'estimate'], 'both scenes priced, nothing loaded and nothing run');
+  assert.equal(storyboardText(dir), before, 'no scene was queued');
+  assert.equal(existsSync(join(dir, 'assets', 'generated', 'scene-01.mp4')), false, 'and nothing was written');
+});
+
+test('a queue at its budget proceeds, and the report names the budget it was held to', async (t) => {
+  const dir = planned(t);
+  const spent = spentBy(dir);
+  const { backend } = staged({ estimate: (task) => ({ duration_seconds: task.scene.duration_seconds }) });
+
+  const report = await generateProject({ dir, backend, max_seconds: spent });
+
+  assert.deepEqual(report.scenes.map((each) => each.status), ['ready', 'ready'], 'the last second is still a budget');
+  assert.equal(report.cost.duration_seconds, spent, 'and the total it was held against is the fold\'s');
+  assert.deepEqual(
+    report.budget,
+    { max_seconds: spent, applied: true, reason: null },
+    'the report says the budget applied, rather than leaving a caller to infer it',
+  );
+});
+
+test('a queue nobody can price is not refused, and the report says why no budget applied', async (t) => {
+  const dir = planned(t);
+  // A backend that answers nothing: neither a duration nor a memory, which is this engine's `null`.
+  const { backend } = staged({ estimate: () => ({}) });
+
+  const report = await generateProject({ dir, backend, max_seconds: 0 });
+
+  assert.deepEqual(
+    report.scenes.map((each) => each.status),
+    ['ready', 'ready'],
+    'a budget of nothing admits a queue nobody priced - a null read as a zero would refuse every run',
+  );
+  assert.deepEqual(
+    report.budget,
+    { max_seconds: 0, applied: false, reason: 'no scene stated a cost' },
+    'and the report says the budget was not applied, and why',
+  );
+  assert.equal(report.cost.duration_seconds, null, 'the absence stays an absence');
+});
+
+test('a run with no budget says so, and a budget that is not whole seconds is a bug here', async (t) => {
+  const dir = planned(t);
+  const unbudgeted = await generateProject({ dir, backend: staged().backend, ids: ['scene-01'] });
+
+  assert.equal(unbudgeted.budget, null, 'no flag, no budget: the report does not invent one');
+
+  updateScene(dir, 'scene-02', { 'visual.status': 'stale' });
+  await assert.rejects(
+    () => generateProject({ dir, backend: staged().backend, max_seconds: 2.5 }),
+    TypeError,
+    'a fraction is a caller\'s bug, the way a scenes list that is not a list is',
   );
 });
 
@@ -282,6 +486,11 @@ test('a run limited to one scene leaves every other scene where the author put i
   }
   assert.notEqual(block(after, 'scene-01'), block(before, 'scene-01'), 'the scene that ran did change');
   assert.deepEqual(report.scenes.map((each) => each.id), ['scene-01']);
+  assert.deepEqual(
+    report.cost.scenes,
+    ['scene-01'],
+    'and the cost covers the scene that was asked for, not the queue it was taken from',
+  );
 });
 
 test('ready is not work, stale is, and a named scene runs in whatever state it is in', async (t) => {
@@ -291,6 +500,7 @@ test('ready is not work, stale is, and a named scene runs in whatever state it i
 
   const quiet = await generateProject({ dir, backend });
   assert.deepEqual(quiet.scenes, [], 'a project with nothing to do runs nothing');
+  assert.equal(quiet.cost, null, 'and states no cost: there is nothing to price');
   assert.deepEqual(quiet.skipped.map((each) => each.id), ['scene-01', 'scene-02', 'scene-03']);
   assert.match(quiet.skipped[0].reason, /"ready"/);
 

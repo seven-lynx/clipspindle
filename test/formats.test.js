@@ -30,6 +30,7 @@ import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
 import {
   BRAND_DIRECTORY,
+  CAPTION_RANGES,
   COLOR_PATTERN,
   COLOR_ROLES,
   DEFAULT_KIT,
@@ -37,10 +38,17 @@ import {
   readBrandKit,
   writeBrandKit,
 } from '../src/brand.js';
-import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
+import { CAPTION_EXTENSION, EXPORT_FORMATS, PROBE_PROGRAM, exportProject } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { BRIEF_FILE } from '../src/init.js';
 import { LOG_EVENTS } from '../src/logs.js';
+import {
+  CAPTION_BANDS,
+  CAPTION_LINE_HEIGHT,
+  CAPTION_MAX_CHARS,
+  CAPTION_MIN_CHARS,
+  CAPTION_POSITIONS,
+} from '../src/overlays.js';
 import { BRIEF_SECTION } from '../src/planner.js';
 import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
 import {
@@ -177,6 +185,29 @@ function kitFields() {
 }
 
 /**
+ * The fields a `captions` block states, and the fields of the two blocks inside it, in the order
+ * `src/brand.js` prints them.
+ *
+ * Read as bytes for the reason `kitFields` is: the lists are private, and what is pinned is the shape the
+ * doc prints - the example a person copies - rather than a function's call.
+ */
+function captionFields() {
+  const text = read('src/brand.js');
+  const keys = (body) => [...body.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
+  const listed = (name) => {
+    const found = new RegExp(`const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]\\)`).exec(text);
+    assert.ok(found, `src/brand.js lists ${name}`);
+    return keys(found[1]);
+  };
+
+  return {
+    block: listed('CAPTION_KEYS'),
+    stroke: listed('STROKE_KEYS'),
+    background: listed('BACKGROUND_KEYS'),
+  };
+}
+
+/**
  * Every row of every table in a section, as its cells, in order, with the backticks taken off.
  *
  * `tableCells` reads a row's first cell because a list names one thing per row; a profile's settings
@@ -228,6 +259,18 @@ test('the doc and the module name the same export formats', () => {
   assert.deepEqual(tableNames(subsection('Exports', 'Formats')), Object.keys(EXPORT_FORMATS));
 });
 
+// The delivery list is the project list, not a subset of it. Two tables can name six shapes and still
+// let one list take a ratio the other refuses, which is a cut that can be planned and cannot be
+// shipped in its own shape - so the values are held against `ASPECT_RATIOS` itself, in its order, and
+// a ratio added to one list alone fails here.
+test('every ratio a project may state is one a delivery can fill', () => {
+  assert.deepEqual(
+    Object.values(EXPORT_FORMATS),
+    [...ASPECT_RATIOS],
+    'the formats fill the six ratios a project may state, in that list order',
+  );
+});
+
 test('the doc works the delivery record in the keys recordOf writes', () => {
   assert.deepEqual(tableNames(subsection('Exports', 'The record')), exportRecordKeys());
 });
@@ -236,6 +279,104 @@ test('the doc says when a delivery owes a caption file', () => {
   const text = section('Exports').replace(/\s+/g, ' ');
   assert.ok(text.includes(`<format>${CAPTION_EXTENSION}`), 'the section names the caption file');
   assert.match(text, /three absences with three meanings/);
+});
+
+// The delivery follows the project's shape when the command names none, which is the rule the
+// preview already had: the section states it for `export`, `planRender` states it for the preview,
+// and the two are held together here so neither can state a rule of its own.
+test('the doc states the delivery default rule the preview already follows', () => {
+  const text = section('Exports').replace(/\s+/g, ' ');
+
+  assert.match(text, /drawn in the shape `project\.yaml` states/, 'the section states the rule');
+  assert.match(text, /absence means the project's own/, 'and says it is the preview\'s rule');
+  assert.ok(
+    read('src/render.js').includes("defaults to the project's own"),
+    'src/render.js states the same rule for the preview',
+  );
+});
+
+/**
+ * The probe half of the stub pair: it reads the argv the stub renderer kept as the film's bytes and
+ * reports the frame the graph scales to and the length `-t` closes it at - what an install that drew
+ * the film the plan asked for would report.
+ */
+const PROBE = `import { readFileSync } from 'node:fs';
+const drawn = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
+const [, width, height] = /scale=(\\d+):(\\d+)/.exec(drawn[drawn.indexOf('-filter_complex') + 1]);
+process.stdout.write(JSON.stringify({ streams: [{ width: Number(width), height: Number(height) }], format: { duration: drawn.at(-2) } }));
+`;
+
+/**
+ * The worked example as a project `export` can deliver: the three files the doc prints, the media
+ * they name, and the shape `project.yaml` states changed to the one the test is about. The renderer
+ * is the stub pair `test/render.test.js` uses - the program that draws the film and the probe that
+ * reads it back, both scripts `node` runs - so a delivery is a real child process with no video tool
+ * installed.
+ */
+function deliverable(t, aspect_ratio) {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-formats-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  put(
+    dir,
+    'project.yaml',
+    examples(section('project.yaml'))[0].replace(
+      'aspect_ratio: "9:16"',
+      `aspect_ratio: "${aspect_ratio}"`,
+    ),
+  );
+  put(dir, 'storyboard.yaml', examples(section('storyboard.yaml'))[0]);
+  put(dir, 'edit/rough-cut.yaml', examples(section('edit/rough-cut.yaml'))[0]);
+  for (const media of [
+    'assets/source/feature-demo.mp4',
+    'assets/audio/narration.wav',
+    'assets/audio/bed-music.wav',
+  ]) {
+    put(dir, media, `not really media: ${media}`);
+  }
+
+  writeFileSync(
+    join(dir, 'renderer.mjs'),
+    "import { writeFileSync } from 'node:fs';\n" +
+      'writeFileSync(process.argv.at(-1), JSON.stringify(process.argv.slice(2)));\n',
+  );
+  writeFileSync(join(dir, 'probe.mjs'), PROBE);
+
+  return {
+    dir,
+    renderer: {
+      command: process.execPath,
+      args: [join(dir, 'renderer.mjs')],
+      probe: { command: process.execPath, args: [join(dir, 'probe.mjs')] },
+    },
+  };
+}
+
+/** The record an export wrote, read back as the data the file holds. */
+const recordFile = (dir, name) =>
+  toValue(parse(readFileSync(join(dir, 'exports', `${name}.yaml`), 'utf8')));
+
+// The shape a delivery fills is the project's when no format is named, and the file it lands in is
+// named after that shape - so the record of a `4:5` project says `4:5` with no format line, and the
+// same project delivered as `vertical` says the name it was asked for beside `9:16` instead.
+test('a delivery that names no format fills the shape the project states', async (t) => {
+  const { dir, renderer } = deliverable(t, '4:5');
+
+  const followed = await exportProject({ dir, renderer });
+  assert.equal(followed.aspect_ratio, '4:5', 'the shape project.yaml states');
+  assert.equal(followed.format, null, 'and no format was asked for');
+  assert.equal(followed.name, 'portrait', 'the delivery is filed under the shape it fills');
+  assert.equal(followed.relative, 'exports/portrait.mp4');
+
+  const written = recordFile(dir, 'portrait');
+  assert.equal(written.aspect_ratio, '4:5', 'the record says the shape the film is in');
+  assert.equal('format' in written, false, 'a null is not a line the subset can write');
+
+  const named = await exportProject({ dir, format: 'vertical', renderer });
+  assert.equal(named.aspect_ratio, '9:16', 'a named format wins over the shape the project states');
+  assert.equal(named.record.format, 'vertical', 'and the record keeps the name it was asked for');
+  assert.equal(named.relative, 'exports/vertical.mp4');
+  assert.equal(recordFile(dir, 'vertical').format, 'vertical', 'the file says which delivery it is');
 });
 
 // A profile is a name and a bundle of settings, so the doc carries two tables: the catalog, read by
@@ -301,6 +442,8 @@ test('the doc states the preview path and the program a render calls', () => {
   assert.ok(text.includes(`crf ${PREVIEW_QUALITY.crf}`), 'the section names the preview crf');
   assert.ok(text.includes(DEFAULT_RENDERER), `the section names ${DEFAULT_RENDERER}`);
   assert.ok(text.includes(`crf ${DELIVERY_QUALITY.crf}`), 'the section names the delivery crf');
+  assert.ok(text.includes(PROBE_PROGRAM), `the section names ${PROBE_PROGRAM}, which reads a delivery back`);
+  assert.match(text.replace(/\s+/g, ' '), /within one frame at the record's rate/, 'and the measurement it holds a film to');
   assert.match(text, /## Exports/, 'the record is named where it is stated');
   assert.doesNotMatch(
     text,
@@ -553,6 +696,61 @@ test('the doc says where a kit lives and what a kit may state', () => {
     read('src/brand.js').includes('brand-color-invalid'),
     'the finding the section names is the one the engine raises',
   );
+});
+
+// The newest block a kit may state, held from both ends: the example under `### The file` states every
+// field `src/brand.js` accepts, in the order the writer prints them, and the section names the places a
+// caption sits in the order `src/overlays.js` holds them - so a field or a name added to one and not to
+// the other fails here rather than in someone's project.
+test('the doc states every field a caption theme may carry, and every place it may sit', () => {
+  const fields = captionFields();
+  const theme = subsection(BRANDS, 'The caption theme');
+  const [example] = examples(section(BRANDS));
+  const carried = toValue(parse(example)).captions;
+
+  assert.deepEqual(Object.keys(carried), fields.block, 'the example states every field a theme may carry');
+  assert.deepEqual(Object.keys(carried.stroke), fields.stroke, 'the stroke states its own');
+  assert.deepEqual(Object.keys(carried.background), fields.background, 'and so does the box');
+
+  assert.deepEqual(
+    tableCells(theme).filter((cell) => CAPTION_POSITIONS.includes(cell)),
+    [...CAPTION_POSITIONS],
+    'the three places, in the order `src/overlays.js` holds them',
+  );
+  for (const [position, band] of Object.entries(CAPTION_BANDS)) {
+    const row = tableRows(theme).find((cells) => cells[0] === position);
+    assert.ok(row, `the section states the band ${position} resolves to`);
+    assert.ok(
+      row[1].includes(String(band.top)) && row[1].includes(String(band.bottom)),
+      `${position} is the band the module holds: ${band.top} to ${band.bottom}`,
+    );
+  }
+  for (const name of ['CAPTION_POSITIONS', 'CAPTION_BANDS', 'CAPTION_RANGES', 'brand-caption-invalid']) {
+    assert.ok(theme.includes(name), `the section names ${name}, the name it answers to`);
+  }
+  for (const [field, range] of Object.entries(CAPTION_RANGES)) {
+    assert.ok(
+      theme.replace(/\s+/g, ' ').includes(`\`${range.min}\` and \`${range.max}\``),
+      `the section states the range ${field} is held to, ${range.min} to ${range.max}`,
+    );
+  }
+});
+
+// The section a reader who wants their captions somewhere else in the frame needs: what a caption is,
+// what decides its size, and the one script it cannot serve - stated rather than discovered.
+test('the doc states what a caption says, and the one script it cannot break', () => {
+  const text = section('Captions').replace(/\s+/g, ' ');
+
+  for (const name of ['CAPTION_LINE_HEIGHT', 'CAPTION_MIN_CHARS', 'CAPTION_MAX_CHARS']) {
+    assert.ok(text.includes(name), `the section names ${name}`);
+  }
+  assert.ok(text.includes(String(CAPTION_LINE_HEIGHT)), 'and the line height the module holds');
+  assert.ok(text.includes(String(CAPTION_MIN_CHARS)), 'the floor a line is wrapped to');
+  assert.ok(text.includes(String(CAPTION_MAX_CHARS)), 'and the ceiling that floor is drawn from');
+  assert.ok(text.includes('overlay-overflow') && text.includes('word-too-long'), 'the two findings');
+  assert.ok(text.includes('output.subtitles'), 'and where the sidecar comes from');
+  assert.match(text, /never broken mid-word/, 'a line is not split');
+  assert.match(text, /Japanese, Chinese, Thai/, 'the script that puts no spaces between words is stated');
 });
 
 test('the doc works a kit in the blocks the module writes, in its order', () => {
