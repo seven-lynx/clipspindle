@@ -471,7 +471,15 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Document what a caption may say — the doc carried a kit's colours,
+- **pending** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched
+  `main` and rebased this one onto it, which rewrote every commit the entries named, so the hash
+  column pointed at four subjects no file holds any more. The four hashes now name the commits
+  their entries describe, `changelog.mjs --stamp` filled in the one that was still `pending`, and
+  the merge the rebase brought with it is recorded below. No code moved: the entries say what they
+  said, and the check that holds a hash to its subject is green again. Proved by
+  `test/changelog.test.js`.
+
+- **d72f82e** · 2026-12-05 · Document what a caption may say — the doc carried a kit's colours,
   logo, fonts and end card and reached captions only as the sidecar an export leaves behind, so a
   reader who wanted their narration at the top of the frame, in the kit's type, with a stroke
   behind it had nothing to read. `## Brands` gains `### The caption theme`: the five keys, the
@@ -487,7 +495,7 @@ promotes the heading below to a version and a date.
   ones `src/overlays.js` holds, and asserts the section states the floor, the ceiling and the
   whitespace limit the module implements.
 
-- **c034230** · 2026-12-05 · Draw the theme — `filterText` drew the cards and the end card and
+- **0ec07d0** · 2026-12-05 · Draw the theme — `filterText` drew the cards and the end card and
   left every caption to the `.srt` sidecar, so the theme the previous step resolved had nothing
   to be drawn on. A cue is now a layer the graph draws, on the rule a card already keeps: the
   scene it captions draws it, in the rectangle `src/overlays.js` measured, so a line is up for
@@ -507,7 +515,7 @@ promotes the heading below to a version and a date.
   measures a preview against its delivery - and by the graph test, whose first scene now carries
   its caption before the fade takes the frame up.
 
-- **36d468f** · 2026-12-05 · State a caption theme in the kit — `style.caption_theme` was a
+- **5389cca** · 2026-12-05 · State a caption theme in the kit — `style.caption_theme` was a
   string `planOverlays` reported and nothing drew, so every caption landed on one band in one size
   with no colour, stroke or box around it. A kit now states a `captions` block: `position` - `top`,
   `center` or `bottom`, each a band `src/overlays.js` owns and each the same height, so a theme
@@ -532,7 +540,7 @@ promotes the heading below to a version and a date.
   label; and by `test/formats.test.js`, which holds `docs/formats.md` to `KIT_FIELDS` byte for
   byte, so the worked example states the block every kit of this build holds.
 
-- **dc139f2** · 2026-12-05 · Give a frame room for its shape — the characters a caption was wrapped
+- **17494f8** · 2026-12-05 · Give a frame room for its shape — the characters a caption was wrapped
   to were a property of the box a project was written in rather than of the shape it is cut for, so
   the same `9:16` film planned 20 characters a line at `1080x1920` and 17 at `720x1280`, and the
   narrowest shape every template points at was the most cramped one. `overlayFrame` now fits
@@ -552,7 +560,7 @@ promotes the heading below to a version and a date.
   and `test/render.test.js`, whose card rectangles and drawtext sizes are the picture's now rather
   than the box's.
 
-- **fe573ff** · 2026-12-05 · Measure a caption in its font — `overlayFrame` reads the file a kit
+- **45f9d7d** · 2026-12-05 · Measure a caption in its font — `overlayFrame` reads the file a kit
   names and sums the advance widths of the letters and the space, so the budget a caption is wrapped
   to is the type it is drawn in rather than one constant standing in for every glyph. A face whose
   average is narrower gets more characters a line, and one that cannot draw the sample measures
@@ -569,6 +577,12 @@ promotes the heading below to a version and a date.
   the machine and the estimate on every machine, and `test/render.test.js`, which asserts that a
   film's cues are wrapped to the face its kit names.
 
+
+- **bad988d** · 2026-12-04 · Merge pull request #5 from seven-lynx/feat/variation-mode — the merge
+  that landed the last slice in `main`, which reached this branch with the rebase and is a commit
+  the changelog counts. A merge is the one commit no turn can write into, because the forge makes it
+  after the work is pushed, so its entry is written by the next commit that touches this file.
+  Proved by `test/changelog.test.js`.
 
 - **1c39126** · 2026-12-04 · Document what the film draws — `## Brands` now says what
   `preview` and `export` do with a kit: a drawn scene stands on `colors.background`, a card's
