@@ -304,11 +304,12 @@ that has written no kit has none - not an empty directory, and not a fault - so 
 exits 0, and `DEFAULT_KIT` is the name a caller who names none gets.
 
 `preview` and `export` draw that frame rather than a brand of their own: a drawn scene stands on
-`colors.background`, a card's words are drawn in `colors.text` and in the type `fonts` names, and the
-`end_card` closes the film. A project that wrote no kit renders as this build always has - a black
-drawn scene, white type and no card - so a kit changes a value in one place and never the shape of the
-film. One block is drawn by no renderer yet: `logo`, because no section of this doc states the corner
-it sits in or the size it is drawn at.
+`colors.background`, a card's words are drawn in `colors.text` and in the type `fonts` names, the
+`captions` theme draws the narration in the band it names, and the `end_card` closes the film. A project
+that wrote no kit renders as this build always has - a black drawn scene, white type, the lower third for
+a caption and no card - so a kit changes a value in one place and never the shape of the film. One block
+is drawn by no renderer yet: `logo`, because no section of this doc states the corner it sits in or the
+size it is drawn at.
 
 The blocks are `colors`, `logo`, `fonts`, `end_card` and `captions`, in that order: `KIT_FIELDS` in
 `src/brand.js`, which is the order the writer prints them, with a block this build does not know
@@ -358,6 +359,51 @@ colours.
 
 A card that states no words adds no seconds to the film, and neither does one whose words do not fit:
 there is nothing to draw, so there is nothing to hold.
+
+### The caption theme
+
+`captions` is how the narration is drawn: where in the frame it sits, the size of its type, and the
+colour, stroke and box around the words. A kit that states the block states a theme; a kit that states
+none draws the film this build has always drawn.
+
+| Key | What it states |
+|---|---|
+| `position` | Where the caption sits: `top`, `center` or `bottom`. |
+| `scale` | The line height, as a multiple of the one the frame's shape solves for. |
+| `color` | The role the words are drawn in, as `colors` names it. |
+| `stroke` | `color` and `width`: the outline around each line, in a fraction of the line height. |
+| `background` | `color` and `margin`: the box behind each line, its margin in a fraction of the line height. |
+
+`position` is one of `CAPTION_POSITIONS` and nothing else, and each name is a band `CAPTION_BANDS` holds,
+as fractions of the picture's height:
+
+| Position | The band it resolves to |
+|---|---|
+| `top` | `0.06` to `0.34`: above the middle, under the margin no text crosses. |
+| `center` | `0.36` to `0.64`: across the middle. |
+| `bottom` | `0.62` to `0.9`: the lower third this build draws in when a kit says nothing. |
+
+The three bands are the same height, so a theme moves a caption and never how much of it fits: the safe
+area holds as many lines at the top of the picture as at the bottom. What it holds is measured at the
+size the theme draws, which is the rule the section on captions states.
+
+`scale` multiplies the line height the frame's shape solved for, and `stroke.width` and
+`background.margin` are fractions of that height - so a theme is a proportion of its type rather than a
+number of pixels that means one size at `720x1280` and another at `1080x1920`. `CAPTION_RANGES` is the
+range each number is held to: `scale` between `0.5` and `2`, `stroke.width` between `0` and `0.25` of the
+line, and `background.margin` between `0` and `1`. A key the theme does not hold, a `position` no caption
+sits in, a number outside its range and a colour the kit does not state are `brand-caption-invalid`,
+naming the file and the field, and the rest of the theme is still drawn - a caption in half a theme beats
+a film that will not render.
+
+Every colour is a role the kit's own `colors` block states, never a hex of its own: one file owns the
+palette, so `accent` is the accent that file names, and a kit that states no accent has none to name. A
+theme that names no colour draws its words in `colors.text`, and one that states no `captions` block
+draws the lower third at the size the shape solved for with nothing around the words - which is the film
+a project that never wrote a theme plans today.
+
+The box `drawtext` draws is a rectangle. A rounded card is not something a filter can express, so a theme
+states the colour and the margin and this build draws no radius.
 
 ### The file
 
@@ -531,6 +577,35 @@ The ratio is the shape a scene is composed for; `output.resolution` is the frame
 a render fits the largest even-pixel frame of that shape inside the resolution rather than cropping
 the picture into another one.
 
+## Captions
+
+A caption is a scene's `narration`, drawn in the picture for exactly the seconds that scene is in the
+film and wrapped to the frame the plan measured. `captions.enabled` is what turns it on and absence is
+not a yes: a cut that says nothing draws no caption at all, and a scene that says nothing has none.
+Where the lines sit and what they are drawn in is the kit's `captions` theme, stated under `## Brands`;
+what they say is the scene's own words, unchanged.
+
+The type follows the shape. A line is `CAPTION_LINE_HEIGHT` of the picture's height - `0.055`, the size
+a person reads it at - until that leaves the line fewer characters than `CAPTION_MIN_CHARS` - `20`, the
+bottom of the range caption style sheets agree on - and then the line height is the one that reaches it in
+the face that will draw it, so a portrait frame gets smaller type and its band holds more lines rather
+than fewer. `CAPTION_MAX_CHARS` is the ceiling that floor is drawn from and it moves nothing on purpose: a
+`16:9` frame plans 54 characters and keeps them, because raising its type to reach 42 costs it the two
+lines its band holds, and a caption that does not fit is a film that does not render.
+
+Two rules keep a caption honest. A line is never broken mid-word: a word wider than the budget is left
+whole on a line of its own, because a split word is not the word the narration says. And nothing is
+cropped: a caption that needs more lines than the band holds, or holds a word wider than one line, is
+reported `overlay-overflow` with every word still there and no rectangle to draw in.
+
+One limit is worth reading before it is discovered. Words are broken on whitespace, so a script that
+does not put spaces between the words it may break at - Japanese, Chinese, Thai - arrives as one line
+and is reported `word-too-long` rather than split at a character.
+
+A caption is drawn into the picture and written beside it. `output.subtitles: true` writes
+`exports/<format>.srt` as well, because a player, an upload form and a translator read text rather than
+pixels - the same cues, in the same seconds, with the same lines.
+
 ## Backends
 
 `generation.video_backend` is one of these and nothing else. The list is closed for the reason the
@@ -689,7 +764,10 @@ delivery has nothing to resume.
 
 `exports/<format>.srt` is written beside the film, and it is owed only when the project says
 `output.subtitles: true`, the cut turns captions on, and there is at least one cue. Those are three
-absences with three meanings, and none of them is a file written empty.
+absences with three meanings, and none of them is a file written empty. It is the sidecar beside a
+picture that already carries the same lines - `## Captions` says what those lines are and how they are
+wrapped - because a player, an upload form and a translator read text rather than pixels, and the film
+alone would leave each of them with nothing to read.
 
 ## Preview and render
 

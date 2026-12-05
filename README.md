@@ -24,7 +24,7 @@ spring-launch/
   storyboard.yaml   the scenes in order: the words, the timing, exactly one visual each
   assets/           source/, generated/, audio/, graphics/ - media, by project-relative path
   edit/             rough-cut.yaml and variants.yaml: the edit decisions, kept apart from the storyboard
-  brands/           a kit per file: colours, a logo, fonts and the end card, drawn by name
+  brands/           a kit per file: colours, a logo, fonts, an end card and the caption theme, drawn by name
   exports/ jobs/ logs/   written by the steps that fill them, not promised in advance
 ```
 
@@ -118,8 +118,8 @@ node gui/server.js spring-launch
 That serves the storyboard, the settings, the job and its log, the cut as a timeline you can reorder
 and re-time, and a preview - over the same functions the command line calls, so the page is a second
 caller of the engine rather than a second pipeline. The file it writes is the film the CLI previews
-and exports, with the kit's colours, type and end card drawn into it. `--port <n>` picks a port;
-without one it asks for a free one and prints the URL.
+and exports, with the kit's colours, type, caption theme and end card drawn into it. `--port <n>`
+picks a port; without one it asks for a free one and prints the URL.
 
 ## Status
 

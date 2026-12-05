@@ -30,6 +30,7 @@ import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
 import {
   BRAND_DIRECTORY,
+  CAPTION_RANGES,
   COLOR_PATTERN,
   COLOR_ROLES,
   DEFAULT_KIT,
@@ -41,6 +42,13 @@ import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { BRIEF_FILE } from '../src/init.js';
 import { LOG_EVENTS } from '../src/logs.js';
+import {
+  CAPTION_BANDS,
+  CAPTION_LINE_HEIGHT,
+  CAPTION_MAX_CHARS,
+  CAPTION_MIN_CHARS,
+  CAPTION_POSITIONS,
+} from '../src/overlays.js';
 import { BRIEF_SECTION } from '../src/planner.js';
 import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
 import {
@@ -174,6 +182,29 @@ function kitFields() {
   const listed = /const KIT_FIELDS = Object\.freeze\(\[([^\]]*)\]\)/.exec(read('src/brand.js'));
   assert.ok(listed, 'src/brand.js lists the blocks a kit is written in');
   return [...listed[1].matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
+}
+
+/**
+ * The fields a `captions` block states, and the fields of the two blocks inside it, in the order
+ * `src/brand.js` prints them.
+ *
+ * Read as bytes for the reason `kitFields` is: the lists are private, and what is pinned is the shape the
+ * doc prints - the example a person copies - rather than a function's call.
+ */
+function captionFields() {
+  const text = read('src/brand.js');
+  const keys = (body) => [...body.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]);
+  const listed = (name) => {
+    const found = new RegExp(`const ${name} = Object\\.freeze\\(\\[([^\\]]*)\\]\\)`).exec(text);
+    assert.ok(found, `src/brand.js lists ${name}`);
+    return keys(found[1]);
+  };
+
+  return {
+    block: listed('CAPTION_KEYS'),
+    stroke: listed('STROKE_KEYS'),
+    background: listed('BACKGROUND_KEYS'),
+  };
 }
 
 /**
@@ -553,6 +584,61 @@ test('the doc says where a kit lives and what a kit may state', () => {
     read('src/brand.js').includes('brand-color-invalid'),
     'the finding the section names is the one the engine raises',
   );
+});
+
+// The newest block a kit may state, held from both ends: the example under `### The file` states every
+// field `src/brand.js` accepts, in the order the writer prints them, and the section names the places a
+// caption sits in the order `src/overlays.js` holds them - so a field or a name added to one and not to
+// the other fails here rather than in someone's project.
+test('the doc states every field a caption theme may carry, and every place it may sit', () => {
+  const fields = captionFields();
+  const theme = subsection(BRANDS, 'The caption theme');
+  const [example] = examples(section(BRANDS));
+  const carried = toValue(parse(example)).captions;
+
+  assert.deepEqual(Object.keys(carried), fields.block, 'the example states every field a theme may carry');
+  assert.deepEqual(Object.keys(carried.stroke), fields.stroke, 'the stroke states its own');
+  assert.deepEqual(Object.keys(carried.background), fields.background, 'and so does the box');
+
+  assert.deepEqual(
+    tableCells(theme).filter((cell) => CAPTION_POSITIONS.includes(cell)),
+    [...CAPTION_POSITIONS],
+    'the three places, in the order `src/overlays.js` holds them',
+  );
+  for (const [position, band] of Object.entries(CAPTION_BANDS)) {
+    const row = tableRows(theme).find((cells) => cells[0] === position);
+    assert.ok(row, `the section states the band ${position} resolves to`);
+    assert.ok(
+      row[1].includes(String(band.top)) && row[1].includes(String(band.bottom)),
+      `${position} is the band the module holds: ${band.top} to ${band.bottom}`,
+    );
+  }
+  for (const name of ['CAPTION_POSITIONS', 'CAPTION_BANDS', 'CAPTION_RANGES', 'brand-caption-invalid']) {
+    assert.ok(theme.includes(name), `the section names ${name}, the name it answers to`);
+  }
+  for (const [field, range] of Object.entries(CAPTION_RANGES)) {
+    assert.ok(
+      theme.replace(/\s+/g, ' ').includes(`\`${range.min}\` and \`${range.max}\``),
+      `the section states the range ${field} is held to, ${range.min} to ${range.max}`,
+    );
+  }
+});
+
+// The section a reader who wants their captions somewhere else in the frame needs: what a caption is,
+// what decides its size, and the one script it cannot serve - stated rather than discovered.
+test('the doc states what a caption says, and the one script it cannot break', () => {
+  const text = section('Captions').replace(/\s+/g, ' ');
+
+  for (const name of ['CAPTION_LINE_HEIGHT', 'CAPTION_MIN_CHARS', 'CAPTION_MAX_CHARS']) {
+    assert.ok(text.includes(name), `the section names ${name}`);
+  }
+  assert.ok(text.includes(String(CAPTION_LINE_HEIGHT)), 'and the line height the module holds');
+  assert.ok(text.includes(String(CAPTION_MIN_CHARS)), 'the floor a line is wrapped to');
+  assert.ok(text.includes(String(CAPTION_MAX_CHARS)), 'and the ceiling that floor is drawn from');
+  assert.ok(text.includes('overlay-overflow') && text.includes('word-too-long'), 'the two findings');
+  assert.ok(text.includes('output.subtitles'), 'and where the sidecar comes from');
+  assert.match(text, /never broken mid-word/, 'a line is not split');
+  assert.match(text, /Japanese, Chinese, Thai/, 'the script that puts no spaces between words is stated');
 });
 
 test('the doc works a kit in the blocks the module writes, in its order', () => {

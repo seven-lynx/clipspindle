@@ -471,7 +471,23 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Draw the theme — `filterText` drew the cards and the end card and
+- **pending** · 2026-12-05 · Document what a caption may say — the doc carried a kit's colours,
+  logo, fonts and end card and reached captions only as the sidecar an export leaves behind, so a
+  reader who wanted their narration at the top of the frame, in the kit's type, with a stroke
+  behind it had nothing to read. `## Brands` gains `### The caption theme`: the five keys, the
+  three places with the band each resolves to, the ranges `CAPTION_RANGES` holds, what a colour
+  may name and what absence draws. A new `## Captions` beside `## Aspect ratios` states what a
+  caption is, the shape-to-size rule with `CAPTION_MIN_CHARS` and `CAPTION_MAX_CHARS`, that a
+  line is neither broken mid-word nor cropped, and the one script this build cannot serve - text
+  that puts no spaces between its words is one line and `word-too-long` rather than a word split
+  at a character. `### The caption file` says the sidecar rides beside a picture that carries the
+  same lines, and `README.md` says a kit styles captions too. Proved by `test/formats.test.js`,
+  which reads the worked example back and asserts it states every field `src/brand.js` accepts in
+  the order the writer prints them, asserts the three places and the bands they resolve to are the
+  ones `src/overlays.js` holds, and asserts the section states the floor, the ceiling and the
+  whitespace limit the module implements.
+
+- **c034230** · 2026-12-05 · Draw the theme — `filterText` drew the cards and the end card and
   left every caption to the `.srt` sidecar, so the theme the previous step resolved had nothing
   to be drawn on. A cue is now a layer the graph draws, on the rule a card already keeps: the
   scene it captions draws it, in the rectangle `src/overlays.js` measured, so a line is up for
