@@ -970,10 +970,11 @@ test('an export writes the delivery and the record of what it made', async (t) =
 
   assert.equal(exported.relative, 'exports/vertical.mp4');
   assert.ok(existsSync(join(dir, 'exports/vertical.mp4')));
+  assert.equal(exported.format, null, 'no format was named, so the shape is the project\'s');
 
   const record = recordOf(dir, 'vertical');
   assert.equal(record.schema_version, 1);
-  assert.equal(record.format, 'vertical');
+  assert.equal('format' in record, false, 'and the record writes no name nobody asked for');
   assert.equal(record.aspect_ratio, '9:16');
   assert.equal(record.resolution, '720x1280');
   assert.equal(record.fps, 24);

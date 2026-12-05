@@ -38,7 +38,7 @@ import {
   readBrandKit,
   writeBrandKit,
 } from '../src/brand.js';
-import { CAPTION_EXTENSION, EXPORT_FORMATS } from '../src/export.js';
+import { CAPTION_EXTENSION, EXPORT_FORMATS, exportProject } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
 import { BRIEF_FILE } from '../src/init.js';
 import { LOG_EVENTS } from '../src/logs.js';
@@ -279,6 +279,83 @@ test('the doc says when a delivery owes a caption file', () => {
   const text = section('Exports').replace(/\s+/g, ' ');
   assert.ok(text.includes(`<format>${CAPTION_EXTENSION}`), 'the section names the caption file');
   assert.match(text, /three absences with three meanings/);
+});
+
+// The delivery follows the project's shape when the command names none, which is the rule the
+// preview already had: the section states it for `export`, `planRender` states it for the preview,
+// and the two are held together here so neither can state a rule of its own.
+test('the doc states the delivery default rule the preview already follows', () => {
+  const text = section('Exports').replace(/\s+/g, ' ');
+
+  assert.match(text, /drawn in the shape `project\.yaml` states/, 'the section states the rule');
+  assert.match(text, /absence means the project's own/, 'and says it is the preview\'s rule');
+  assert.ok(
+    read('src/render.js').includes("defaults to the project's own"),
+    'src/render.js states the same rule for the preview',
+  );
+});
+
+/**
+ * The worked example as a project `export` can deliver: the three files the doc prints, the media
+ * they name, and the shape `project.yaml` states changed to the one the test is about. The renderer
+ * is the stub `test/render.test.js` uses - a script `node` runs - so a delivery is a real child
+ * process with no video tool installed.
+ */
+function deliverable(t, aspect_ratio) {
+  const dir = mkdtempSync(join(tmpdir(), 'clipspindle-formats-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  put(
+    dir,
+    'project.yaml',
+    examples(section('project.yaml'))[0].replace(
+      'aspect_ratio: "9:16"',
+      `aspect_ratio: "${aspect_ratio}"`,
+    ),
+  );
+  put(dir, 'storyboard.yaml', examples(section('storyboard.yaml'))[0]);
+  put(dir, 'edit/rough-cut.yaml', examples(section('edit/rough-cut.yaml'))[0]);
+  for (const media of [
+    'assets/source/feature-demo.mp4',
+    'assets/audio/narration.wav',
+    'assets/audio/bed-music.wav',
+  ]) {
+    put(dir, media, `not really media: ${media}`);
+  }
+
+  writeFileSync(
+    join(dir, 'renderer.mjs'),
+    "import { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv.at(-1), 'film');\n",
+  );
+
+  return { dir, renderer: { command: process.execPath, args: [join(dir, 'renderer.mjs')] } };
+}
+
+/** The record an export wrote, read back as the data the file holds. */
+const recordFile = (dir, name) =>
+  toValue(parse(readFileSync(join(dir, 'exports', `${name}.yaml`), 'utf8')));
+
+// The shape a delivery fills is the project's when no format is named, and the file it lands in is
+// named after that shape - so the record of a `4:5` project says `4:5` with no format line, and the
+// same project delivered as `vertical` says the name it was asked for beside `9:16` instead.
+test('a delivery that names no format fills the shape the project states', async (t) => {
+  const { dir, renderer } = deliverable(t, '4:5');
+
+  const followed = await exportProject({ dir, renderer });
+  assert.equal(followed.aspect_ratio, '4:5', 'the shape project.yaml states');
+  assert.equal(followed.format, null, 'and no format was asked for');
+  assert.equal(followed.name, 'portrait', 'the delivery is filed under the shape it fills');
+  assert.equal(followed.relative, 'exports/portrait.mp4');
+
+  const written = recordFile(dir, 'portrait');
+  assert.equal(written.aspect_ratio, '4:5', 'the record says the shape the film is in');
+  assert.equal('format' in written, false, 'a null is not a line the subset can write');
+
+  const named = await exportProject({ dir, format: 'vertical', renderer });
+  assert.equal(named.aspect_ratio, '9:16', 'a named format wins over the shape the project states');
+  assert.equal(named.record.format, 'vertical', 'and the record keeps the name it was asked for');
+  assert.equal(named.relative, 'exports/vertical.mp4');
+  assert.equal(recordFile(dir, 'vertical').format, 'vertical', 'the file says which delivery it is');
 });
 
 // A profile is a name and a bundle of settings, so the doc carries two tables: the catalog, read by

@@ -39,7 +39,6 @@ import {
   writeBrandKit,
 } from '../src/brand.js';
 import {
-  DEFAULT_FORMAT,
   EXPORT_FORMATS,
   EXPORTS_DIRECTORY,
   ExportError,
@@ -103,7 +102,8 @@ Options:
   --patch <file>      variant: the YAML file whose block of targets a recorded alternate takes.
   --write <name>      brand: write a kit under this name, from the blocks --file states.
   --file <file>       brand: the YAML file whose blocks a written kit takes.
-  --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
+  --format <name>     export: the delivery to render; naming none delivers the shape project.yaml
+                      states. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export, validate: the program that draws the frames - validate reports
                       a machine that does not have it. Default: ${DEFAULT_RENDERER}.
   --json              plan, validate, status, generate, job, assemble, timeline, variant, brand,
@@ -1077,10 +1077,11 @@ const COMMANDS = {
 
       // The format is the engine's closed list rather than one repeated here, so a name no export
       // can fill is refused with the names there are by `assertFormat` - the sentence the
-      // interface's 400 carries for the same mistake.
+      // interface's 400 carries for the same mistake. Naming none is not a default of this file's:
+      // the delivery follows the shape the project states, and `exportProject` is where that is read.
       const exported = await exportProject({
         dir: positionals[0] ?? process.cwd(),
-        format: flags.format ?? DEFAULT_FORMAT,
+        format: flags.format ?? null,
         renderer: flags.renderer ?? DEFAULT_RENDERER,
       });
 
@@ -1091,8 +1092,8 @@ const COMMANDS = {
 
       process.stdout.write(
         [
-          `${exported.relative} - ${seconds(exported.record.duration_seconds)}, ${exported.format}`,
-          `  ${EXPORTS_DIRECTORY}/${exported.format}.yaml`,
+          `${exported.relative} - ${seconds(exported.record.duration_seconds)}, ${exported.aspect_ratio}`,
+          `  ${EXPORTS_DIRECTORY}/${exported.name}.yaml`,
           ...(exported.captions === null ? [] : [`  ${exported.captions}`]),
           '',
         ].join('\n'),

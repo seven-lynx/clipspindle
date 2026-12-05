@@ -724,18 +724,25 @@ new project: a directory nothing reads yet is a promise the tool cannot keep.
 
 ### Formats
 
-`--format` is one of these and nothing else, and each value is the ratio that name fills. A format
-this table does not hold is refused with the ones it does, rather than rendered into a frame nothing
-was planned for.
+`--format` is one of these, nothing else, or nothing at all. A format this table does not hold is
+refused with the ones it does, rather than rendered into a frame nothing was planned for. A delivery
+that names no format is drawn in the shape `project.yaml` states - the rule the preview already
+follows, because absence means the project's own rather than a shape of the command's - so `preview`
+and `export` of one project are two films of one shape. The one project delivered in the shape
+`vertical` fills, with nobody asking for it, is a project that states no shape a film can fill.
 
 The six are the six ratios a project may state, one name each and in the same order, so a shape a
 project may be composed for is a shape a delivery may ask for: a cut stated in `4:5` is a cut
 delivered in `4:5`, and a ratio that reached one list alone would be a delivery nobody can request.
 
+A delivery is filed under a name, and it is the format's name when one was named and the shape's
+name when the project supplied it: a `4:5` project delivered without a flag lands in
+`exports/portrait.mp4`, with `portrait` every place below that reads `<format>`.
+
 | Format | What it fills |
 |---|---|
 | `landscape` | `16:9`, a guide, a walkthrough or anything watched on a desktop. |
-| `vertical` | `9:16`, the default for a social clip, and the shape `init` writes and the product-ad template starts in. |
+| `vertical` | `9:16`, a social clip, the shape `init` writes and the product-ad template starts in - and the answer for a project that states no shape of its own. |
 | `square` | `1:1`, a feed post, with the least room for captions. |
 | `portrait` | `4:5`, a taller feed post - more room than square, less than vertical. |
 | `classic` | `4:3`, footage or a capture that was not shot wide. |
@@ -751,8 +758,8 @@ the same bytes.
 | Key | What it holds |
 |---|---|
 | `schema_version` | The version of the project format the record was written under. |
-| `format` | The name from the table above that the delivery was asked for. |
-| `aspect_ratio` | The ratio that name fills. |
+| `format` | The name from the table above that the delivery was asked for, and no line at all when the project supplied the shape. |
+| `aspect_ratio` | The shape the film is in: the ratio that name fills, or the ratio `project.yaml` states. |
 | `resolution` | The frame the render drew, as a width and a height. |
 | `fps` | The frame rate the film was drawn at. |
 | `renderer` | The command that drew it, not its whole argv. |
@@ -762,7 +769,11 @@ the same bytes.
 | `scenes` | One line per segment, in the film's order, each with the `id` it had and the `duration_seconds` it drew - the kit's end card included, as `end-card`. |
 
 A `captions` line joins the record only when a caption file was written, because an export with
-captions off and an export whose captions were empty are two different runs.
+captions off and an export whose captions were empty are two different runs. A `format` line is
+written the same way: a delivery that followed the project's shape was asked for no format, the YAML
+subset has no form for a `null`, and the shape is already stated once in `aspect_ratio` - so that
+line is left out rather than written empty. The `--json` report of the same run says
+`"format": null`, because a program reading it can tell the two apart and the file cannot.
 
 A second export of the same cut writes over the first record rather than appending to it: the record
 is the run's, not a history of runs. A job record keeps its steps because a resume needs them; a

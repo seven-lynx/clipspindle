@@ -16,7 +16,18 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Give the step its entry, and stamp the one before — recording a step
+- **pending** · 2026-12-05 · Export the shape the project states — a delivery that named no format
+  followed `DEFAULT_FORMAT`, so a project stating `4:5` was delivered as `9:16` while `preview` of
+  the same project was `4:5`: two commands describing one film in two shapes, and neither saying so.
+  `exportProject` now reads the shape off `project.yaml` before the render - the film's name is made
+  of it, so a `4:5` project lands in `exports/portrait.mp4` - and keeps the format as it was asked
+  for, or `null` where the project supplied the shape. The record writes no `format` line in that
+  case, because the YAML subset has no form for a `null` and the shape is stated once in
+  `aspect_ratio`; `--json` still reports `"format": null`. `src/export.js`, `bin/clipspindle.js`,
+  `docs/formats.md`. Proved by `test/formats.test.js` and `test/render.test.js`.
+
+
+- **6ba9a60** · 2026-12-05 · Give the step its entry, and stamp the one before — recording a step
   runs its `Verify:` and lands the work in the same command, so the commit carrying segment 16's
   first step existed before its entry could be written into it. This one records `6275bad` beside
   it and stamps `d4a9e84`, which was still reading `pending`. No source or doc changes beyond this

@@ -10,12 +10,18 @@
 //                           that shape the project's own resolution holds, so a project that says
 //                           `720x1280` and asks for `vertical` gets exactly the frame it named. The
 //                           list is closed, and its entries are frozen against a caller, for the
-//                           reason `TEMPLATES` is.
-//   the record is the run  `exports/<format>.yaml` keeps the settings the render actually used -
+//                           reason `TEMPLATES` is. A delivery that names no format follows the
+//                           project instead - absence means "the shape `project.yaml` states", the
+//                           rule `planRender` states for the preview - so `preview` and `export` of
+//                           one project are films of one shape, and `DEFAULT_FORMAT` answers only a
+//                           project that states no shape a film can fill.
+//   the record is the run  `exports/<name>.yaml` keeps the settings the render actually used -
 //                           format, frame, rate, the program, the length - and the software version
 //                           that made it, beside the film it describes. It is written from the plan the
 //                           render drew from rather than from the flags, so a record and the film
-//                           beside it cannot disagree.
+//                           beside it cannot disagree. `format` is the name a caller asked for, or
+//                           `null` when the project supplied the shape: a name invented for a shape
+//                           nobody named would be the record claiming a request no one made.
 //   version is a fact       the software version is read from this package's own `package.json`, not
 //                           asked of a caller who would have to remember to pass it and would one day
 //                           pass the wrong one. A build that is not this package may name its own.
@@ -39,6 +45,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { SCHEMA_VERSION } from './formats.js';
+import { readProject } from './project.js';
 import {
   DEFAULT_RENDERER,
   DELIVERY_QUALITY,
@@ -52,7 +59,14 @@ import { fromValue, stringify } from './yaml.js';
 /** Where a delivery lands, at the directory `docs/formats.md` gives rendered deliverables. */
 export const EXPORTS_DIRECTORY = 'exports';
 
-/** The format an export delivers unless a caller names another one: the shape `init` writes. */
+/**
+ * The format a delivery falls back to when the project states no shape a film can fill: `9:16`, the
+ * shape `init` writes and the product-ad template starts in.
+ *
+ * It is not the answer for every flagless export any more - that is the project's own shape, read
+ * below - and it is kept for the two projects a shape cannot be read off: one that states none, and
+ * one whose `output.aspect_ratio` is refused by `validateProject` before either shape is drawn.
+ */
 export const DEFAULT_FORMAT = 'vertical';
 
 /**
@@ -107,6 +121,36 @@ function assertFormat(format) {
 }
 
 /**
+ * The name a ratio is delivered under: `4:5` is `portrait`.
+ *
+ * Every ratio a project may state is one of `EXPORT_FORMATS`' values, one name each, so this answers
+ * for all six; the fallback is unreachable and is there so a caller reading this never has to know
+ * that - a `null` name would put `exports/null.mp4` on a disk.
+ */
+function nameOf(ratio) {
+  for (const [name, filled] of Object.entries(EXPORT_FORMATS)) {
+    if (filled === ratio) return name;
+  }
+
+  return DEFAULT_FORMAT;
+}
+
+/**
+ * The shape a delivery that names no format fills: the one `project.yaml` states, or `null` when it
+ * states one no film can be drawn in.
+ *
+ * Read before the render rather than after it, because the film's name is made of it - `4:5` is
+ * `exports/portrait.mp4` - and a name invented after the fact would rename a file that exists. A
+ * project stating nothing usable is then delivered in `DEFAULT_FORMAT`, which is what the flagless
+ * command has always done; a project stating a ratio this engine refuses is refused by
+ * `validateProject`'s finding on `output.aspect_ratio`, before a frame of either shape is drawn.
+ */
+function shapeOf(dir) {
+  const stated = readProject(dir).project?.output?.aspect_ratio;
+  return typeof stated === 'string' && Object.values(EXPORT_FORMATS).includes(stated) ? stated : null;
+}
+
+/**
  * The version of the software that made a delivery: this package's name and the version it states.
  *
  * Read from `package.json` rather than passed in, because the record's job is to say what produced the
@@ -156,6 +200,16 @@ function programName(renderer) {
 }
 
 /**
+ * The record as a file can hold it: a `null` line is one the run did not state, and the YAML subset
+ * has no form for a `null` - so the line is left out rather than written empty, which is the rule
+ * `src/logs.js` states for a line with nothing to say. The record a caller gets back keeps the
+ * `null`, because `--json` is read by a program that can.
+ */
+function written(record) {
+  return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null));
+}
+
+/**
  * The record of one delivery, as the file holds it: the settings the render used and the software that
  * made it, in a fixed key order, with no line for anything the run did not state.
  *
@@ -185,18 +239,21 @@ function recordOf({ rendered, format, aspect_ratio, renderer, software, captions
  *
  * Owed when the project says `output.subtitles: true` and the cut turns captions on and there is at
  * least one cue: three absences, each with its own meaning, and none of them a file written empty.
+ *
+ * `name` is the delivery's name rather than the format a caller asked for, because a delivery that
+ * followed the project's own shape has no format to be filed under.
  */
-function writeCaptions({ rendered, format }) {
+function writeCaptions({ rendered, name }) {
   if (rendered.subtitles !== true || !rendered.captions.enabled) return null;
 
   const cues = rendered.captions.cues;
   if (!Array.isArray(cues) || cues.length === 0) return null;
 
-  const path = join(rendered.dir, EXPORTS_DIRECTORY, `${format}${CAPTION_EXTENSION}`);
+  const path = join(rendered.dir, EXPORTS_DIRECTORY, `${name}${CAPTION_EXTENSION}`);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, srtText(cues));
 
-  return `${EXPORTS_DIRECTORY}/${format}${CAPTION_EXTENSION}`;
+  return `${EXPORTS_DIRECTORY}/${name}${CAPTION_EXTENSION}`;
 }
 
 /**
@@ -231,13 +288,17 @@ export async function previewProject({ dir, renderer = DEFAULT_RENDERER } = {}) 
 }
 
 /**
- * Render the delivery version of the project in `dir` in `format`, and record what the run did.
+ * Render the delivery version of the project in `dir`: in `format` when a caller names one, and in the
+ * shape the project states when it does not - the rule `planRender` already holds the preview to, so
+ * the two commands describe one film rather than two shapes of it.
  *
- * Returns `{ dir, format, path, relative, record, recordPath, captions, plan }`: the film, the record
- * as it was written to `exports/<format>.yaml`, the caption file beside it or `null`, and the plan the
- * render drew from. A second export of the same cut writes the same record over the first: the record
- * is the run's, not a history of runs - a job record keeps its steps because a resume needs them, and
- * a delivery has nothing to resume.
+ * Returns `{ dir, name, format, aspect_ratio, path, relative, record, recordPath, captions, plan }`:
+ * the name the delivery is filed under (`exports/<name>.mp4`, and the record beside it), the format
+ * as it was asked for or `null` when the project supplied the shape, the ratio the film is drawn in,
+ * the film, the record as it was written to `exports/<name>.yaml`, the caption file beside it or
+ * `null`, and the plan the render drew from. A second export of the same cut writes the same record
+ * over the first: the record is the run's, not a history of runs - a job record keeps its steps
+ * because a resume needs them, and a delivery has nothing to resume.
  *
  * Throws `ExportError` for a format no export can fill, and everything `renderProject` throws for a
  * project that cannot be rendered: a delivery is a render first, and the record is written only after
@@ -245,37 +306,43 @@ export async function previewProject({ dir, renderer = DEFAULT_RENDERER } = {}) 
  */
 export async function exportProject({
   dir,
-  format = DEFAULT_FORMAT,
+  format = null,
   renderer = DEFAULT_RENDERER,
   software = null,
 } = {}) {
-  assertFormat(format);
+  const asked = format ?? null;
+  if (asked !== null) assertFormat(asked);
 
-  const aspect_ratio = EXPORT_FORMATS[format];
+  const aspect_ratio =
+    asked === null ? (shapeOf(dir) ?? EXPORT_FORMATS[DEFAULT_FORMAT]) : EXPORT_FORMATS[asked];
+  const name = asked ?? nameOf(aspect_ratio);
+
   const rendered = await renderProject({
     dir,
     aspect_ratio,
-    path: `${EXPORTS_DIRECTORY}/${format}.mp4`,
+    path: `${EXPORTS_DIRECTORY}/${name}.mp4`,
     renderer,
     quality: DELIVERY_QUALITY,
   });
 
-  const captions = writeCaptions({ rendered, format });
+  const captions = writeCaptions({ rendered, name });
   const record = recordOf({
     rendered,
-    format,
+    format: asked,
     aspect_ratio,
     renderer,
     software: software ?? softwareVersion(),
     captions,
   });
-  const recordPath = join(rendered.dir, EXPORTS_DIRECTORY, `${format}.yaml`);
+  const recordPath = join(rendered.dir, EXPORTS_DIRECTORY, `${name}.yaml`);
 
-  writeFileSync(recordPath, stringify(fromValue(record)));
+  writeFileSync(recordPath, stringify(fromValue(written(record))));
 
   return {
     dir: rendered.dir,
-    format,
+    name,
+    format: asked,
+    aspect_ratio,
     path: rendered.path,
     relative: rendered.relative,
     record,
