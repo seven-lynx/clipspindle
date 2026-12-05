@@ -16,7 +16,14 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Say what the suite does not prove — the README said what the suite is
+- **pending** · 2026-12-05 · Name the last entry after the step it repeats — the entry for the
+  segment's last step was written in its own words rather than in the step's title, so the check
+  that pairs every commit with an entry saw one with none, and the segment gate stopped on the one
+  file whose only job is to describe work. This one names it after the step, stamps `6d5abdf`
+  beside it, and records this commit. `CHANGELOG.md`. Proved by `test/changelog.test.js`.
+
+
+- **6d5abdf** · 2026-12-05 · The suite says what it does not run — the README said what the suite is
   and never what a green run leaves unproven, so a reader deciding whether to trust one had to read
   the headers of twenty-odd test files to find out, and a reader does not. It is a list now, each
   gap paired with what would cover it: no program is called except by the fixture film, no model is
