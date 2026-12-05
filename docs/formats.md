@@ -303,6 +303,13 @@ colours would be a second opinion about one brand, and after one edit the two wo
 that has written no kit has none - not an empty directory, and not a fault - so `brand` says so and
 exits 0, and `DEFAULT_KIT` is the name a caller who names none gets.
 
+`preview` and `export` draw that frame rather than a brand of their own: a drawn scene stands on
+`colors.background`, a card's words are drawn in `colors.text` and in the type `fonts` names, and the
+`end_card` closes the film. A project that wrote no kit renders as this build always has - a black
+drawn scene, white type and no card - so a kit changes a value in one place and never the shape of the
+film. One block is drawn by no renderer yet: `logo`, because no section of this doc states the corner
+it sits in or the size it is drawn at.
+
 The blocks are `colors`, `logo`, `fonts` and `end_card`, in that order: `KIT_FIELDS` in
 `src/brand.js`, which is the order the writer prints them, with a block this build does not know
 following rather than dropped. A kit that states only some of them sets only those - nothing is filled
@@ -340,6 +347,16 @@ positive number of seconds is `duration-invalid`.
 Words that do not fit the safe area are `overlay-overflow`, reported with every word still there and
 no rectangle to draw in - a truncated card is a lie about what the video says, and a clipped one is the
 same lie drawn.
+
+The card is a segment of the film rather than a note its record keeps: a kit that states one ends the
+film on it, `held_seconds` long, joined the way the cut joins its own scenes. So the length the plan
+reports, the `-t` a render is closed at and the record's `duration_seconds` all count it, and `scenes`
+lists it as `end-card`. Its own `background` and `text_color` win where it states them; where it states
+neither, the kit's `colors` roles answer, and a film drawn without a kit ends on this build's own
+colours.
+
+A card that states no words adds no seconds to the film, and neither does one whose words do not fit:
+there is nothing to draw, so there is nothing to hold.
 
 ### The file
 
@@ -646,8 +663,8 @@ the same bytes.
 | `renderer` | The command that drew it, not its whole argv. |
 | `software` | The name and version of this tool, read from `package.json` rather than passed in. |
 | `path` | Where the film sits, project-relative. |
-| `duration_seconds` | What the film really is rather than what the cut's start times promised: a fade overlaps two scenes and makes the film that much shorter. |
-| `scenes` | One line per scene, in the film's order, each with the `id` it had and the `duration_seconds` it drew. |
+| `duration_seconds` | What the film really is rather than what the cut's start times promised: a fade overlaps two scenes and makes the film that much shorter, and a kit's end card makes it the `held_seconds` the card is up. |
+| `scenes` | One line per segment, in the film's order, each with the `id` it had and the `duration_seconds` it drew - the kit's end card included, as `end-card`. |
 
 A `captions` line joins the record only when a caption file was written, because an export with
 captions off and an export whose captions were empty are two different runs.
@@ -683,10 +700,12 @@ project may name another command, with its own leading arguments, for a build th
 
 The argv is built from the plan rather than from the flags: one input per scene - a colour for a drawn
 scene, a still looped for its length for an image - one input per audio track, a `-filter_complex`
-graph that fits every frame to the ratio and draws the fades and the overlays, `-map [v]`, and the
-output last. A film with no audio track is encoded `-an`; one with a track maps `[a]` at `aac` `192k`.
-The video is `libx264` in `yuv420p`, `+faststart`, closed at the length the plan reports with `-t`, so
-a music bed longer than the film cannot make a longer film. A delivery encodes `medium` at `crf 20`.
+graph that fits every frame to the ratio and draws the fades, the words on a card and the kit's end
+card, `-map [v]`, and the output last. A film with no audio track is encoded `-an`; one with a track
+maps `[a]` at `aac` `192k`.
+The video is `libx264` in `yuv420p`, `+faststart`, closed at the length the plan reports with `-t` - a
+length that counts the cut, the fades and the card - so a music bed longer than the film cannot make a
+longer film. A delivery encodes `medium` at `crf 20`.
 
 A render that fails removes the output it started, so the file a person opens is always a film that
 finished. An export from an earlier run is left where it is, because comparing the next attempt

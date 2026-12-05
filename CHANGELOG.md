@@ -463,7 +463,19 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-04 · End on the card — a kit that states an `end_card` closes on it:
+- **pending** · 2026-12-04 · Document what the film draws — `## Brands` now says what
+  `preview` and `export` do with a kit: a drawn scene stands on `colors.background`, a card's
+  words in `colors.text` and the type `fonts` names, and the `end_card` closes the film, with
+  what a project that wrote no kit is drawn in instead; and it states the one block no renderer
+  places yet, `logo`, because no section gives it a corner or a size. `### The end card` says
+  the card is the film's last segment, that the plan, the `-t` and the record all count its
+  `held_seconds`, which pair of colours wins, and that a card with no words or one that does
+  not fit adds no seconds. `## Preview and render` names the cards and the end card among what
+  the graph draws and says `-t` counts the card, and `## Exports` rows for `duration_seconds`
+  and `scenes` say it too. `README.md`'s page paragraph says the film it writes is drawn with
+  the kit. Proved by `test/formats.test.js` and `test/package.test.js`.
+
+- **bf80d74** · 2026-12-04 · End on the card — a kit that states an `end_card` closes on it:
   `planRender` pushes one more segment after the last scene, `held_seconds` long and drawn through
   the `drawtext` a card already uses, before anything reads the length, so `duration_seconds`, the
   `-t` `renderArgv` closes the output at and the delivery record's `duration_seconds` all count it
