@@ -42,6 +42,8 @@ record a job leaves, and the YAML subset the reader accepts.
 - Nothing else, and nothing leaves the machine: the page binds `127.0.0.1` and the tool opens no
   connection of its own.
 
+`SECURITY.md` says where to send a hole privately, and what counts as one.
+
 ## Get it
 
 ```powershell

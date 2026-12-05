@@ -16,7 +16,19 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Run the suite on every push — `npm test` is the one check between a
+- **pending** · 2026-12-05 · Say how to report a hole — the tool runs a project's media through
+  `ffmpeg` and serves a page over the same functions the command line calls, and a person who
+  finds a way past that had nowhere to send it but a public issue, where a usable report is a
+  usable exploit. `SECURITY.md` names the private advisory flow as the channel, lists what counts
+  as a hole - a path out of the project, a command the project did not name, a page that serves
+  something outside `gui/`, a secret read from another program's file - and what does not, so a
+  reporter is not guessing about a loopback page or a model doing something the tool never asked
+  for. It says what an answer looks like and by when. `README.md` points at it in the requirements,
+  before the install step, because a policy nobody links is one nobody reads. `SECURITY.md`,
+  `README.md`, `test/package.test.js`. Proved by `test/package.test.js`.
+
+
+- **2c97e61** · 2026-12-05 · Run the suite on every push — `npm test` is the one check between a
   change and `main`, and it ran when somebody remembered to run it: the README already promised
   that a clone had everything the gate needed, and nothing acted on the promise. The workflow is
   that act - on a push and on a pull request, on `ubuntu-latest` and on `windows-latest`, on the

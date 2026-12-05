@@ -194,3 +194,41 @@ test('a clone runs the gate: the workflow runs the suite on every push', () => {
   assert.doesNotMatch(text, /continue-on-error/, 'a failing step fails the job');
 });
 
+// A tool that decodes media and serves a page needs a door that is not the issue tracker, because
+// an issue is public the moment it is written. The policy is a published file, so it is held the
+// way the README is - to the thing it claims - and to one more: a policy nobody links is a policy a
+// reporter never finds, so the front page has to point at it before a reader installs anything.
+
+/** The private channel, as the link a reporter follows rather than as a sentence about one. */
+const ADVISORY = /github\.com\/seven-lynx\/clipspindle\/security\/advisories\/new/;
+
+test('a hole is reported privately, and the front page says where', () => {
+  assert.ok(exists('SECURITY.md'), 'SECURITY.md is where a hole is reported');
+
+  const policy = read('SECURITY.md');
+  assert.match(policy, ADVISORY, 'the private advisory flow is named as a link that can be followed');
+  assert.match(policy, /^## What is a hole$/m, 'what counts as one is stated');
+  assert.match(policy, /^## What is not$/m, 'and so is what does not, so a reporter is not guessing');
+  assert.match(
+    policy,
+    /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|\d+) days\b/i,
+    'and a reporter is told when to expect an answer',
+  );
+
+  // The policy is only reachable if the page a reader opens first says so, and it has to be before
+  // the install instructions: a person who has already installed has nothing left to read it for.
+  const readme = read('README.md');
+  const at = readme.indexOf('SECURITY.md');
+  assert.ok(at !== -1, 'the front page points at the policy');
+  assert.ok(
+    at < readme.indexOf('## Get it'),
+    'in the part of the front page a reader reaches before installing',
+  );
+
+  // Published prose, like the rest of the front page: it names no tree that only a clone has.
+  assert.doesNotMatch(
+    policy,
+    /clipspindle-local|rundown|clinerules|github\/skills/i,
+    'the policy cites no path that is not published',
+  );
+});
