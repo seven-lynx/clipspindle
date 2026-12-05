@@ -24,6 +24,7 @@ import { LOCAL_TYPES } from '../src/backends/local.js';
 import { MOCK_TYPES, createMockBackend } from '../src/backends/mock.js';
 import { backendFor } from '../src/backends/select.js';
 import {
+  BudgetError,
   GENERATED_TYPES,
   GenerationError,
   WORK_STATES,
@@ -388,6 +389,88 @@ test('a backend that cannot state a cost stops the run before a scene is queued'
   assert.deepEqual(calls, ['inspect', 'estimate'], 'the refusal came before the first scene moved');
   assert.equal(storyboardText(dir), before, 'no scene was queued, so there was nothing to put back');
   assert.equal(existsSync(join(dir, 'assets', 'generated', 'scene-01.mp4')), false, 'and nothing was written');
+});
+
+/** The seconds the two scenes a run fills would spend, which is the total a budget is held against. */
+function spentBy(dir) {
+  const [one, two] = readProject(dir).storyboard.scenes;
+  return one.duration_seconds + two.duration_seconds;
+}
+
+test('a queue over the budget it was given is refused before the first scene moves', async (t) => {
+  const dir = planned(t);
+  const before = storyboardText(dir);
+  const spent = spentBy(dir);
+  const { backend, calls } = staged({ estimate: (task) => ({ duration_seconds: task.scene.duration_seconds }) });
+
+  await assert.rejects(
+    () => generateProject({ dir, backend, max_seconds: spent - 1 }),
+    (error) => {
+      assert.ok(error instanceof BudgetError, 'a refusal carrying the two numbers, not a crash');
+      assert.equal(
+        error.message,
+        `generate: ${spent}s to fill, over the budget of ${spent - 1}s`,
+        'the fact and both numbers, in the engine\'s own words - the flag is the caller\'s',
+      );
+      assert.equal(error.duration_seconds, spent, 'the total the fold found travels on the error');
+      assert.equal(error.max_seconds, spent - 1, 'and so does the budget it was held against');
+      return true;
+    },
+  );
+
+  assert.deepEqual(calls, ['inspect', 'estimate', 'estimate'], 'both scenes priced, nothing loaded and nothing run');
+  assert.equal(storyboardText(dir), before, 'no scene was queued');
+  assert.equal(existsSync(join(dir, 'assets', 'generated', 'scene-01.mp4')), false, 'and nothing was written');
+});
+
+test('a queue at its budget proceeds, and the report names the budget it was held to', async (t) => {
+  const dir = planned(t);
+  const spent = spentBy(dir);
+  const { backend } = staged({ estimate: (task) => ({ duration_seconds: task.scene.duration_seconds }) });
+
+  const report = await generateProject({ dir, backend, max_seconds: spent });
+
+  assert.deepEqual(report.scenes.map((each) => each.status), ['ready', 'ready'], 'the last second is still a budget');
+  assert.equal(report.cost.duration_seconds, spent, 'and the total it was held against is the fold\'s');
+  assert.deepEqual(
+    report.budget,
+    { max_seconds: spent, applied: true, reason: null },
+    'the report says the budget applied, rather than leaving a caller to infer it',
+  );
+});
+
+test('a queue nobody can price is not refused, and the report says why no budget applied', async (t) => {
+  const dir = planned(t);
+  // A backend that answers nothing: neither a duration nor a memory, which is this engine's `null`.
+  const { backend } = staged({ estimate: () => ({}) });
+
+  const report = await generateProject({ dir, backend, max_seconds: 0 });
+
+  assert.deepEqual(
+    report.scenes.map((each) => each.status),
+    ['ready', 'ready'],
+    'a budget of nothing admits a queue nobody priced - a null read as a zero would refuse every run',
+  );
+  assert.deepEqual(
+    report.budget,
+    { max_seconds: 0, applied: false, reason: 'no scene stated a cost' },
+    'and the report says the budget was not applied, and why',
+  );
+  assert.equal(report.cost.duration_seconds, null, 'the absence stays an absence');
+});
+
+test('a run with no budget says so, and a budget that is not whole seconds is a bug here', async (t) => {
+  const dir = planned(t);
+  const unbudgeted = await generateProject({ dir, backend: staged().backend, ids: ['scene-01'] });
+
+  assert.equal(unbudgeted.budget, null, 'no flag, no budget: the report does not invent one');
+
+  updateScene(dir, 'scene-02', { 'visual.status': 'stale' });
+  await assert.rejects(
+    () => generateProject({ dir, backend: staged().backend, max_seconds: 2.5 }),
+    TypeError,
+    'a fraction is a caller\'s bug, the way a scenes list that is not a list is',
+  );
 });
 
 test('a run limited to one scene leaves every other scene where the author put it', async (t) => {

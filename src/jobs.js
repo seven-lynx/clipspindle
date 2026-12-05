@@ -68,7 +68,7 @@ import { join, resolve } from 'node:path';
 
 import { BackendError, CancelledError, assertBackend } from './backends/index.js';
 import { SCHEMA_VERSION } from './formats.js';
-import { generateProject, selectScenes } from './generate.js';
+import { generateProject, priceRun, selectScenes } from './generate.js';
 import { cancelSignal } from './jobs/cancel.js';
 import { openLog } from './logs.js';
 import { acquireSlot, profileFor, readSlot, retrying } from './profiles.js';
@@ -279,7 +279,11 @@ export function nextSteps(record, dir) {
  * Split out of `openJob` because `runJob` has to take the machine (`jobs/gpu.lock`) before it commits
  * a record: a job refused for a busy machine should leave nothing behind, and a refusal that wrote a
  * `running` record would read as an interrupted run to the next resume. Returns `{ dir, job, path,
- * relative, record, project }` with `path` `null`, because nothing has been written yet.
+ * relative, record, project, storyboard }` with `path` `null`, because nothing has been written yet.
+ *
+ * `storyboard` is the file the steps were planned against, carried out rather than re-read: `runJob`
+ * prices the queue before it writes anything, and a second read of the same file would be a second
+ * answer to what the run is about.
  */
 function planJob({ dir, job }) {
   assertJobName(job);
@@ -305,15 +309,17 @@ function planJob({ dir, job }) {
     relative: jobFile(job),
     record: { job, state: 'running', steps },
     project: loaded.project,
+    storyboard: loaded.storyboard,
   };
 }
 
 /**
  * Open the job `job` in `dir`: create its record, or reopen the one a run left behind.
  *
- * Returns `{ dir, job, path, relative, record, project }`, with `path` `null` when the job holds no
- * step and nothing was written, and `project` the settings its steps were planned against. Refuses a
- * project with no storyboard, and throws `TypeError` for a job name that is not a file name.
+ * Returns `{ dir, job, path, relative, record, project, storyboard }`, with `path` `null` when the job
+ * holds no step and nothing was written, `project` the settings its steps were planned against and
+ * `storyboard` the file they were read from. Refuses a project with no storyboard, and throws
+ * `TypeError` for a job name that is not a file name.
  */
 export function openJob({ dir, job = DEFAULT_JOB } = {}) {
   const opened = planJob({ dir, job });
@@ -493,8 +499,14 @@ function closingDetail(record, report) {
  * able to be called off. Throws what `generateProject` throws for a project it cannot run, and what
  * `planJob` throws for a project it cannot open; a step already written stays written, which is the
  * point of the record.
+ *
+ * `max_seconds` is the budget the run was given, or `null` for none, and a queue over it is refused
+ * with `BudgetError` **before** the lock, the log and the record - the one refusal in this module that
+ * leaves a project byte for byte as it was, because the invocation rather than the project is what
+ * has to change. It is priced by `priceRun`, the function `generateProject` prices with, over the same
+ * scenes, so the two cannot disagree about a queue one of them thought was affordable.
  */
-export async function runJob({ dir, backend, job = DEFAULT_JOB, onCost = null } = {}) {
+export async function runJob({ dir, backend, job = DEFAULT_JOB, onCost = null, max_seconds = null } = {}) {
   const made = assertBackend(backend);
   const planned = planJob({ dir, job });
   const { record } = planned;
@@ -521,6 +533,17 @@ export async function runJob({ dir, backend, job = DEFAULT_JOB, onCost = null } 
   const profile = profileFor(planned.project);
   const owed = nextSteps(record, planned.dir);
   const resumed = record.steps.some((step) => step.state === 'done');
+
+  // A budget the queue does not fit is a run that must not begin. Everything below this line
+  // outlives the decision - the lock is taken, the record is written, the log's `opened` line is
+  // appended - so a refused run would leave a project that looks like one that started and stopped.
+  // `estimate` loads nothing, so pricing here costs a question and no more, and it is the same
+  // function `generateProject` prices with, over the same scenes.
+  if (max_seconds !== null) {
+    const { work } = selectScenes({ storyboard: planned.storyboard, ids: owed.map((step) => step.id) });
+    await priceRun({ backend: made, project: planned.project, scenes: work, max_seconds });
+  }
+
   const slot =
     owed.length === 0 ? null : acquireSlot({ dir: planned.dir, job, profile, stale: staleSlot(planned.dir, job) });
   const signal = cancelSignal({ dir: planned.dir, job });
@@ -558,6 +581,7 @@ export async function runJob({ dir, backend, job = DEFAULT_JOB, onCost = null } 
       backend: recording(retrying(made, { profile, log }), opened),
       ids: owed.map((step) => step.id),
       onCost,
+      max_seconds,
     });
 
     record.state = report.cancelled ? 'cancelled' : closed(record);

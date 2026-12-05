@@ -17,6 +17,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -38,6 +39,7 @@ import { readProject } from '../src/project.js';
 import { status } from '../src/status.js';
 import { timelineOf } from '../src/timeline.js';
 import { VARIANTS_FILE, planVariant, readVariants, recordVariant } from '../src/variants.js';
+import { parse, stringify, toValue } from '../src/yaml.js';
 
 const BIN = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
 
@@ -115,7 +117,7 @@ function mockBackend(dir) {
  * `scene-01` and `scene-02` are `generated_video` and `scene-03` is the closing `title_card`, which
  * is the scene no run may hold a step for.
  */
-function planned(t) {
+function built(t) {
   const root = workspace(t);
 
   const init = clipspindle(['init', 'spring-launch', '--template', 'product-ad'], root);
@@ -128,7 +130,65 @@ function planned(t) {
   const plan = clipspindle(['plan', '--overwrite'], dir);
   assert.equal(plan.status, 0, plan.stderr);
 
-  return mockBackend(dir);
+  return dir;
+}
+
+/** The same project, asking for the mock backend: the fixture every verb below runs against. */
+function planned(t) {
+  return mockBackend(built(t));
+}
+
+/**
+ * The program a `local` run spawns: the contract the backend documents, as little of it as a test
+ * needs - a progress tick, then the file the task named.
+ */
+const FILLS = `import { readFileSync, writeFileSync } from 'node:fs';
+
+const task = JSON.parse(readFileSync(process.argv[2], "utf8"));
+
+for (const fraction of [0, 0.5, 1]) console.log(JSON.stringify({ fraction }));
+
+writeFileSync(task.output, Buffer.from("the frames of " + task.scene));
+`;
+
+/**
+ * The same project asking for the `local` backend, with the pair a run needs really on disk.
+ *
+ * The backend a cost can be held against is this one: `estimate` states a scene's own duration
+ * without loading anything, and the mock states nothing at all. The program is this machine's own
+ * Node over a stub, so the fixture runs on every platform with no shell and no shebang.
+ */
+function local(t) {
+  const dir = built(t);
+
+  mkdirSync(join(dir, 'models'), { recursive: true });
+  mkdirSync(join(dir, 'scripts'), { recursive: true });
+  writeFileSync(join(dir, 'models/local.ckpt'), 'weights');
+  writeFileSync(join(dir, 'scripts/stub.mjs'), FILLS);
+
+  const file = join(dir, 'project.yaml');
+  const stated = toValue(parse(readFileSync(file, 'utf8')));
+  writeFileSync(
+    file,
+    stringify({
+      ...stated,
+      generation: {
+        ...stated.generation,
+        local: {
+          model: { name: 'wan-2.1-1.3b', file: 'models/local.ckpt' },
+          runtime: { command: process.execPath, args: ['scripts/stub.mjs'] },
+        },
+      },
+    }),
+  );
+
+  return dir;
+}
+
+/** The seconds the two scenes a model makes would spend, which is the total a run is priced at. */
+function total(dir) {
+  const [one, two] = readProject(dir).storyboard.scenes;
+  return one.duration_seconds + two.duration_seconds;
 }
 
 /** The fixture after `generate`: both generated scenes filled by the mock backend. */
@@ -226,6 +286,100 @@ test('a script drives a whole project, and every read is the report the engine m
 
   const timeline = clipspindle(['timeline', '--json'], dir);
   assert.deepEqual(JSON.parse(timeline.stdout), timelineOf({ dir }), 'timeline is the cut the page draws');
+});
+
+test('generate --max-seconds refuses a queue it cannot afford, and leaves the project alone', (t) => {
+  const dir = local(t);
+  const before = snapshot(dir);
+  const spent = total(dir);
+  const budget = Math.floor(spent) - 1;
+
+  const run = clipspindle(['generate', '--max-seconds', String(budget)], dir);
+
+  assert.equal(run.status, 2, 'the invocation is what has to change, so the code is the one a flag gets');
+  assert.match(run.stderr, new RegExp(`generate: ${spent}s to fill`), 'the total the fold found is in the sentence');
+  assert.match(run.stderr, new RegExp(`over the budget of ${budget}s`), 'and the budget it was held against');
+  assert.match(
+    run.stderr,
+    new RegExp(`raise --max-seconds to ${Math.ceil(spent)} or more`),
+    'and the flag that raises it, with the number that would admit the queue',
+  );
+
+  assert.deepEqual(snapshot(dir), before, 'no job record, no log, no asset: the tree is as the run found it');
+  assert.equal(existsSync(join(dir, 'jobs')), false, 'nothing was opened, so nothing was recorded');
+  assert.equal(existsSync(join(dir, 'assets', 'generated', 'scene-01.mp4')), false, 'and no scene was filled');
+});
+
+test('generate --json carries a budget refusal as a finding rather than as prose', (t) => {
+  const dir = local(t);
+  const spent = total(dir);
+
+  const run = clipspindle(['generate', '--json', '--max-seconds', '1'], dir);
+
+  assert.equal(run.status, 2, 'the verdict is the same in both spellings');
+  assert.equal(run.stderr, '', 'the data is the whole of what the verb said');
+
+  const refusal = JSON.parse(run.stdout);
+  assert.equal(refusal.ok, false);
+  assert.deepEqual(refusal.findings.map((finding) => finding.code), ['generate-budget-exceeded']);
+  assert.deepEqual(
+    [refusal.findings[0].duration_seconds, refusal.findings[0].max_seconds],
+    [spent, 1],
+    'both numbers travel as data, so a script needs no parser for the sentence',
+  );
+  assert.match(refusal.findings[0].message, /--max-seconds/);
+  assert.doesNotMatch(run.stdout, /^Usage:/m, 'the finding stands where the usage dump would be, which is not data');
+});
+
+test('a run at or under its budget proceeds, and the cost line says it was within it', (t) => {
+  const dir = local(t);
+  const spent = total(dir);
+
+  const run = clipspindle(['generate', '--max-seconds', String(spent)], dir);
+
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(
+    run.stdout,
+    new RegExp(
+      `^generate: 2 scenes to fill  ${spent}s estimated  no memory stated  within --max-seconds ${spent}$`,
+      'm',
+    ),
+    'the last second of a budget is still a budget, and the line says which one',
+  );
+  assert.match(run.stdout, /^generate: complete - 2 of 2 steps made$/m, 'and the run filled both scenes');
+  assert.equal(existsSync(join(dir, 'assets', 'generated', 'scene-01.mp4')), true, 'the asset is where the scene says');
+});
+
+test('a queue nobody can price runs under a budget, and the report says none was applied', (t) => {
+  const dir = planned(t);
+
+  const run = clipspindle(['generate', '--max-seconds', '1'], dir);
+
+  assert.equal(run.status, 0, 'a budget held against nothing refuses nothing');
+  assert.match(
+    run.stdout,
+    /^generate: 2 scenes to fill  no duration stated  no memory stated  no budget applied - no scene stated a cost$/m,
+    'the line says the budget was not applied, and why, rather than reading a null as a zero',
+  );
+  assert.match(run.stdout, /^generate: complete - 2 of 2 steps made$/m, 'and the run went on to fill both');
+
+  // The same fact as data: `report.budget` says so with a key rather than an absence, so a script
+  // does not have to read a missing field as a refused run.
+  const data = JSON.parse(clipspindle(['generate', '--json', '--max-seconds', '1'], planned(t)).stdout);
+  assert.deepEqual(data.report.budget, { max_seconds: 1, applied: false, reason: 'no scene stated a cost' });
+  assert.equal(data.report.cost.duration_seconds, null, 'and the cost it could not fold is still an absence');
+});
+
+test('--max-seconds is whole seconds, and anything else is the command line that is wrong', (t) => {
+  const dir = planned(t);
+
+  const fraction = clipspindle(['generate', '--max-seconds', '2.5'], dir);
+  assert.equal(fraction.status, 2);
+  assert.match(fraction.stderr, /--max-seconds is a whole number of seconds, not "2\.5"/);
+
+  const word = clipspindle(['generate', '--max-seconds', 'soon'], dir);
+  assert.equal(word.status, 2);
+  assert.match(word.stderr, /--max-seconds is a whole number of seconds, not "soon"/);
 });
 
 test('assemble is the cut the engine builds, reported as data', (t) => {

@@ -471,7 +471,25 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Ask before the queue — what a run costs was only ever visible after the
+- **pending** · 2026-12-05 · Refuse a run over its budget — the total a run was priced at was printed
+  and never acted on, so a queue nobody could afford still started. `generate --max-seconds <n>`
+  states the budget as a whole number of seconds, and a fold over it stops the run with
+  `BudgetError` before the first step. `src/generate.js` keeps the comparison in `priceRun`, which
+  both `generateProject` and `runJob` price with, so the engine and the flag cannot answer one queue
+  two ways; `runJob` asks it before the lock, the record and the log's `opened` line, which is what
+  keeps a refused run from looking like one that started and stopped. The refusal is exit `2` and
+  one sentence naming the total, the budget and the flag that raises it - `clipspindle: generate:
+  26s to fill, over the budget of 5s - raise --max-seconds to 26 or more, or fill fewer scenes` -
+  and `--json` carries the same fact as a `generate-budget-exceeded` finding, so a script reads two
+  numbers rather than prose. A queue that states no cost is never refused, because a budget held
+  against a `null` is not a budget met: `report.budget` and the cost line both say so (`no budget
+  applied - no scene stated a cost`), where reading the absence as a zero would stop every run on a
+  backend that declares nothing. `parseFlags` learns to read a hyphen in a flag name - matched in the
+  spelling a person types, read under its camel-case name - which no earlier flag needed. Proved by
+  `test/generate.test.js` for the engine and `test/cli.test.js` for the exit code, the sentence and
+  the untouched tree.
+
+- **f0d4ce9** · 2026-12-05 · Ask before the queue — what a run costs was only ever visible after the
   fact: `estimate` had no caller anywhere in `src/`, so the first time a person learned what
   `generate` would take was when the assets were already on disk. `src/generate.js` now folds it
   before anything is queued (`costOf`): one `estimate` per scene, seconds summed because they are

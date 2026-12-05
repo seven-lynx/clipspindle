@@ -46,7 +46,7 @@ import {
   exportProject,
   previewProject,
 } from '../src/export.js';
-import { GenerationError } from '../src/generate.js';
+import { BudgetError, GenerationError } from '../src/generate.js';
 import { InitError, initProject } from '../src/init.js';
 import { DEFAULT_JOB, JOB_ID, JobError, readJob, runJob } from '../src/jobs.js';
 import { requestCancel } from '../src/jobs/cancel.js';
@@ -93,6 +93,8 @@ Options:
   --template <name>   init: start from a template rather than a blank project. Templates: ${Object.keys(TEMPLATES).join(', ')}
   --overwrite         plan: replace a storyboard that is already there.
   --job <name>        generate, job, cancel: the run to fill, read or stop. Default: ${DEFAULT_JOB}.
+  --max-seconds <n>   generate: refuse a run whose scenes would spend more than this many seconds.
+                      Absent: no budget.
   --scenes <list>     timeline: write the cut - the ids in the order the film plays them, each with
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
   --name <name>       variant, brand: apply the named alternate, or the named kit to the frame, in
@@ -116,6 +118,10 @@ Exit codes: 0 done, 1 refused, 2 usage.`;
  * is on or off and takes none, and a flag the verb does not take is a usage error rather than a value
  * passed on - a typo that silently becomes the default is the expensive kind. The refusal names the
  * verb, because a caller that mistyped a flag needs to be told which command it does not belong to.
+ *
+ * A flag is matched in the spelling a person types - `max-seconds`, hyphen and all - because that is
+ * the spelling a refusal has to print back, and it is read under its camel-case name, because that is
+ * how a verb's own code reaches it: `flags.maxSeconds`.
  */
 function parseFlags(argv, takes, verb, booleans = []) {
   const flags = {};
@@ -133,19 +139,20 @@ function parseFlags(argv, takes, verb, booleans = []) {
       continue;
     }
 
-    const [rawKey, inline] = arg.slice(2).split('=');
-    const key = rawKey.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-    if (!allowed.includes(key)) {
+    const [raw, inline] = arg.slice(2).split('=');
+    if (!allowed.includes(raw)) {
       throw new UsageError(
         allowed.length === 0
-          ? `${verb} takes no options; --${rawKey} is not one`
-          : `no --${rawKey} here; ${verb} takes ${allowed.map((name) => `--${name}`).join(', ')}`,
+          ? `${verb} takes no options; --${raw} is not one`
+          : `no --${raw} here; ${verb} takes ${allowed.map((name) => `--${name}`).join(', ')}`,
       );
     }
 
-    if (booleans.includes(key)) {
+    const key = raw.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+
+    if (booleans.includes(raw)) {
       if (inline !== undefined) {
-        throw new UsageError(`--${rawKey} takes no value; ${verb} reads it as a flag that is on or off`);
+        throw new UsageError(`--${raw} takes no value; ${verb} reads it as a flag that is on or off`);
       }
       flags[key] = true;
       continue;
@@ -157,7 +164,7 @@ function parseFlags(argv, takes, verb, booleans = []) {
     }
 
     const value = argv[index + 1];
-    if (value === undefined || value.startsWith('--')) throw new UsageError(`--${rawKey} needs a value`);
+    if (value === undefined || value.startsWith('--')) throw new UsageError(`--${raw} needs a value`);
     flags[key] = value;
     index += 1;
   }
@@ -189,13 +196,42 @@ function line(...parts) {
  * A number the backend did not state is said in words rather than printed as `0`: the fold keeps the
  * absence (`src/generate.js`), and a person reading "no duration stated" knows to ask for one, where
  * "0s" would answer a question nobody asked.
+ *
+ * `max_seconds` is the budget the invocation stated, and the last clause says what became of it. A
+ * budget with no total to hold it against is said rather than dropped: a run that printed nothing
+ * about the budget would look like one that was held to it and met it.
  */
-function costLine(cost) {
+function costLine(cost, max_seconds = null) {
   const count = cost.scenes.length === 1 ? 'scene' : 'scenes';
   return line(
     `generate: ${cost.scenes.length} ${count} to fill`,
     cost.duration_seconds === null ? 'no duration stated' : `${seconds(cost.duration_seconds)} estimated`,
     cost.memory_mb === null ? 'no memory stated' : `${cost.memory_mb} MB peak`,
+    budgetClause(cost, max_seconds),
+  );
+}
+
+/** What the budget did, as the last clause of that line, or `null` when the run was given none. */
+function budgetClause(cost, max_seconds) {
+  if (max_seconds === null) return null;
+
+  return cost.duration_seconds === null
+    ? 'no budget applied - no scene stated a cost'
+    : `within --max-seconds ${max_seconds}`;
+}
+
+/**
+ * The refusal a budget under the queue gets, in the words the flag is spelled in.
+ *
+ * `src/generate.js` states the fact and the two numbers; this adds the flag, which is the command
+ * line's vocabulary rather than the engine's, and the one adjustment that is a number rather than
+ * an instruction. The total rounded up is the smallest budget that would admit the queue, so a
+ * person who follows the sentence is not refused a second time by a fraction.
+ */
+function budgetRefusal(error) {
+  return (
+    `${error.message} - raise --max-seconds to ${Math.ceil(error.duration_seconds)} or more, ` +
+    'or fill fewer scenes'
   );
 }
 
@@ -213,6 +249,25 @@ function jobName(flags) {
     throw new UsageError(`--job names the record's file - a bare word such as "generate", not ${show(job)}`);
   }
   return job;
+}
+
+/**
+ * `--max-seconds` as the budget a run is given: whole seconds, or `null` when the flag is absent.
+ *
+ * Whole seconds because a budget is a decision rather than a measurement, while the total it is held
+ * against is a sum of estimates with fractions in it: a budget of 12.5 would refuse a queue of 12.6
+ * and admit one of 12.4, which are two runs nobody could tell apart from the number they typed. A
+ * budget of `0` is stated rather than read as absent - a person who wants nothing generated on a
+ * machine that is busy means exactly that, and the refusal names the scenes it did not fill.
+ */
+function maxSeconds(flags) {
+  const stated = flags.maxSeconds;
+  if (stated === undefined) return null;
+  if (!/^\d+$/.test(stated)) {
+    throw new UsageError(`--max-seconds is a whole number of seconds, not ${show(stated)}`);
+  }
+
+  return Number(stated);
 }
 
 /**
@@ -590,7 +645,7 @@ const COMMANDS = {
   generate: {
     summary: 'Fill the scenes a job still owes, recording what produced each asset.',
     async run(argv) {
-      const { flags, positionals } = parseFlags(argv, ['job'], 'generate', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['job', 'max-seconds'], 'generate', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -600,21 +655,48 @@ const COMMANDS = {
       }
 
       const job = jobName(flags);
+      const budget = maxSeconds(flags);
       const loaded = readProject(positionals[0] ?? process.cwd());
 
       // The backend a project asks for is one of its settings, and this is the read `runJob` makes
       // anyway: the selector turns the word `project.yaml` states into the object a run needs, so
       // this verb and the interface's `POST /api/job` hand `runJob` the same backend.
       const backend = backendFor(loaded.project, { dir: loaded.dir });
-      const run = await runJob({
-        dir: loaded.dir,
-        backend,
-        job,
-        // Printed as the fold lands rather than above the summary below: the point of a cost is
-        // knowing it while the run can still be called off. `--json` prints the same numbers from the
-        // report instead, so a caller reading data does not have to parse a line of prose.
-        onCost: flags.json ? null : (cost) => process.stdout.write(`${costLine(cost)}\n`),
-      });
+
+      let run;
+      try {
+        run = await runJob({
+          dir: loaded.dir,
+          backend,
+          job,
+          max_seconds: budget,
+          // Printed as the fold lands rather than above the summary below: the point of a cost is
+          // knowing it while the run can still be called off. `--json` prints the same numbers from the
+          // report instead, so a caller reading data does not have to parse a line of prose.
+          onCost: flags.json ? null : (cost) => process.stdout.write(`${costLine(cost, budget)}\n`),
+        });
+      } catch (error) {
+        // A queue the budget cannot cover is the invocation's mistake rather than the project's, so
+        // it is the code a flag gets and the sentence names the flag to raise. Nothing ran: the
+        // refusal comes before the lock, the record and the first scene. `--json` carries it as a
+        // finding instead of a sentence, so a script reads a code and the two numbers - and gets no
+        // usage dump after it, which is not data.
+        if (!(error instanceof BudgetError)) throw error;
+
+        const finding = {
+          code: 'generate-budget-exceeded',
+          duration_seconds: error.duration_seconds,
+          max_seconds: error.max_seconds,
+          message: budgetRefusal(error),
+        };
+
+        if (flags.json) {
+          process.stdout.write(`${JSON.stringify({ ok: false, findings: [finding] }, null, 2)}\n`);
+          return 2;
+        }
+
+        throw new UsageError(finding.message);
+      }
 
       if (flags.json) {
         process.stdout.write(`${JSON.stringify(run, null, 2)}\n`);
