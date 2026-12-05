@@ -16,7 +16,7 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched a
+- **a4fc710** · 2026-12-05 · Restamp the entries the rebase moved — shipping the branch fetched a
   `main` that had moved, and the rebase that followed replayed thirteen commits onto it, so five
   entries named hashes that no longer exist. This one restamps them: the four steps of segment 13
   (`06b5e55`, `fa8dc81`, `fa0bf73`, `43ebbd9`) and `1c39126` for the docs step, and it records
@@ -470,6 +470,24 @@ promotes the heading below to a version and a date.
   fresh record. Proved by `test/reliability.test.js`. Engine only: no command calls it yet.
 
 ### 3. Assembly and export
+
+- **pending** · 2026-12-05 · Measure a caption in its font — `overlayFrame` reads the file a kit
+  names and sums the advance widths of the letters and the space, so the budget a caption is wrapped
+  to is the type it is drawn in rather than one constant standing in for every glyph. A face whose
+  average is narrower gets more characters a line, and one that cannot draw the sample measures
+  nothing rather than a smaller number that looks measured. The frame reports the `advance` it used
+  and whether it `measured` one, and a project whose kit names no file - or names one that is not
+  there, or is not a font - keeps the estimate and says so. `fontkit` is the tree's first runtime
+  dependency, admitted because ffmpeg draws type but reports no advance widths and a probe render
+  would spend a second of encoding on a number a parser returns in a millisecond. `src/render.js`
+  reads the kit before the overlays so the file whose budget wraps a caption is the file `drawtext`
+  is handed, and `src/brand.js` measures its own frame the same way, so a card and the caption
+  beside it cannot disagree. `README.md` states the dependency instead of claiming the tree has
+  none, and `test/package.test.js` holds the front page and `package.json` to each other. Proved by
+  `test/overlays.test.js`, which asserts the measured budget and the fitting lines against a face on
+  the machine and the estimate on every machine, and `test/render.test.js`, which asserts that a
+  film's cues are wrapped to the face its kit names.
+
 
 - **1c39126** · 2026-12-04 · Document what the film draws — `## Brands` now says what
   `preview` and `export` do with a kit: a drawn scene stands on `colors.background`, a card's

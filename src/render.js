@@ -57,8 +57,8 @@ import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 
 import { DRAWN_TYPES } from './assemble.js';
-import { DEFAULT_KIT, BrandError, applyBrand, listBrandKits } from './brand.js';
-import { OverlayError, overlayFrame, planOverlays } from './overlays.js';
+import { DEFAULT_KIT, BrandError, applyBrand, listBrandKits, readBrandKit } from './brand.js';
+import { OverlayError, fontFile, overlayFrame, planOverlays } from './overlays.js';
 import {
   PROJECT_FILE,
   ROUGH_CUT_FILE,
@@ -531,38 +531,45 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     };
   }
 
-  // The overlays are read, not recomputed: `src/overlays.js` owns where a caption sits and whether it
-  // fits, and a plan that placed text a second way would be the second opinion its header refuses.
-  let overlays;
-  try {
-    overlays = planOverlays({ dir: loaded.dir });
-  } catch (error) {
-    if (error instanceof OverlayError) throw new RenderError(error.message, error);
-    throw error;
-  }
-  for (const finding of overlays.findings) addFinding(finding);
-
-  // The kit is read for the reason the overlays are: `src/brand.js` decides what a kit states and where
-  // its card sits, and a plan that placed a colour or a card a second way would be the opinion its header
-  // refuses. The read is guarded by `listBrandKits`, because a project that wrote no kit has none rather
-  // than a fault while `applyBrand` refuses a name no file carries - `DEFAULT_KIT` is the name
-  // `docs/formats.md` gives a caller who names none. The frame handed over is the one this film is drawn
-  // in rather than the project's resolution, so a preview places the card that fits the preview.
+  // The kit is read first, because the type it names is what a caption is measured in: `fontFile` is
+  // the one rule for "the first font that names a file", and that file is what `drawtext` is handed
+  // below, so the budget a caption is wrapped to and the size it is drawn at come from one file. The
+  // read is guarded by `listBrandKits`, because a project that wrote no kit has none rather than a
+  // fault while `applyBrand` refuses a name no file carries - `DEFAULT_KIT` is the name
+  // `docs/formats.md` gives a caller who names none. The frame handed over is the one this film is
+  // drawn in rather than the project's resolution, so a preview places the card that fits the preview.
   let brand = null;
+  let typeFile = null;
   if (listBrandKits({ dir: loaded.dir }).length > 0) {
     try {
+      typeFile = fontFile(readBrandKit({ dir: loaded.dir, name: DEFAULT_KIT }).kit?.fonts, loaded.dir);
       brand = applyBrand({
         dir: loaded.dir,
         name: DEFAULT_KIT,
-        frame: overlayFrame({ output: { resolution: frame.resolution } }),
+        frame: overlayFrame({ output: { resolution: frame.resolution } }, { font: typeFile }),
       });
     } catch (error) {
       if (error instanceof BrandError) throw new RenderError(error.message, error);
       throw error;
     }
-
-    for (const finding of brand.findings) addFinding(finding);
   }
+
+  // The overlays are read, not recomputed: `src/overlays.js` owns where a caption sits and whether it
+  // fits, and a plan that placed text a second way would be the second opinion its header refuses.
+  // They are wrapped to the budget the kit's own type allows, and a project that wrote no kit gets the
+  // estimate that module documents rather than a film whose captions were measured by nobody.
+  let overlays;
+  try {
+    overlays = planOverlays({ dir: loaded.dir, font: typeFile });
+  } catch (error) {
+    if (error instanceof OverlayError) throw new RenderError(error.message, error);
+    throw error;
+  }
+
+  // Overlay findings before the kit's, the order this report has always made them in, even though the
+  // kit is read first: one project's faults are one list rather than two runs' worth.
+  for (const finding of overlays.findings) addFinding(finding);
+  for (const finding of brand?.findings ?? []) addFinding(finding);
 
   // The cards ride the same report, moved into the frame this film is drawn in: the rectangle
   // `src/overlays.js` measured against the project's resolution is that module's answer, and
@@ -593,7 +600,13 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     addFinding(missingFont(brand.relative));
   }
 
-  const captions = { enabled: overlays.captions.enabled, cues: overlays.captions.cues };
+  const captions = {
+    enabled: overlays.captions.enabled,
+    cues: overlays.captions.cues,
+    // Whether those lines were wrapped to a measurement of the kit's own type or to the estimate: a
+    // film whose captions were placed by nobody's metrics is a different fact from one that was.
+    measured: overlays.frame.measured,
+  };
   const duration_seconds = round(at);
   const absolute = resolve(loaded.dir, path);
 
@@ -667,9 +680,8 @@ function escapeGraph(value) {
 /**
  * The type a card is drawn in, as the option `drawtext` takes - or `null` for a kit that names no font.
  *
- * The first font that names a file wins, made absolute the way every other input is, because the
- * renderer runs in the project directory but a caller running the same argv elsewhere would find a
- * relative path only by luck. Its separators become forward slashes on the way in: the graph reads a
+ * The file is `fontFile`'s answer, the same one a caption's budget is measured in, so what wraps a
+ * card is what draws it. Its separators become forward slashes on the way in: the graph reads a
  * backslash as an escape at both levels it parses, so a Windows path travels as `C:/dir/file.ttf` and
  * arrives as the file it names - which a renderer on this machine was asked, rather than assumed. A
  * family with no file is a type the renderer may already have, which `docs/formats.md` calls not a
@@ -677,11 +689,9 @@ function escapeGraph(value) {
  */
 function titleFont(brand) {
   const fonts = Array.isArray(brand?.fonts) ? brand.fonts : [];
-  const filed = fonts.find((font) => typeof font.path === 'string' && font.path !== '');
-  if (filed !== undefined) {
-    const path = resolve(brand.dir, filed.path).split('\\').join('/');
-    return `fontfile=${escapeGraph(path)}`;
-  }
+  const filed = brand === null ? null : fontFile(fonts, brand.dir);
+
+  if (filed !== null) return `fontfile=${escapeGraph(filed.split('\\').join('/'))}`;
 
   const named = fonts.find((font) => typeof font.family === 'string' && font.family !== '');
   return named === undefined ? null : `font=${escapeGraph(named.family)}`;

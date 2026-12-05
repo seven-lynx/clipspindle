@@ -34,7 +34,8 @@ record a job leaves, and the YAML subset the reader accepts.
 
 ## Requirements
 
-- Node 22 or newer. ClipSpindle is ESM and has no runtime dependencies.
+- Node 22 or newer. ClipSpindle is ESM, and it has one runtime dependency: `fontkit`, which reads
+  the font a kit names so a caption is measured in the type it is drawn in rather than in a guess.
 - `ffmpeg` on `PATH` for `preview` and `export`, which is where the frames are drawn.
 - Nothing else, and nothing leaves the machine: the page binds `127.0.0.1` and the tool opens no
   connection of its own.
@@ -44,8 +45,12 @@ record a job leaves, and the YAML subset the reader accepts.
 ```powershell
 git clone https://github.com/seven-lynx/clipspindle.git
 cd clipspindle
+npm install
 node bin/clipspindle.js --help
 ```
+
+`npm install` fetches that one dependency; `npm test` runs the suite, which reads the project's own
+files and needs no browser, no media and no network.
 
 `npm link` puts `clipspindle` on the `PATH` if you would rather type that than a path into `bin/`.
 

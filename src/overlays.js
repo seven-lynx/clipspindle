@@ -32,11 +32,21 @@
 // recorded as a debt here, so the next step changes a constant rather than hunting a number in a
 // renderer.
 //
+// What a glyph costs is measured rather than guessed. A kit names the file its type is drawn from,
+// `src/render.js` already hands that file to `drawtext`, so `overlayFrame` reads it and sums the
+// advance widths of the characters a sentence is made of. The caller names the file rather than this
+// module looking one up, because a kit belongs to `src/brand.js` and that module reads
+// `OVERLAY_PRESENCE` from here - the other direction would close a cycle neither survives. A frame
+// computed with no file keeps `CAPTION_ADVANCE` and reports `measured: false`, so a project with no
+// kit plans exactly the characters it plans today.
+//
 // This module reads no flag and no `process.argv`. The caller names the project directory; the CLI is
 // one caller of it, and a future GUI is a second caller rather than a second pipeline.
 
 import { readdirSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
+
+import { openSync } from 'fontkit';
 
 import { DRAWN_TYPES } from './assemble.js';
 import {
@@ -67,14 +77,25 @@ export const CAPTION_BAND = Object.freeze({ top: 0.62, bottom: 0.9 });
 export const CAPTION_LINE_HEIGHT = 0.055;
 
 /**
- * The width the average glyph takes, as a fraction of a line's height.
+ * The width the average glyph takes, as a fraction of a line's height, until a font is read.
  *
- * A character budget rather than a measurement: the frame carries no font metrics, and a placement
- * that waited for a renderer to measure would be a placement nothing could report on. A renderer
- * holding real metrics may draw a line this estimate called short; what it may not do is crop one
- * this module called too long.
+ * The answer a frame falls back to when no font file is named, or the one a kit names is not on disk
+ * or will not parse: a project with no kit plans exactly the characters it plans today. A renderer
+ * holding real metrics may draw a line this estimate called short; what it may not do is crop one this
+ * module called too long.
  */
 export const CAPTION_ADVANCE = 0.52;
+
+/**
+ * The characters a budget is measured over: the space and the lower-case letters, which is what a
+ * sentence is mostly made of.
+ *
+ * A fixed sample rather than the project's own words, because a budget belongs to the frame and the
+ * type in it: a film wrapped scene by scene would give one frame as many answers as it has captions.
+ * A face that maps no glyph for every character here - an icon font, a subset - is measured as
+ * absence rather than as a smaller budget that looks like a measurement.
+ */
+export const FONT_SAMPLE = 'abcdefghijklmnopqrstuvwxyz ';
 
 /** Why overlay text does not fit the safe area: more lines than the band holds, or a word too wide. */
 export const OVERFLOW_REASONS = Object.freeze(['too-many-lines', 'word-too-long']);
@@ -131,15 +152,75 @@ function frameSize(resolution) {
 }
 
 /**
+ * The file a kit draws its type from: the first font that names a path, made absolute.
+ *
+ * One rule in one place, because three callers ask it - `src/render.js` when it builds the
+ * `fontfile=` option, `src/brand.js` when it places a card, and `overlayFrame` when it measures a
+ * budget - and three answers would be three different types in one film. A font that names only a
+ * family has no file: it is a type the renderer may already have, which `docs/formats.md` calls not a
+ * fault, and it is not something this tree can measure.
+ *
+ * Throws `TypeError` for a dir that is not a path, since a path is what the answer is relative to.
+ */
+export function fontFile(fonts, dir) {
+  const list = Array.isArray(fonts) ? fonts : [];
+  const filed = list.find((font) => typeof font?.path === 'string' && font.path !== '');
+
+  return filed === undefined ? null : resolve(dir, filed.path);
+}
+
+/**
+ * The width an average glyph of `file` takes, as a fraction of the line's height - or `null` when
+ * there is no number to have.
+ *
+ * Summed from the file rather than assumed: one advance width per character of `FONT_SAMPLE`, over
+ * the face's own units per em. Every absence answers `null` instead of throwing, because a font is
+ * media a person drops in: a path with nothing at it, a file that is not a font at all, a collection
+ * with no face in it, and a face that maps no glyph for one of the sampled characters are all states
+ * of a project rather than faults in this module.
+ *
+ * A collection (`.ttc`, which is what the system fonts on Windows are) is read as its first face,
+ * which is the one a renderer reaches for when it is handed the file.
+ */
+export function measureAdvance(file) {
+  if (typeof file !== 'string' || file === '') return null;
+
+  try {
+    const opened = openSync(file);
+    const font = Array.isArray(opened?.fonts) ? opened.fonts[0] : opened;
+    const units = font?.unitsPerEm;
+
+    if (typeof units !== 'number' || units <= 0) return null;
+
+    let total = 0;
+    for (const character of FONT_SAMPLE) {
+      const point = character.codePointAt(0);
+      if (!font.hasGlyphForCodePoint(point)) return null;
+      total += font.glyphForCodePoint(point).advanceWidth;
+    }
+
+    const advance = total / FONT_SAMPLE.length / units;
+    return Number.isFinite(advance) && advance > 0 ? advance : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The frame an overlay is placed in: the pixels the project's `output.resolution` names, the margin
- * text keeps from the sides, and the two numbers the safe area gives a line of text - how many
- * characters fit across one, and how many lines the band holds.
+ * text keeps from the sides, and the three numbers the safe area gives a line of text - how wide an
+ * average glyph is, how many characters fit across one line, and how many lines the band holds.
  *
  * A frame is required, because a caption is placed against one: `output.resolution` that is not
  * `WIDTHxHEIGHT` is an `OverlayError` naming the field, which is a refusal a person can fix by
  * writing the value `init` writes.
+ *
+ * `font` is the file the type is drawn from, which the caller knows and this module does not: the
+ * budget is measured in that face and reports `measured: true`, and a frame computed without one
+ * keeps `CAPTION_ADVANCE` and says `measured: false`. The advance is reported either way, because it
+ * is the number the wrapping comes from and the next reader of this frame solves for a line height.
  */
-export function overlayFrame(project) {
+export function overlayFrame(project, { font = null } = {}) {
   const stated = project?.output?.resolution;
   const size = frameSize(stated);
 
@@ -159,7 +240,8 @@ export function overlayFrame(project) {
     bottom: Math.round(size.height * CAPTION_BAND.bottom),
   };
   const usable = size.width - margin * 2;
-  const advance = lineHeight * CAPTION_ADVANCE;
+  const measured = font === null ? null : measureAdvance(font);
+  const advance = measured === null ? CAPTION_ADVANCE : measured;
 
   return {
     width: size.width,
@@ -168,8 +250,10 @@ export function overlayFrame(project) {
     margin,
     band,
     line_height: lineHeight,
-    chars_per_line: Math.max(1, Math.floor(usable / advance)),
+    advance,
+    chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * advance))),
     max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
+    measured: measured !== null,
   };
 }
 
@@ -420,6 +504,11 @@ function summarise({ audio, captions, titles, findings }) {
  * fault that keeps a layer from being placed. Nothing is written - the report is what a renderer
  * draws from and what a person reads.
  *
+ * `font` is the file the film's type is drawn from, which the caller reads from the kit: a caption is
+ * wrapped to the budget that file's metrics allow, and a caller that names none gets the estimate and
+ * `frame.measured: false`. A file that is not there is that same absence rather than a finding - the
+ * kit's own report already says `asset-missing` about it.
+ *
  * The cut decides which scenes are in the film and where each one starts; the storyboard decides what
  * a scene says and how long it lasts. A cut entry whose scene the storyboard no longer holds, and a
  * scene whose start or length is not a number, contribute nothing: `assemble` owns both facts, and its
@@ -433,7 +522,7 @@ function summarise({ audio, captions, titles, findings }) {
  * `readProject` for a directory that is not a project or a file that will not read, and `TypeError`
  * for a dir that is not a path.
  */
-export function planOverlays({ dir } = {}) {
+export function planOverlays({ dir, font = null } = {}) {
   const loaded = readProject(dir);
 
   if (loaded.storyboard === null) {
@@ -445,7 +534,7 @@ export function planOverlays({ dir } = {}) {
     throw new OverlayError(`${ROUGH_CUT_FILE} holds no scene - an overlay is placed over a cut; assemble first`);
   }
 
-  const frame = overlayFrame(loaded.project);
+  const frame = overlayFrame(loaded.project, { font });
   const findings = [];
   const audio = audioLayer(loaded, validateProject(loaded));
   findings.push(...audio.findings);

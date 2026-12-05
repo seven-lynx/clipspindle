@@ -45,7 +45,7 @@
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
 
-import { OVERLAY_PRESENCE, overlayFrame, wrapOverlayText } from './overlays.js';
+import { OVERLAY_PRESENCE, fontFile, overlayFrame, wrapOverlayText } from './overlays.js';
 import { readProject } from './project.js';
 import { YamlError, parse, stringify, toValue } from './yaml.js';
 
@@ -494,12 +494,15 @@ export function applyBrand({ dir, name = DEFAULT_KIT, frame = null } = {}) {
   const loaded = readProject(dir);
   const opened = openKit(loaded, name);
   const kit = checked(opened.relative, opened.kit);
-  const placed = frame ?? overlayFrame(loaded.project);
   const findings = [];
 
   const colors = colorLayer(kit, opened.relative, findings);
   const logo = logoLayer(loaded.dir, kit, opened.relative, findings);
   const fonts = fontLayer(loaded.dir, kit, opened.relative, findings);
+  // The card is placed in the frame the caller names, and in the project's own when it names none -
+  // measured in the face the kit draws it in, so a card and the caption beside it are budgeted by the
+  // same metrics rather than one by a measurement and the other by an estimate.
+  const placed = frame ?? overlayFrame(loaded.project, { font: fontFile(fonts, loaded.dir) });
   const end_card = endCardLayer(kit, opened.relative, placed, findings);
 
   return {

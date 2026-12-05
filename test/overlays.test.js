@@ -7,12 +7,19 @@
 // narration file deleted between the run that made it and the render, a path that points out of the
 // project, a project that never turned captions on, a narration longer than the safe area holds, and a
 // word no line is wide enough for.
+//
+// The budget a caption is wrapped to is measured in the type the kit names, and the tree ships no
+// font: the measured half of this file reads the first face the machine has - Windows, Linux and
+// macOS are all listed - and skips rather than failing where there is none. The half that never skips
+// is the estimate, so the numbers a project with no kit plans are proved on every machine.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+
+import { openSync } from 'fontkit';
 
 import { assembleProject } from '../src/assemble.js';
 import { initProject } from '../src/init.js';
@@ -20,10 +27,13 @@ import {
   CAPTION_ADVANCE,
   CAPTION_BAND,
   CAPTION_LINE_HEIGHT,
+  FONT_SAMPLE,
   OVERFLOW_REASONS,
   OVERLAY_PRESENCE,
   OverlayError,
   SAFE_MARGIN,
+  fontFile,
+  measureAdvance,
   overlayFrame,
   planOverlays,
   wrapOverlayText,
@@ -38,6 +48,57 @@ function workspace(t) {
   const dir = mkdtempSync(join(tmpdir(), 'clipspindle-overlays-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
+}
+
+/**
+ * The faces a machine that runs this suite may have: three Windows ships, two a Linux runner carries,
+ * and two macOS has. A measured budget needs a font, and the tree ships none - a fixture font in this
+ * repository would be bytes under a licence nobody here can grant - so the tests read the machine's
+ * own face and say so in the file rather than half-proving a number against a built-in.
+ */
+const SYSTEM_FONTS = [
+  'C:/Windows/Fonts/arial.ttf',
+  'C:/Windows/Fonts/segoeui.ttf',
+  'C:/Windows/Fonts/tahoma.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf',
+  '/System/Library/Fonts/Supplemental/Arial.ttf',
+  '/Library/Fonts/Arial.ttf',
+];
+
+/** The fonts the machine has, in the order above, so a test can ask for the first or the first two. */
+const systemFonts = () => SYSTEM_FONTS.filter((path) => existsSync(path));
+
+/** The first font on this machine, or the test skipped: there is nothing to measure without one. */
+function systemFont(t) {
+  const [path] = systemFonts();
+  if (path === undefined) {
+    t.skip('no system font on this machine, so a measured budget has nothing to read');
+    return null;
+  }
+  return path;
+}
+
+/**
+ * A line's width in pixels, read from the file rather than from any average: the sum of its glyphs'
+ * advance widths over the face's units per em, times the line height the frame chose. This is what the
+ * renderer's `drawtext` will put on one row, so a line wider than the usable width is the crop the
+ * whole budget exists to avoid.
+ */
+function linePixels(path, line, lineHeight) {
+  const opened = openSync(path);
+  const font = Array.isArray(opened.fonts) ? opened.fonts[0] : opened;
+  const total = [...line].reduce(
+    (sum, character) => sum + font.glyphForCodePoint(character.codePointAt(0)).advanceWidth,
+    0,
+  );
+
+  return (total / font.unitsPerEm) * lineHeight;
+}
+
+/** The width a frame leaves between its margins: the pixels a line of text may fill. */
+function usable(frame) {
+  return frame.width - frame.margin * 2;
 }
 
 /** The three beats the brief below holds, in the order the file writes them. */
@@ -138,6 +199,8 @@ test('the words and the geometry a placement is made of are the closed lists it 
   assert.ok(CAPTION_LINE_HEIGHT > 0, 'a line takes some of the height');
   assert.ok(CAPTION_LINE_HEIGHT <= CAPTION_BAND.bottom - CAPTION_BAND.top, 'and one line fits the band');
   assert.ok(CAPTION_ADVANCE > 0 && CAPTION_ADVANCE < 1, 'a glyph takes a part of a line, not all of it');
+  assert.ok(FONT_SAMPLE.length > 1 && FONT_SAMPLE.includes(' '), 'the sample is letters and the space between them');
+  assert.equal(new Set(FONT_SAMPLE).size, FONT_SAMPLE.length, 'and no character of it is measured twice');
 });
 
 test('the frame is the resolution the project states, and the line budget the safe area holds', (t) => {
@@ -151,13 +214,16 @@ test('the frame is the resolution the project states, and the line budget the sa
     margin: 43,
     band: { top: 794, bottom: 1152 },
     line_height: 70,
+    advance: CAPTION_ADVANCE,
     chars_per_line: 17,
     max_lines: 5,
-  });
+    measured: false,
+  }, 'a project whose kit names no font plans the characters this build always planned');
 
   const landscape = overlayFrame({ output: { resolution: '1280x720', aspect_ratio: '16:9' } });
   assert.equal(landscape.chars_per_line, 54, 'a wider frame holds more characters on a line');
   assert.equal(landscape.max_lines, 5, 'and as many lines, because the band is a fraction of the height');
+  assert.equal(landscape.measured, false, 'and reports that nothing measured it');
 
   assert.throws(() => overlayFrame({ output: { resolution: '720' } }), (error) => {
     assert.ok(error instanceof OverlayError, 'a frame that is not WIDTHxHEIGHT is a refusal, not a finding');
@@ -446,5 +512,110 @@ test('the report closes with what was placed, in the words a person reads', (t) 
   const quiet = planOverlays({ dir: cut(t) });
   assert.equal(quiet.summary, 'captions off, 1 title card, no audio', 'and a project with nothing on top');
   assert.equal(quiet.ok, true);
+});
+
+
+test('a caption is measured in the font the caller names, and every line it gets fits', (t) => {
+  const path = systemFont(t);
+  if (path === null) return;
+
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir, font: path });
+  const { frame } = report;
+  const usable = frame.width - frame.margin * 2;
+
+  assert.equal(frame.measured, true, 'the budget was read from the file rather than assumed');
+  assert.ok(frame.advance > 0 && frame.advance < 1, 'a glyph takes a part of a line, whichever face it is');
+  assert.equal(frame.advance, measureAdvance(path), "the advance is the file's own, summed over the sample");
+  assert.equal(
+    frame.chars_per_line,
+    Math.max(1, Math.floor(usable / (frame.line_height * frame.advance))),
+    'the budget is the width divided by what a glyph of that face costs',
+  );
+  assert.ok(
+    Math.abs(frame.chars_per_line - usable / (frame.line_height * frame.advance)) < 1,
+    'and it is within one character of what those widths allow',
+  );
+
+  const cue = report.captions.cues[0];
+  assert.deepEqual(cue.lines, wrapOverlayText(cue.text, frame.chars_per_line), 'the words are wrapped to it');
+  for (const line of cue.lines) {
+    const pixels = linePixels(path, line, frame.line_height);
+    assert.ok(pixels <= usable, `${JSON.stringify(line)} is ${Math.round(pixels)}px of a ${usable}px line`);
+  }
+  assert.equal(cue.placed, true, 'so the caption is drawn rather than reported');
+  assert.deepEqual(codes(report), [], 'and a font that measured the words is not a fault');
+});
+
+test('two faces budget a line differently, so the number follows the file', (t) => {
+  const [first, second] = systemFonts();
+  if (first === undefined || second === undefined) {
+    return t.skip('one font on this machine, so there is nothing to compare it against');
+  }
+
+  const dir = cut(t);
+  const one = planOverlays({ dir, font: first }).frame;
+  const two = planOverlays({ dir, font: second }).frame;
+
+  assert.notEqual(one.advance, two.advance, 'two faces, two averages');
+
+  for (const frame of [one, two]) {
+    assert.equal(
+      frame.chars_per_line,
+      Math.max(1, Math.floor(usable(frame) / (frame.line_height * frame.advance))),
+      'and each budget is the usable width divided by the average of the face it was measured in',
+    );
+  }
+});
+
+test('a font collection is read as the face a renderer would draw', (t) => {
+  const collection = ['C:/Windows/Fonts/msgothic.ttc', '/System/Library/Fonts/Helvetica.ttc'].find(existsSync);
+  if (collection === undefined) return t.skip('no font collection on this machine');
+
+  const advance = measureAdvance(collection);
+
+  assert.ok(advance > 0 && advance < 1, 'a collection answers with its first face rather than nothing');
+});
+
+test('a font that is not there, or is not a font, keeps the estimate and says so', (t) => {
+  const dir = cut(t);
+  mkdirSync(join(dir, 'assets/graphics/brand'), { recursive: true });
+  const relative = 'assets/graphics/brand/inter.ttf';
+  const absolute = join(dir, relative);
+  const estimated = overlayFrame(readProject(dir).project);
+
+  const absent = planOverlays({ dir, font: absolute });
+
+  assert.equal(absent.frame.measured, false, 'a path with nothing at it measured nothing');
+  assert.equal(absent.frame.advance, CAPTION_ADVANCE, 'so the budget is the one this build always planned');
+  assert.equal(absent.frame.chars_per_line, estimated.chars_per_line);
+  assert.deepEqual(codes(absent), [], "a font that is not there is not this module's complaint");
+
+  writeFileSync(absolute, 'not really a font');
+
+  const junk = planOverlays({ dir, font: absolute });
+
+  assert.equal(junk.frame.measured, false, 'and a file that is not a font is the same absence');
+  assert.equal(junk.frame.chars_per_line, estimated.chars_per_line);
+  assert.deepEqual(codes(junk), []);
+  assert.equal(measureAdvance(absolute), null);
+  assert.equal(measureAdvance(''), null, 'and no path measures nothing rather than throwing');
+  assert.equal(measureAdvance(undefined), null);
+});
+
+test('the type a kit names is the first font that states a file', (t) => {
+  const dir = workspace(t);
+
+  assert.equal(fontFile([{ family: 'Inter' }], dir), null, 'a family alone is a type the renderer may have');
+  assert.equal(fontFile([], dir), null);
+  assert.equal(fontFile(undefined, dir), null);
+  assert.equal(
+    fontFile([{ family: 'Inter' }, { family: 'Mono', path: 'assets/mono.ttf' }], dir),
+    join(dir, 'assets/mono.ttf'),
+    'the first font with a file, made absolute against the project',
+  );
+  assert.throws(() => fontFile([{ path: 'mono.ttf' }]), TypeError, "a dir that is not a path is the caller's bug");
 });
 

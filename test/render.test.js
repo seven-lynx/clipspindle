@@ -13,7 +13,7 @@
 // than the fade joining it, and a caption wider than the safe area holds.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -32,6 +32,7 @@ import {
   srtText,
 } from '../src/export.js';
 import { initProject } from '../src/init.js';
+import { planOverlays } from '../src/overlays.js';
 import { planProject } from '../src/planner.js';
 import { PROJECT_FILE, ROUGH_CUT_FILE } from '../src/project.js';
 import {
@@ -145,6 +146,28 @@ function fontFile(dir) {
   const relative = 'assets/graphics/brand/inter.ttf';
   mkdirSync(join(dir, 'assets/graphics/brand'), { recursive: true });
   writeFileSync(join(dir, relative), 'not really a font');
+  return relative;
+}
+
+/**
+ * The first face this machine has, of the three `test/overlays.test.js` lists first: a measured budget
+ * needs a font, and the tree ships none, so the test reads the machine's own and skips where there is
+ * none rather than shipping bytes under a licence this repository cannot grant.
+ */
+const SYSTEM_FONTS = [
+  'C:/Windows/Fonts/arial.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  '/System/Library/Fonts/Supplemental/Arial.ttf',
+];
+
+/** That face, copied into the project at the path a kit names its type by - or `null` where none is. */
+function realFont(dir) {
+  const source = SYSTEM_FONTS.find((path) => existsSync(path));
+  if (source === undefined) return null;
+
+  const relative = 'assets/graphics/brand/inter.ttf';
+  mkdirSync(join(dir, 'assets/graphics/brand'), { recursive: true });
+  copyFileSync(source, join(dir, relative));
   return relative;
 }
 
@@ -429,6 +452,26 @@ test('a caption that would be cropped is reported, not cut', (t) => {
   assert.equal(overflowed[0].scene, 'scene-01');
   assert.equal(overflowed[0].rect, null, 'and carries no rectangle to draw it in');
   assert.match(overflowed[0].text, /^A line no safe area holds/, 'every word it needs is still there');
+});
+
+test('a caption is wrapped to the budget the kit\'s own type allows', (t) => {
+  const dir = cut(t);
+  const relative = realFont(dir);
+  if (relative === null) return t.skip('no font on this machine, so nothing is measured');
+
+  writeBrandKit({ dir, kit: { ...KIT, fonts: [{ family: 'Inter', path: relative }] } });
+  append(dir, 'captions:\n  enabled: true\n');
+
+  const plan = planRender({ dir });
+  const typed = planOverlays({ dir, font: join(dir, relative) });
+
+  assert.equal(plan.captions.measured, true, 'the film says its captions were budgeted in the type it draws');
+  assert.deepEqual(
+    plan.captions.cues.map((cue) => cue.lines),
+    typed.captions.cues.map((cue) => cue.lines),
+    'and the lines are the ones that face allows, not the estimate',
+  );
+  assert.equal(plan.captions.cues.length, typed.captions.cues.length, 'the same cues, wrapped differently');
 });
 
 test('the graph fits every scene, joins them, and mixes the audio under both', (t) => {

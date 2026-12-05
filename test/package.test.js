@@ -68,8 +68,15 @@ test('the README states the requirement the package states', () => {
 
   assert.ok(major, 'the package states the node version it needs');
   assert.ok(text.includes(`Node ${major}`), `the README asks for Node ${major}, as the package does`);
-  assert.match(text, /no runtime dependencies/, 'the claim is made');
-  assert.equal(doc.dependencies, undefined, 'and it is true: nothing is depended on at runtime');
+
+  // Two sides of one claim: what the front page says the tree depends on, and what `package.json`
+  // installs. A dependency added without a line in the README, and a README line naming a package the
+  // file does not install, both fail here rather than in somebody's install.
+  const dependencies = Object.keys(doc.dependencies ?? {});
+  assert.deepEqual(dependencies, ['fontkit'], 'the package names the one thing it depends on at runtime');
+
+  for (const name of dependencies) assert.ok(text.includes(name), `the README names ${name}`);
+  assert.doesNotMatch(text, /no runtime dependencies/, 'and no longer claims to install nothing');
 });
 
 test('the README points at the doc that describes a project', () => {
