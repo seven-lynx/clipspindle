@@ -300,7 +300,8 @@ const SILENT = `console.log('done');
  * coming. It is the run the old code could not end, because the only thing it waited on was a `close`
  * that a wedged child never sends.
  */
-const HANGS = `process.stderr.write('encoder: waiting for input\\n');
+const HANGS = `import { writeFileSync } from 'node:fs';
+writeFileSync(2, 'encoder: waiting for input\\n');
 setInterval(() => {}, 1000);
 `;
 
@@ -1168,15 +1169,17 @@ test('a machine with no such program is refused by name, before a film is writte
 
 test('a program that never exits is a run that ends, and the run names what it gave up on', async (t) => {
   const dir = cut(t);
+  // Three quarters of a second: long enough that the program's first line lands before the clock
+  // does, which is what the quoting below is about, and short enough to sit in a suite.
   const started = Date.now();
 
   await assert.rejects(
-    () => renderProject({ dir, path: 'exports/hanging.mp4', renderer: program(dir, HANGS), limitMs: 200 }),
+    () => renderProject({ dir, path: 'exports/hanging.mp4', renderer: program(dir, HANGS), limitMs: 750 }),
     (error) => {
       assert.ok(error instanceof RenderError, 'the person who owns the project catches one family');
       assert.match(
         error.message,
-        /^exports\/hanging\.mp4: .* did not finish within 200 ms - this run stopped it rather than wait; /,
+        /^exports\/hanging\.mp4: .* did not finish within 750 ms - this run stopped it rather than wait; /,
         'the limit is in the sentence, and so is the render it stopped',
       );
       assert.match(error.message, /encoder: waiting for input/, 'and the last line the program printed');

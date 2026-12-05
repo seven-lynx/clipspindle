@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 
+import { DEFAULT_CALL_LIMIT_MS } from '../src/backends/local.js';
 import { BACKEND_NAMES } from '../src/backends/select.js';
 import { TRANSITIONS } from '../src/assemble.js';
 import {
@@ -513,6 +514,11 @@ test('the doc says where a local run finds its model and its program', () => {
     'the precedence is stated, and it is the one `localPair` keeps',
   );
   assert.match(text, /is `validate`'s question/, 'a machine without them is reported, not thrown');
+  assert.match(
+    text,
+    new RegExp(`within \`${DEFAULT_CALL_LIMIT_MS / 3_600_000}\` hour`),
+    'the section names the limit a call is held to',
+  );
   assert.doesNotMatch(text, /debt/, 'the pair is no longer debt the caller carries');
 });
 

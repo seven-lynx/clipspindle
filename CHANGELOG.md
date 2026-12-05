@@ -16,7 +16,20 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · A program that never exits is a run that ends — `preview` and
+- **pending** · 2026-12-05 · A backend that never answers is a call that fails — a `local` run
+  settled on its program's `close` and nothing else, so a generator that stopped answering kept its
+  scene in flight, the job open and `jobs/gpu.lock` held: the next run was refused for a job that
+  had stopped being alive an hour earlier, and `retrying` had nothing to retry. A call is held to
+  `DEFAULT_CALL_LIMIT_MS` now - an hour, taken by `createLocalBackend` as `limitMs` - and past it
+  the child is killed and the call fails as a `BackendError` naming the scene, the limit and the
+  lines the program printed. A failure rather than a stop, so the profile spends its `attempts` on
+  it and the log names each try, while a person's cancel is still honoured once; the slot and the
+  lock are let go by the `finally` that already ran. The two fixture programs that hang write their
+  line with a synchronous write, so what they said is proved rather than raced against the kill.
+  `src/backends/local.js`, `docs/formats.md`, `test/local-backend.test.js`, `test/formats.test.js`,
+  `test/render.test.js`. Proved by `test/local-backend.test.js`.
+
+- **58164c9** · 2026-12-05 · A program that never exits is a run that ends — `preview` and
   `export` waited on one thing: the renderer's `close`. A wedged encoder therefore left a promise
   nothing settled and a window nobody could close, because `kill()` was called nowhere in
   `src/render.js`. A render is held to `DEFAULT_RENDER_LIMIT_MS` now - an hour, stated beside

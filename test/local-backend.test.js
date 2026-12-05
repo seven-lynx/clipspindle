@@ -20,6 +20,7 @@ import test from 'node:test';
 import { BACKEND_METHODS, BackendError, CancelledError, assertBackend } from '../src/backends/index.js';
 import {
   BACKEND_NAME,
+  DEFAULT_CALL_LIMIT_MS,
   GENERATED_DIRECTORY,
   LOCAL_TYPES,
   TASK_FILE,
@@ -28,6 +29,8 @@ import {
   isFile,
 } from '../src/backends/local.js';
 import { initProject } from '../src/init.js';
+import { openLog, readLog } from '../src/logs.js';
+import { resolveProfile, retrying } from '../src/profiles.js';
 
 /** A temporary directory, removed when the test ends. */
 function workspace(t) {
@@ -87,6 +90,17 @@ if (existsSync(${JSON.stringify(flag)})) {
 } else {
   console.log(JSON.stringify({ fraction: 1 }));
 }
+`;
+
+/**
+ * A program that loads, says so, and then never answers: a generator that has stopped being alive.
+ *
+ * Nothing in it is broken - it starts, it prints what it loaded - which is what makes it the state
+ * the old code could not leave, because the only thing a call waited on was a `close` it never sent.
+ */
+const NEVER_ANSWERS = `${PREAMBLE}
+writeFileSync(1, "clipspindle fixture: weights loaded\\n");
+setInterval(() => {}, 1000);
 `;
 
 let programs = 0;
@@ -423,6 +437,73 @@ test('a cancel with nothing running says so, and a second job is refused while o
   await stoppedRun;
 
   assert.deepEqual(generated(dir), [], 'the job that was refused left nothing behind');
+});
+
+test('a program that never answers is a call that fails, and the call names what it waited for', async (t) => {
+  assert.equal(DEFAULT_CALL_LIMIT_MS, 60 * 60_000, 'an hour: past a scene that is being made, short of forever');
+
+  const dir = project(t);
+  // Three quarters of a second: long enough that the program's first line lands before the clock
+  // does, which is what the quoting below is about, and short enough to sit in a suite.
+  const backend = createLocalBackend({ dir, model: weights(dir), runtime: program(dir, NEVER_ANSWERS), limitMs: 750 });
+  await backend.load();
+
+  const started = Date.now();
+  await assert.rejects(backend.run({ scene: VIDEO, settings: SETTINGS }), (error) => {
+    assert.ok(error instanceof BackendError, 'a caller catches one family');
+    assert.equal(error.cancelled, false, 'a limit is not a person asking the run to stop');
+    assert.match(
+      error.message,
+      /^scene-01: the program did not answer within 750 ms - the run stopped it rather than hold the machine; /,
+      'the scene and the limit are both in the sentence',
+    );
+    assert.match(error.message, /weights loaded/, 'and the last line the program printed');
+    return true;
+  });
+
+  assert.ok(Date.now() - started < 30_000, 'the call ended on its own limit rather than on the program exiting');
+  assert.deepEqual(generated(dir), [], 'the scene the call gave up on left no asset');
+
+  // The machine is free again: the run that gave up let go of what it held, so the next job is not
+  // refused for a scene that is no longer running.
+  await assert.rejects(backend.run({ scene: VIDEO, settings: SETTINGS }), (error) => {
+    assert.doesNotMatch(error.message, /already running/);
+    assert.match(error.message, /did not answer within/);
+    return true;
+  });
+});
+
+test('a call that ran out of time is retried as far as the profile says, and the log names every try', async (t) => {
+  const dir = project(t);
+  const backend = createLocalBackend({ dir, model: weights(dir), runtime: program(dir, NEVER_ANSWERS), limitMs: 100 });
+  await backend.load();
+
+  const log = openLog({ dir, job: 'generate' });
+  const profiled = retrying(backend, { profile: resolveProfile('low-memory'), log });
+
+  await assert.rejects(profiled.run({ scene: VIDEO, settings: SETTINGS }), BackendError);
+
+  const retries = readLog({ dir, job: 'generate' }).filter((entry) => entry.event === 'retried');
+  assert.equal(retries.length, 1, 'low-memory tries twice, so it retries once');
+  assert.equal(retries[0].subject, 'scene-01');
+  assert.match(
+    retries[0].detail,
+    /^attempt 1 of 2: scene-01: the program did not answer within 100 ms/,
+    'the log says which try it was, and why it ended',
+  );
+  assert.deepEqual(generated(dir), []);
+});
+
+test('a limit that is not a number of milliseconds is the caller\'s bug, not the machine\'s', (t) => {
+  const dir = project(t);
+
+  for (const limitMs of [0, -1, Number.NaN, '200', Infinity]) {
+    assert.throws(
+      () => createLocalBackend({ dir, model: weights(dir), runtime: program(dir, WRITES), limitMs }),
+      (error) => error instanceof TypeError && /a call limit is a number of milliseconds/.test(error.message),
+      `${String(limitMs)} is not a limit`,
+    );
+  }
 });
 
 test('an estimate refuses what a run would refuse, and otherwise describes the job it estimates', async (t) => {

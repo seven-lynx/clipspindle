@@ -633,6 +633,15 @@ machine that has the field and not the file, or the command and not the program,
 question - it answers with the field to fix, `generation.local.model.file` for weights that are not
 there and `generation.local.runtime.command` for a command it cannot find.
 
+A `local` run's program is bounded the way a render's is. A generator that has not answered within `1`
+hour is stopped, and the call fails naming the scene, the limit and the last lines the program
+printed; an hour is generous for one scene and short of forever, which is the difference between a run
+that reports a wedged model and a job that holds `jobs/gpu.lock` until somebody kills the process by
+hand. That failure is retried the way any other failure is - a profile spends its `attempts` on it and
+`logs/` names each try - because a model that answers on the second ask is not the same as one that
+never answers. A stop a person asked for is not retried: it is honoured once, and the run says what it
+kept rather than what it failed to make.
+
 ## Profiles
 
 `generation.profile` names a bundle of resource settings, not a guarantee about a machine: a profile
