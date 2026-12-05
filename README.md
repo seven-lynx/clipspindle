@@ -103,7 +103,7 @@ Every action has a command, and each one is a thin verb over the engine in `src/
 | `variant [dir]` | Read the alternates `edit/variants.yaml` holds, apply one with `--name`, or record one from a patch file with `--record`. |
 | `brand [dir]` | Read the kits `brands/` holds: one row per kit with its file and the blocks it states. |
 | `preview [dir]` | Render the cut at preview size, to `edit/preview.mp4`. |
-| `export [dir]` | Render a delivery version of the cut, into `exports/`. |
+| `export [dir]` | Render a delivery version of the cut, into `exports/`, in one of `landscape`, `vertical`, `square`, `portrait`, `classic` or `tall`. |
 
 `--json` prints any report as data rather than as text, which is what a script wants. The exit codes
 keep "it did it" (`0`) apart from "the project says no" (`1`) and "you typed it wrong" (`2`), so a

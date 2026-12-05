@@ -4,11 +4,13 @@
 // look at, not a deliverable - and `export` renders a delivery version into `exports/` and writes the
 // record of what it made. Four decisions hold the module together:
 //
-//   the format is a frame   `EXPORT_FORMATS` maps `vertical`, `landscape` and `square` onto the ratios
-//                           an export may ask for. The frame is the largest one of that shape the
-//                           project's own resolution holds, so a project that says `720x1280` and asks
-//                           for `vertical` gets exactly the frame it named. The list is closed, and
-//                           its entries are frozen against a caller, for the reason `TEMPLATES` is.
+//   the format is a frame   `EXPORT_FORMATS` maps `landscape`, `vertical`, `square`, `portrait`,
+//                           `classic` and `tall` onto the six ratios `src/project.js` holds as
+//                           `ASPECT_RATIOS`, in that list's order. The frame is the largest one of
+//                           that shape the project's own resolution holds, so a project that says
+//                           `720x1280` and asks for `vertical` gets exactly the frame it named. The
+//                           list is closed, and its entries are frozen against a caller, for the
+//                           reason `TEMPLATES` is.
 //   the record is the run  `exports/<format>.yaml` keeps the settings the render actually used -
 //                           format, frame, rate, the program, the length - and the software version
 //                           that made it, beside the film it describes. It is written from the plan the
@@ -54,16 +56,22 @@ export const EXPORTS_DIRECTORY = 'exports';
 export const DEFAULT_FORMAT = 'vertical';
 
 /**
- * The formats a delivery may ask for, each as the ratio it fills.
+ * The formats a delivery may ask for, each as the ratio it fills: the six `src/project.js` holds as
+ * `ASPECT_RATIOS`, under one name each and in that list's order.
  *
- * The values are shapes `src/project.js` already treats as the only ones an export may ask for: a
- * format this map does not hold is one no export can fill, and this is where a name a caller types
+ * The values are that list and nothing else, so a shape a project may be composed for is a shape a
+ * delivery may ask for: a cut stated in `4:5` is a cut delivered in `4:5`, and a ratio added to one
+ * list and not the other fails `test/formats.test.js` rather than producing a film nobody can ship.
+ * A format this map does not hold is one no export can fill, and this is where a name a caller types
  * becomes a frame.
  */
 export const EXPORT_FORMATS = Object.freeze({
-  vertical: '9:16',
   landscape: '16:9',
+  vertical: '9:16',
   square: '1:1',
+  portrait: '4:5',
+  classic: '4:3',
+  tall: '3:4',
 });
 
 /** The extension a caption file beside a delivery carries. */

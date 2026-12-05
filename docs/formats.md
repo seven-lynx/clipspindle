@@ -575,7 +575,8 @@ same six.
 
 The ratio is the shape a scene is composed for; `output.resolution` is the frame it is drawn in, and
 a render fits the largest even-pixel frame of that shape inside the resolution rather than cropping
-the picture into another one.
+the picture into another one. Each of the six is also a delivery, under one `--format` name apiece
+(`Exports`), so a project stated in `4:5` is a film that can be planned in `4:5` and shipped in `4:5`.
 
 ## Captions
 
@@ -727,11 +728,18 @@ new project: a directory nothing reads yet is a promise the tool cannot keep.
 this table does not hold is refused with the ones it does, rather than rendered into a frame nothing
 was planned for.
 
+The six are the six ratios a project may state, one name each and in the same order, so a shape a
+project may be composed for is a shape a delivery may ask for: a cut stated in `4:5` is a cut
+delivered in `4:5`, and a ratio that reached one list alone would be a delivery nobody can request.
+
 | Format | What it fills |
 |---|---|
-| `vertical` | `9:16`, the shape `init` writes and the one the product-ad template starts in. |
-| `landscape` | `16:9`, a guide or a walkthrough watched on a desktop. |
+| `landscape` | `16:9`, a guide, a walkthrough or anything watched on a desktop. |
+| `vertical` | `9:16`, the default for a social clip, and the shape `init` writes and the product-ad template starts in. |
 | `square` | `1:1`, a feed post, with the least room for captions. |
+| `portrait` | `4:5`, a taller feed post - more room than square, less than vertical. |
+| `classic` | `4:3`, footage or a capture that was not shot wide. |
+| `tall` | `3:4`, a poster, or a handset card that fills the screen. |
 
 ### The record
 

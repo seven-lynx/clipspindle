@@ -260,10 +260,20 @@ const SILENT = `console.log('done');
 const codes = (plan) => plan.findings.map((finding) => finding.code);
 
 test('the formats, the frame and the program are the closed lists they export', () => {
-  assert.deepEqual(Object.keys(EXPORT_FORMATS), ['vertical', 'landscape', 'square']);
-  assert.equal(EXPORT_FORMATS.vertical, '9:16', 'the shape `init` writes, and the one a phone holds');
+  assert.deepEqual(Object.keys(EXPORT_FORMATS), [
+    'landscape',
+    'vertical',
+    'square',
+    'portrait',
+    'classic',
+    'tall',
+  ]);
   assert.equal(EXPORT_FORMATS.landscape, '16:9');
+  assert.equal(EXPORT_FORMATS.vertical, '9:16', 'the shape `init` writes, and the one a phone holds');
   assert.equal(EXPORT_FORMATS.square, '1:1');
+  assert.equal(EXPORT_FORMATS.portrait, '4:5');
+  assert.equal(EXPORT_FORMATS.classic, '4:3');
+  assert.equal(EXPORT_FORMATS.tall, '3:4');
   assert.ok(Object.hasOwn(EXPORT_FORMATS, DEFAULT_FORMAT), 'the default is one of them');
   assert.ok(Object.isFrozen(EXPORT_FORMATS), 'a caller cannot add a shape an export cannot fill');
 
@@ -1042,7 +1052,9 @@ test('a format no export can fill is refused, naming the ones that can', async (
 
   await assert.rejects(
     () => exportProject({ dir, format: 'horizontal', renderer: program(dir, WRITES) }),
-    (error) => error instanceof ExportError && /vertical, landscape, square/.test(error.message),
+    (error) =>
+      error instanceof ExportError &&
+      /landscape, vertical, square, portrait, classic, tall/.test(error.message),
   );
   assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false);
 });

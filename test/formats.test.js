@@ -259,6 +259,18 @@ test('the doc and the module name the same export formats', () => {
   assert.deepEqual(tableNames(subsection('Exports', 'Formats')), Object.keys(EXPORT_FORMATS));
 });
 
+// The delivery list is the project list, not a subset of it. Two tables can name six shapes and still
+// let one list take a ratio the other refuses, which is a cut that can be planned and cannot be
+// shipped in its own shape - so the values are held against `ASPECT_RATIOS` itself, in its order, and
+// a ratio added to one list alone fails here.
+test('every ratio a project may state is one a delivery can fill', () => {
+  assert.deepEqual(
+    Object.values(EXPORT_FORMATS),
+    [...ASPECT_RATIOS],
+    'the formats fill the six ratios a project may state, in that list order',
+  );
+});
+
 test('the doc works the delivery record in the keys recordOf writes', () => {
   assert.deepEqual(tableNames(subsection('Exports', 'The record')), exportRecordKeys());
 });
