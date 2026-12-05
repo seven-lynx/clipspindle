@@ -471,9 +471,24 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · Refuse a run over its budget — the total a run was priced at was printed
-  and never acted on, so a queue nobody could afford still started. `generate --max-seconds <n>`
-  states the budget as a whole number of seconds, and a fold over it stops the run with
+- **pending** · 2026-12-05 · Say what the machine lacks — `validate` could name the weights and
+  the program a `local` run loads, and had no word for the renderer: the first person to learn
+  that this machine cannot draw a film was the one running `preview`, with a plan, an asset per
+  scene and a cut already made. `src/validate.js` now probes the program a render would start -
+  the one `src/render.js` refuses by name, looked up by the walk
+  `generation.local.runtime.command` already gets - and reports `renderer-missing` when it is
+  not there. `validate` takes `--renderer`, so the flag that names another program reaches the
+  check and the render both; and the probe is asked of every project rather than of the ones
+  that name a local model, because a `mock` project renders like any other and the program is
+  missing for both. Every finding this computer contributes says `scope: 'machine'`, which is
+  what lets a caller reading `--json` print what its owner edits apart from what this machine
+  installs. Proved by `test/validate.test.js`, which holds the finding against a PATH with no
+  `ffmpeg` on it and its absence against a program that is a file, and leaves every other
+  finding's wording where it was.
+
+- **b5b2b69** · 2026-12-05 · Refuse a run over its budget — the total a run was priced at was
+  printed and never acted on, so a queue nobody could afford still started. `generate --max-seconds
+  <n>` states the budget as a whole number of seconds, and a fold over it stops the run with
   `BudgetError` before the first step. `src/generate.js` keeps the comparison in `priceRun`, which
   both `generateProject` and `runJob` price with, so the engine and the flag cannot answer one queue
   two ways; `runJob` asks it before the lock, the record and the log's `opened` line, which is what
@@ -484,8 +499,8 @@ promotes the heading below to a version and a date.
   numbers rather than prose. A queue that states no cost is never refused, because a budget held
   against a `null` is not a budget met: `report.budget` and the cost line both say so (`no budget
   applied - no scene stated a cost`), where reading the absence as a zero would stop every run on a
-  backend that declares nothing. `parseFlags` learns to read a hyphen in a flag name - matched in the
-  spelling a person types, read under its camel-case name - which no earlier flag needed. Proved by
+  backend that declares nothing. `parseFlags` learns to read a hyphen in a flag name - matched as
+  a person types it, read under its camel-case name - which no earlier flag needed. Proved by
   `test/generate.test.js` for the engine and `test/cli.test.js` for the exit code, the sentence and
   the untouched tree.
 

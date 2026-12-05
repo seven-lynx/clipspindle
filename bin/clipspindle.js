@@ -104,7 +104,8 @@ Options:
   --write <name>      brand: write a kit under this name, from the blocks --file states.
   --file <file>       brand: the YAML file whose blocks a written kit takes.
   --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
-  --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
+  --renderer <cmd>    preview, export, validate: the program that draws the frames - validate reports
+                      a machine that does not have it. Default: ${DEFAULT_RENDERER}.
   --json              plan, validate, status, generate, job, assemble, timeline, variant, brand,
                       preview, export: print the report as data rather than as text.
   -h, --help          Print this and stop.
@@ -593,7 +594,7 @@ const COMMANDS = {
   validate: {
     summary: 'Report what stands between a project and a run.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, [], 'validate', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['renderer'], 'validate', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -607,8 +608,11 @@ const COMMANDS = {
       // that closes it. A clean project prints only that sentence, which is what one line means
       // here. `--json` prints the object itself, codes and all, which is what a script reads when it
       // wants to know which finding it is rather than read a sentence about it - and the exit code
-      // is the verdict either way.
-      const report = validate(positionals[0] ?? process.cwd());
+      // is the verdict either way. `--renderer` is the same flag `preview` and `export` take, so the
+      // program this report looks for is the one the next verb will start.
+      const report = validate(positionals[0] ?? process.cwd(), {
+        renderer: flags.renderer ?? DEFAULT_RENDERER,
+      });
 
       if (flags.json) {
         process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);

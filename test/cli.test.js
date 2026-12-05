@@ -228,7 +228,9 @@ test('a script drives a whole project, and every read is the report the engine m
   assert.equal(plan.status, 0, plan.stderr);
   assert.match(plan.stdout, /^Replanned 3 scenes in .*storyboard\.yaml$/m);
 
-  const check = clipspindle(['validate'], dir);
+  // The renderer is named rather than defaulted: `validate` reports a machine that has no `ffmpeg`,
+  // and this test is about the project, not about the machine the suite happens to run on.
+  const check = clipspindle(['validate', '--renderer', process.execPath], dir);
   assert.equal(check.status, 0, check.stderr);
 
   mockBackend(dir);
