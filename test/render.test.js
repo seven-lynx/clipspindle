@@ -620,10 +620,11 @@ test('the graph fits every scene, joins them, and mixes the audio under both', (
   assert.ok(
     script.includes(
       '[0:v]scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,' +
-        'setsar=1,fps=24,trim=duration=5,setpts=PTS-STARTPTS,format=yuv420p,fade=t=in:st=0:d=0.5[s0]',
+        'setsar=1,fps=24,trim=duration=5,setpts=PTS-STARTPTS,format=yuv420p,',
     ),
     script,
   );
+  assert.ok(script.includes('fade=t=in:st=0:d=0.5[s0]'), 'the film fades up from black behind the caption');
   assert.ok(script.includes('[s0][s1]xfade=transition=fade:duration=0.5:offset=4.5[x1]'), script);
   assert.ok(script.includes('[x1][s2]concat=n=2:v=1:a=0[v]'), script);
   assert.ok(script.includes('[3:a]aresample=48000[a0]'), script);
@@ -747,6 +748,73 @@ test('a preview draws the card inside the preview rather than below it', (t) => 
     `the words land on the frame: ${JSON.stringify(card.rect)}`,
   );
   assert.ok(script.includes(`x=${card.rect.x}:y=${card.rect.y}:expansion=none`), script);
+});
+
+test('a caption theme draws the stroke, the box and the colour on every line it places', (t) => {
+  const dir = themed(t, {
+    position: 'top',
+    color: 'accent',
+    stroke: { color: 'background', width: 0.12 },
+    background: { color: 'background', margin: 0.4 },
+  });
+  const plan = planRender({ dir });
+  const script = filterText(plan);
+  const lines = plan.captions.cues.reduce((total, cue) => total + cue.lines.length, 0);
+  const times = (pattern) => (script.match(pattern) ?? []).length;
+
+  assert.equal(plan.captions.theme.position, 'top', 'the plan reports the theme it drew');
+  assert.ok(lines > 0, 'a cue per scene that says something, wrapped to the budget');
+  assert.equal(times(/borderw=7/g), lines, 'one stroke per line, in the width the line height gives');
+  assert.equal(times(/bordercolor=#0b1f3a/g), lines, 'in the role the theme names for it');
+  assert.equal(times(/box=1:boxcolor=#0b1f3a:boxborderw=24/g), lines, 'and a box behind each line');
+  assert.equal(times(/fontcolor=#f5a524/g), lines, 'the words in the colour the theme names');
+
+  const cue = plan.captions.cues[0];
+  assert.ok(cue.rect.y + cue.rect.height < plan.frame.height / 2, 'a top theme draws above the middle');
+  assert.ok(script.includes(`x=${cue.rect.x}:y=${cue.rect.y}:expansion=none`), 'on the row it measured');
+});
+
+test('a kit that states no caption theme draws the options this build has always drawn', (t) => {
+  const plan = planRender({ dir: withAudio(t) });
+  const script = filterText(plan);
+  const drawn = plan.captions.cues.reduce((total, cue) => total + cue.lines.length, 0);
+  const cardLines = plan.titles.reduce((total, card) => total + card.lines.length, 0);
+
+  assert.equal(plan.captions.theme.stated, false);
+  assert.equal((script.match(/drawtext=/g) ?? []).length, drawn + cardLines, 'the captions and the card are drawn');
+  assert.equal(script.includes('borderw='), false, 'with no stroke');
+  assert.equal(script.includes('box=1'), false, 'and no box');
+  assert.equal(script.includes(`fontcolor=${DRAWN_TEXT}`), true, 'in the colour this build has always used');
+});
+
+test('a cut that says no captions draws the card and none of the narration', (t) => {
+  const plan = planRender({ dir: cut(t) });
+  const script = filterText(plan);
+  const cardLines = plan.titles.reduce((total, card) => total + card.lines.length, 0);
+
+  assert.deepEqual(plan.captions.cues, [], 'nothing is placed when the edit data does not ask');
+  assert.equal((script.match(/drawtext=/g) ?? []).length, cardLines, 'the card, and nothing else');
+});
+
+test('a preview draws the caption where the delivery draws it, at its own size', (t) => {
+  const dir = themed(t, { position: 'center' });
+  const preview = planRender({ dir, longEdge: PREVIEW_LONG_EDGE });
+  const delivery = planRender({ dir });
+  const across = (plan) => {
+    const [cue] = plan.captions.cues;
+    return { bottom: (cue.rect.y + cue.rect.height) / plan.frame.height, height: cue.rect.height / plan.frame.height };
+  };
+
+  assert.equal(preview.frame.resolution, '270x480');
+  assert.ok(
+    Math.abs(across(preview).bottom - across(delivery).bottom) < 0.01,
+    'the band the theme moved to, in the frame it is drawn in',
+  );
+  assert.ok(Math.abs(across(preview).height - across(delivery).height) < 0.01);
+  assert.ok(
+    preview.captions.cues[0].rect.y + preview.captions.cues[0].rect.height <= preview.frame.height,
+    'and inside the preview rather than below it',
+  );
 });
 
 test('a kit that names fonts and no type is reported rather than drawn empty', (t) => {

@@ -471,7 +471,27 @@ promotes the heading below to a version and a date.
 
 ### 3. Assembly and export
 
-- **pending** · 2026-12-05 · State a caption theme in the kit — `style.caption_theme` was a
+- **pending** · 2026-12-05 · Draw the theme — `filterText` drew the cards and the end card and
+  left every caption to the `.srt` sidecar, so the theme the previous step resolved had nothing
+  to be drawn on. A cue is now a layer the graph draws, on the rule a card already keeps: the
+  scene it captions draws it, in the rectangle `src/overlays.js` measured, so a line is up for
+  exactly the seconds that scene is and a fade takes it up with the frame it sits on.
+  `drawtexts` takes the theme and adds the three options a theme can: `borderw=` and
+  `bordercolor=` for the stroke, in the width resolved from the line height, and `box=1` with
+  `boxcolor=` and `boxborderw=` for the background. A caller with no theme - every card, and a
+  kit that states no `captions` block - emits the option list this build has always emitted, so
+  a project that never wrote a theme renders as it did. `src/overlays.js` derives the band and
+  the line height from the theme's `position` and `scale` against the frame it is handed rather
+  than reading the pixels a kit was resolved to, and `planRender` scales a cue's rectangle into
+  the film's frame the way it scales a card's, so a preview draws the caption the delivery draws
+  at its own size. `plan.captions` reports the theme beside its cues, and `src/export.js`'s
+  caption file is now the sidecar beside the picture rather than the only place a caption lives.
+  Proved by `test/render.test.js`, which draws a stated theme and counts a stroke, a box and a
+  colour on every line, draws the same cut with no theme and asserts the lines carry none, and
+  measures a preview against its delivery - and by the graph test, whose first scene now carries
+  its caption before the fade takes the frame up.
+
+- **36d468f** · 2026-12-05 · State a caption theme in the kit — `style.caption_theme` was a
   string `planOverlays` reported and nothing drew, so every caption landed on one band in one size
   with no colour, stroke or box around it. A kit now states a `captions` block: `position` - `top`,
   `center` or `bottom`, each a band `src/overlays.js` owns and each the same height, so a theme

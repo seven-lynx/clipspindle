@@ -419,25 +419,29 @@ export function defaultCaptionTheme(frame) {
 /**
  * The frame a caption is wrapped and placed in: the picture's own numbers, moved by the theme.
  *
- * Two of them, and both are the theme's: the band a caption sits in, and the line height a scale
- * multiplies - from which the characters a line holds and the lines the band holds follow, because the
- * type is the budget. A theme that doubles the height of its lines gets half as many of them, which is
- * the whole point of a scale and the reason a caption that fits at one size is reported at another
- * rather than drawn past the edge.
+ * The two numbers a theme changes are derived from the frame at hand rather than read off the theme.
+ * `position` picks a band and `scale` multiplies the line height the shape solved for, so a preview and
+ * the delivery it is cut for place the same caption in the same place, proportionally - which is what
+ * `src/render.js` already does with a card's rectangle, and what a theme resolved once against one frame
+ * could not do.
  *
- * Everything else is the frame's, untouched: a card is placed in the frame rather than in a band, so the
- * theme belongs to the lines this returns and to nothing else.
+ * The characters a line holds and the lines a band holds follow from those two, because the type is the
+ * budget: a theme that doubles the height of its lines gets half as many of them, which is the whole
+ * point of a scale and the reason a caption that fits at one size is reported at another rather than
+ * drawn past the edge. Everything else is the frame's, untouched - a card is placed in the frame rather
+ * than in a band, so the theme belongs to the lines this returns and to nothing else.
  */
 function captionFrame(frame, theme) {
   const usable = frame.width - frame.margin * 2;
-  const lineHeight = Math.max(1, Math.round(theme.line_height));
+  const lineHeight = Math.max(1, Math.round(frame.line_height * theme.scale));
+  const band = captionBand(frame.height, theme.position);
 
   return {
     ...frame,
-    band: theme.band,
+    band,
     line_height: lineHeight,
     chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * frame.advance))),
-    max_lines: Math.max(1, Math.floor((theme.band.bottom - theme.band.top) / lineHeight)),
+    max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
   };
 }
 

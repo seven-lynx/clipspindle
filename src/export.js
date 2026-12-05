@@ -129,9 +129,9 @@ function srtTime(seconds) {
  * The captions of a film as one caption file: every cue in cut order, in the time it is on screen and
  * with the lines `src/overlays.js` already wrapped.
  *
- * A sidecar rather than type burnt into the picture, because a renderer that draws text needs a font
- * this project does not name yet - and a caption a viewer can turn off is never a caption that lost
- * half its words.
+ * A sidecar beside the picture rather than the only place a caption lives: `src/render.js` draws those
+ * lines in the type the theme states, and this file carries the same ones in the seconds they are up,
+ * for the players, upload forms and translators that read text rather than pixels.
  */
 export function srtText(cues) {
   return cues

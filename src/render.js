@@ -557,10 +557,13 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   // The overlays are read, not recomputed: `src/overlays.js` owns where a caption sits and whether it
   // fits, and a plan that placed text a second way would be the second opinion its header refuses.
   // They are wrapped to the budget the kit's own type allows, and a project that wrote no kit gets the
-  // estimate that module documents rather than a film whose captions were measured by nobody.
+  // estimate that module documents rather than a film whose captions were measured by nobody. The theme
+  // is the kit's, resolved against the frame this film is drawn in, so the stroke and the box below are
+  // the pixels this frame is drawn at - and `src/overlays.js` re-derives the band and the line height
+  // for its own frame, the way a card's rectangle is scaled rather than placed twice.
   let overlays;
   try {
-    overlays = planOverlays({ dir: loaded.dir, font: typeFile });
+    overlays = planOverlays({ dir: loaded.dir, font: typeFile, theme: brand?.captions ?? null });
   } catch (error) {
     if (error instanceof OverlayError) throw new RenderError(error.message, error);
     throw error;
@@ -602,7 +605,16 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
 
   const captions = {
     enabled: overlays.captions.enabled,
-    cues: overlays.captions.cues,
+    // The lines ride the report the way the cards do, moved into the frame this film is drawn in: the
+    // rectangle `src/overlays.js` measured against the project's resolution is that module's answer, and
+    // `filterText` draws it rather than measuring the words a second time.
+    cues: overlays.captions.cues.map((layer) => ({
+      ...layer,
+      rect: layer.rect === null ? null : scaleRect(layer.rect, overlays.frame, frame),
+    })),
+    // What those lines are drawn in: the theme the kit states, resolved by `src/brand.js` against this
+    // frame, or the band and line height this build has always drawn with when no kit states one.
+    theme: overlays.captions.theme,
     // Whether those lines were wrapped to a measurement of the kit's own type or to the estimate: a
     // film whose captions were placed by nobody's metrics is a different fact from one that was.
     measured: overlays.frame.measured,
@@ -757,9 +769,32 @@ function endCardSegment(brand, start_seconds) {
  * it: the rectangle is as many lines high as the layer holds, so one line of it is one line height,
  * at whichever size the rectangle was measured. `expansion=none` because a card is words a person
  * wrote - a `%` in one is a percent sign, not the start of a template.
+ *
+ * `theme` is the caption theme, and the three options it can add are the whole of what a theme draws:
+ * `borderw=` for the stroke, widened by `bordercolor=` when the kit names a role for it, and `box=1`
+ * with `boxcolor=` and `boxborderw=` for the background behind the words. A card is drawn in none of
+ * them - it is the film's own words rather than a caption's - so a caller that names no theme emits the
+ * option list this build has always emitted, byte for byte, which is what keeps a project that states no
+ * theme rendering as it did. A background with no colour resolved draws no box, because `drawtext` would
+ * fill it with its own default rather than with a colour nobody named.
  */
-function drawtexts(layer, { color, font }) {
+function drawtexts(layer, { color, font, theme = null }) {
   const size = Math.round(layer.rect.height / layer.lines.length);
+  const stroke =
+    theme === null || theme.stroke.width <= 0
+      ? []
+      : [
+          `borderw=${theme.stroke.width}`,
+          ...(theme.stroke.color === null ? [] : [`bordercolor=${escapeGraph(theme.stroke.color)}`]),
+        ];
+  const box =
+    theme === null || theme.background.color === null
+      ? []
+      : [
+          'box=1',
+          `boxcolor=${escapeGraph(theme.background.color)}`,
+          ...(theme.background.margin > 0 ? [`boxborderw=${theme.background.margin}`] : []),
+        ];
 
   return layer.lines.map((line, index) =>
     `drawtext=${[
@@ -767,6 +802,8 @@ function drawtexts(layer, { color, font }) {
       ...(font === null ? [] : [font]),
       `fontsize=${size}`,
       `fontcolor=${escapeGraph(color)}`,
+      ...stroke,
+      ...box,
       `x=${layer.rect.x}`,
       `y=${layer.rect.y + index * size}`,
       'expansion=none',
@@ -786,18 +823,29 @@ function drawtexts(layer, { color, font }) {
  * for exactly the seconds that scene is and a fade takes them up with the frame they sit on - no time
  * arithmetic, and nothing to go wrong when a fade shortens the film. The kit's end card is a scene of
  * its own for the same reason: the words are up for exactly the seconds the card is held, and the
- * segment that holds them is the one `duration_seconds` counts.
+ * segment that holds them is the one `duration_seconds` counts. A caption rides the scene it captions
+ * on the same fact - a cue's window is its scene's, so a line is up for exactly the seconds that scene
+ * is in the film, at whatever size the theme draws it.
  */
 export function filterText(plan) {
   const { frame } = plan;
   const lines = [];
   const font = titleFont(plan.brand);
   const cards = new Map();
+  const cues = new Map();
 
   // One card per scene: a drawn scene states one `on_screen_text`, and a layer that did not fit keeps
   // no rectangle to be drawn in - its `overlay-overflow` finding is the whole of what it says.
   for (const layer of plan.titles ?? []) {
     if (layer.placed && layer.rect !== null && !cards.has(layer.scene)) cards.set(layer.scene, layer);
+  }
+
+  // One caption per scene, on the same rule: a cue that did not fit is reported and not drawn. The cut's
+  // captions are drawn here rather than by a `subtitles` filter, because where a line sits and what it is
+  // drawn in are this plan's answers - the filter would place text a second way, and the sidecar
+  // `src/export.js` writes stays the text a player or an upload form reads.
+  for (const layer of plan.captions?.enabled === true ? plan.captions.cues : []) {
+    if (layer.placed && layer.rect !== null && !cues.has(layer.scene)) cues.set(layer.scene, layer);
   }
 
   plan.scenes.forEach((scene, index) => {
@@ -813,6 +861,14 @@ export function filterText(plan) {
 
     const card = cards.get(scene.id);
     if (card !== undefined) chain.push(...drawtexts(card, { color: layerColor(plan, card), font }));
+
+    const cue = cues.get(scene.id);
+    if (cue !== undefined) {
+      // The theme's colour where it names one, and then the film's text role and this build's constant -
+      // the one order `layerColor` keeps for every other layer of the film.
+      const theme = plan.captions.theme ?? null;
+      chain.push(...drawtexts(cue, { color: theme?.color ?? layerColor(plan, cue), font, theme }));
+    }
 
     if (index === 0 && scene.transition_in === 'fade') {
       chain.push(`fade=t=in:st=0:d=${round(Math.min(FADE_SECONDS, scene.duration_seconds / 2))}`);
