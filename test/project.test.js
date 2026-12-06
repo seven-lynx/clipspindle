@@ -18,6 +18,8 @@ import {
   readProject,
   validateProject,
 } from '../src/project.js';
+import { status } from '../src/status.js';
+import { validate } from '../src/validate.js';
 import { parse, toValue } from '../src/yaml.js';
 
 const read = (rel) =>
@@ -162,6 +164,75 @@ test('a file the subset refuses keeps the file name and the line', (t) => {
 test('the worked examples, with their media present, have nothing to report', (t) => {
   assert.deepEqual(validateProject(readProject(fixture(t))), []);
 });
+
+test('a file stating a version this build does not read is refused, naming both numbers', (t) => {
+  const newer = (text) => text.replace(/^schema_version: \d+$/m, 'schema_version: 2');
+
+  for (const [file, override] of [
+    [PROJECT_FILE, { project: newer(PROJECT) }],
+    ['storyboard.yaml', { storyboard: newer(STORYBOARD) }],
+    ['edit/rough-cut.yaml', { roughCut: newer(ROUGH_CUT) }],
+  ]) {
+    const dir = fixture(t, override);
+
+    assert.throws(
+      () => readProject(dir),
+      (error) => {
+        assert.ok(error instanceof ProjectError, 'a refusal is an error, not a finding');
+        assert.match(error.message, new RegExp(`^${file.replace(/[/.]/g, '\\$&')}: `), 'it names the file');
+        assert.match(error.message, /schema_version 2 is newer than 1/, 'the version found, and the one supported');
+        return true;
+      },
+      `${file} from a newer build is refused rather than rewritten`,
+    );
+  }
+});
+
+test('a file stating no version at all is a file a person typed, and it reads', (t) => {
+  const unversioned = (text) => text.replace(/^schema_version: \d+\n/m, '');
+  const loaded = readProject(
+    fixture(t, {
+      project: unversioned(PROJECT),
+      storyboard: unversioned(STORYBOARD),
+      roughCut: unversioned(ROUGH_CUT),
+    }),
+  );
+
+  assert.equal(loaded.project.schema_version, undefined, 'and nothing is added to the data it hands back');
+  assert.equal(loaded.storyboard.schema_version, undefined);
+  assert.deepEqual(validateProject(loaded), [], 'the project it describes is the same one');
+});
+
+test('a file stating a version this build has grown past is read, not refused', (t) => {
+  const older = (text) => text.replace(/^schema_version: \d+$/m, 'schema_version: 0');
+  const dir = fixture(t, {
+    project: older(PROJECT),
+    storyboard: older(STORYBOARD),
+    roughCut: older(ROUGH_CUT),
+  });
+
+  assert.equal(readProject(dir).project.schema_version, 0, 'only a newer file is the case to refuse');
+  assert.deepEqual(codes(dir), [], 'nothing has been removed since, so there is nothing to fill');
+});
+
+test('every caller reports that refusal in the reader\'s words, not as a stack', (t) => {
+  const dir = fixture(t, { project: PROJECT.replace(/^schema_version: \d+$/m, 'schema_version: 2') });
+
+  for (const caller of [status, validate]) {
+    assert.throws(
+      () => caller(dir),
+      /schema_version 2 is newer than 1/,
+      `${caller.name} reports the sentence the reader wrote`,
+    );
+  }
+
+  // `preview`, `export`, the page and a run reach the same read rather than one of their own, which
+  // is why the two above stand for all of them.
+  for (const rel of ['src/status.js', 'src/validate.js', 'src/export.js', 'gui/server.js', 'src/jobs.js']) {
+    assert.match(read(rel), /readProject\(/, `${rel} reads the project through the one door`);
+  }
+});
+
 
 test('a named file that is not there is one finding, with its path and its scene', (t) => {
   const dir = fixture(t, {

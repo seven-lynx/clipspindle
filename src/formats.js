@@ -8,11 +8,29 @@
 // future GUI is a second caller rather than a second pipeline.
 
 /**
- * The version stamped into each of the three project files this release writes. A reader that
- * meets a higher number has met a project from a newer ClipSpindle and should say so rather than
- * guess at the missing fields.
+ * The version stamped into each of the three project files this release writes.
+ *
+ * `readProject` compares it, and `docs/formats.md` states the rule beside the number: a file stating
+ * a higher version is refused, because a project from a newer ClipSpindle is one to open with that
+ * build rather than to rewrite with this build's understanding of the fields it has never seen.
  */
 export const SCHEMA_VERSION = 1;
+
+/**
+ * The `schema_version` a file states when it is one this build does not read, or `null`.
+ *
+ * Two cases are not a refusal. A file stating no version at all is a file a person typed, and every
+ * writer here stamps one, so it is read as the version this build writes. A version below this
+ * build's is read and filled forward, which is only sound while filling is additive.
+ *
+ * A value that is not a whole number - a word, a fraction - is no version a comparison can hold, so
+ * it is read as none stated: the rule `src/status.js` already keeps for the same field, where a
+ * version that is not a number is reported as unset rather than printed as the file spells it.
+ */
+export function unsupportedVersion(data) {
+  const stated = data?.schema_version;
+  return Number.isInteger(stated) && stated > SCHEMA_VERSION ? stated : null;
+}
 
 /**
  * What a scene's `visual.type` may be - every way a scene can be filled with something.

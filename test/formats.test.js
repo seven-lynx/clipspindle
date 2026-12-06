@@ -580,6 +580,25 @@ test('the doc states the schema version the module exports', () => {
   assert.equal(Number(stated[1]), SCHEMA_VERSION);
 });
 
+// The number is half of it. The other half is what a reader does with a version it does not know,
+// and which of the three cases is not a refusal at all - a person who meets the refusal has to be
+// able to read it as a rule rather than as the tool having broken.
+test('the doc says what a reader does with a version this build does not read', () => {
+  const text = doc
+    .slice(doc.indexOf('Schema version:'), doc.indexOf('## The brief'))
+    .replace(/\s+/g, ' ');
+
+  assert.match(text, /stating a version above `1` is refused/, 'a newer file is refused');
+  assert.match(text, /both numbers in the sentence/, 'and the refusal names both of them');
+  assert.match(text, /filled forward/, 'an older one is read, not refused');
+  assert.match(text, /no `schema_version` at all/, 'absence is stated as its own case');
+  assert.match(text, /read as version `1`/, 'and it reads as the version this build writes');
+  assert.ok(
+    read('src/project.js').includes('versionRefusal'),
+    'the reader the doc describes is the one in the tree',
+  );
+});
+
 test('the doc works one example of each file, one of the record and one of a kit', () => {
   assert.equal(examples(doc).length, FILES.length + 3, 'the lede adds no yaml block of its own');
   for (const file of FILES) {

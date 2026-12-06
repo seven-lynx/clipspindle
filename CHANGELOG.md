@@ -16,7 +16,19 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · A backend that never answers is a call that fails — a `local` run
+- **pending** · 2026-12-05 · Refuse a schema this build does not know — `SCHEMA_VERSION` was stamped
+  into every file this tree writes and compared with nothing, so a project from a build that knows a
+  newer version was opened, planned, cut and written back: the unknown fields survived only because
+  the rewrites carry `schema_version` forward, which kept the number honest while the file was
+  rewritten from an out-of-date reading of it. `readProject` compares it now - a file stating a
+  version above `1` is a `ProjectError` naming the version found and the one supported, and every
+  caller goes through that one read, so `status`, `validate`, `preview`, `export`, a run and the
+  page report the sentence without a rule of their own. A file at `1` or below reads as it did, and
+  a file stating no version is read as `1`, because every writer here stamps one.
+  `src/formats.js`, `src/project.js`, `docs/formats.md`, `test/project.test.js`,
+  `test/formats.test.js`. Proved by `test/project.test.js`.
+
+- **8780155** · 2026-12-05 · A backend that never answers is a call that fails — a `local` run
   settled on its program's `close` and nothing else, so a generator that stopped answering kept its
   scene in flight, the job open and `jobs/gpu.lock` held: the next run was refused for a job that
   had stopped being alive an hour earlier, and `retrying` had nothing to retry. A call is held to

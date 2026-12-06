@@ -38,6 +38,14 @@ project - so nothing there has to exist, and nothing there is promised to a seco
 
 Schema version: `1`
 
+That number is the version of the format, and every file a writer here stamps carries it. A reader
+compares it: a file stating a version above `1` is refused by name, both numbers in the sentence,
+because a project from a newer ClipSpindle holds fields this build has never seen and rewriting it
+from this build's understanding would drop them. A version below `1` is read and filled forward, which
+is sound only while the filling is additive. A file stating no `schema_version` at all is a file a
+person typed, and it is read as version `1`: every writer stamps one, so absence means hand-written
+rather than newer.
+
 ## The brief
 
 `brief.md` is the first file a person writes and the only one a later command drafts from: `plan`

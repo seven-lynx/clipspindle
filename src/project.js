@@ -4,9 +4,10 @@
 // Two halves, and the difference between them is the whole point of this module:
 //
 //   readProject     the files a person wrote, as the plain data they hold, plus every media
-//                   reference resolved against the project directory. A file that cannot be read
-//                   or that the YAML subset refuses is a `ProjectError` naming the file - the
-//                   reader cannot hand a caller half a project and let it guess at the rest.
+//                   reference resolved against the project directory. A file that cannot be read,
+//                   that the YAML subset refuses, or that states a `schema_version` this build does
+//                   not read is a `ProjectError` naming the file - the reader cannot hand a caller
+//                   half a project and let it guess at the rest.
 //   validateProject what is wrong with what was read: findings returned as data, in file order,
 //                   never a throw. `validate` has to report three faults at once, and "the
 //                   duration is zero" is not an exceptional condition - it is the answer.
@@ -21,7 +22,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
 
-import { VISUAL_TYPES } from './formats.js';
+import { SCHEMA_VERSION, VISUAL_TYPES, unsupportedVersion } from './formats.js';
 import { YamlError, parse, toValue } from './yaml.js';
 
 /** The three files a project is made of, at the paths `docs/formats.md` gives them. */
@@ -59,6 +60,10 @@ export class ProjectError extends Error {
  * Absent is the caller's decision: `project.yaml` is required and a missing one is an error, while
  * a project halfway through planning has no storyboard yet and that is a state to report, not one
  * to refuse.
+ *
+ * A file stating a `schema_version` above this build's is a `ProjectError` and not a tree, for the
+ * reason the header gives: the fields such a file carries are ones nothing here has a name for, so
+ * reading it as this version would be a rewrite that drops them.
  */
 function readTree(dir, file) {
   let text;
@@ -69,12 +74,36 @@ function readTree(dir, file) {
     throw new ProjectError(`${file}: ${error.message}`, error);
   }
 
+  let data;
   try {
-    return toValue(parse(text));
+    data = toValue(parse(text));
   } catch (error) {
     if (error instanceof YamlError) throw new ProjectError(`${file}: ${error.message}`, error);
     throw error;
   }
+
+  const refused = versionRefusal(file, data);
+  if (refused !== null) throw new ProjectError(refused);
+  return data;
+}
+
+/**
+ * The sentence a file stating a version this build does not read earns, or `null` when it reads.
+ *
+ * Both numbers are in it - the version the file states and the one this build writes - because the
+ * person reading it has to decide whether to update the tool or to open the project with the build
+ * that wrote it, and a refusal naming one number leaves them guessing at the other.
+ *
+ * Exported because `src/storyboard.js` reads `storyboard.yaml` through its own door - the tree an
+ * edit prints the file back from - and one file refused in two wordings would be two rules.
+ */
+export function versionRefusal(file, data) {
+  const stated = unsupportedVersion(data);
+  if (stated === null) return null;
+  return (
+    `${file}: schema_version ${stated} is newer than ${SCHEMA_VERSION}, the version this build ` +
+    'writes - open the project with the ClipSpindle that wrote it'
+  );
 }
 
 /**
@@ -134,6 +163,10 @@ function collectMedia(dir, storyboard, roughCut) {
  * data they hold with nothing added, and `media` holding each reference as written, the path it
  * resolves to, and whether it left the project. Nothing in the returned data is rewritten, so a
  * storyboard can be read, changed and written back without carrying fields that were never in it.
+ *
+ * Throws `ProjectError` for a directory that is not a project, for a file that will not read, and
+ * for a file stating a `schema_version` this build does not read - so every caller of this
+ * function, from `status` to the interface, reports one sentence rather than a stack.
  */
 export function readProject(dir) {
   const root = resolve(dir);
