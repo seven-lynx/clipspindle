@@ -1,7 +1,7 @@
 // The timeline: the rough cut as rows a person reorders and retimes, written back into
 // `edit/rough-cut.yaml` - the edit data `preview`, `export` and the interface all read.
 //
-// Five decisions hold the module together:
+// Six decisions hold the module together:
 //
 //   the file is the film      `src/render.js` walks `scenes` in file order and starts each scene at
 //                             its own `start_seconds`, so the order of those entries *is* the order
@@ -22,6 +22,11 @@
 //                             later step adds - is printed back untouched, the rule `assembleProject`
 //                             keeps: the file is the person's edit data, and reordering a film is
 //                             not rewriting the mix under it.
+//   a write names what it read
+//                             the cut carries a `revision`, a caller states the one it read, and a
+//                             write naming another - or naming none once the file states one - is
+//                             refused rather than laid on top. Two writers and one file is a person's
+//                             own mistake, and it reads like one instead of like a drag that vanished.
 //   a state, not a failure    a project with no cut reports no scene instead of throwing, because
 //                             "nothing assembled yet" is a state the interface draws from data.
 //                             Only an edit the cut cannot honour refuses, and that sentence names
@@ -35,7 +40,13 @@ import { dirname, join } from 'node:path';
 
 import { CUT_TRANSITION, OPENING_TRANSITION, TRANSITIONS } from './assemble.js';
 import { previewProject } from './export.js';
-import { SCHEMA_VERSION } from './formats.js';
+import {
+  REVISION_KEY,
+  SCHEMA_VERSION,
+  bumpedRevision,
+  revisionOf,
+  revisionValue,
+} from './formats.js';
 import { ROUGH_CUT_FILE, STORYBOARD_FILE, readProject, sceneLabel } from './project.js';
 import { DEFAULT_RENDERER } from './render.js';
 import { stringify } from './yaml.js';
@@ -43,10 +54,10 @@ import { stringify } from './yaml.js';
 /**
  * The keys this module writes. Every other block in the file is the author's and is printed back.
  *
- * The same three `src/assemble.js` owns, for the same reason: the schedule is the cut, and a block
- * nobody here wrote is a decision nobody here made.
+ * The same `src/assemble.js` owns, and the revision with them: a number describing the schedule this
+ * module just replaced is one it states for itself rather than carries forward.
  */
-const OWNED_KEYS = Object.freeze(['schema_version', 'storyboard', 'scenes']);
+const OWNED_KEYS = Object.freeze(['schema_version', REVISION_KEY, 'storyboard', 'scenes']);
 
 /** The decimals a start time is held to: milliseconds, the precision the cut places a scene at. */
 const PRECISION = 1000;
@@ -62,6 +73,20 @@ export class TimelineError extends Error {
   constructor(message, cause) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = 'TimelineError';
+  }
+}
+
+/**
+ * A write naming a revision the cut has moved past.
+ *
+ * A `TimelineError`, for the reason that class gives: the file it would have replaced is one the
+ * person who owns the project can look at. A class of its own because the interface answers it with
+ * a 409 and the cut as it stands, where every other refusal here is a 400 and a sentence.
+ */
+export class RevisionError extends TimelineError {
+  constructor(message, cause) {
+    super(message, cause);
+    this.name = 'RevisionError';
   }
 }
 
@@ -139,12 +164,16 @@ function carried(roughCut) {
 /**
  * The timeline of the project in `dir`: the cut in film order, and what it does not hold.
  *
- * Returns `{ dir, relative, scenes, skipped, unplaced, duration_seconds }`. A row is
+ * Returns `{ dir, relative, revision, scenes, skipped, unplaced, duration_seconds }`. A row is
  * `{ id, start_seconds, duration_seconds, transition_in, type, path }`: the scene's id as the cut
  * names it, where it starts, how long the storyboard says it lasts, how it joins the row before it,
  * and the visual a person recognises it by. `skipped` holds the entries this page cannot draw - a
  * scene the storyboard no longer holds, an entry with no start time - each with the reason, and
  * `unplaced` names the storyboard's scenes the cut does not hold.
+ *
+ * `revision` is the number the file states, or `null` when it states none - a cut written before the
+ * key existed, or one an `assemble` rebuilt. A caller holds it and states it back to `writeTimeline`,
+ * which is how a write that never saw the current file is refused instead of laid on top of it.
  *
  * A project with no cut is a timeline of no scene rather than a failure, so the interface can draw
  * "nothing assembled yet" from the same answer it draws a film from.
@@ -205,11 +234,30 @@ export function timelineOf({ dir } = {}) {
   return {
     dir: loaded.dir,
     relative: ROUGH_CUT_FILE,
+    revision: revisionOf(loaded.roughCut),
     scenes,
     skipped,
     unplaced: [...byId.keys()].filter((id) => !held.has(id)),
     duration_seconds: last === undefined ? 0 : round(last.start_seconds + last.duration_seconds),
   };
+}
+
+/**
+ * The sentence a write naming a revision the cut has moved past earns.
+ *
+ * Both revisions and the count of entries the file holds now, because the person reading it has to
+ * decide whether to read the cut again or to undo somebody else's edit, and the difference between
+ * "you never named one" and "you named another" is the difference between an old caller and a stale
+ * one.
+ */
+function staleRevision(named, held, count) {
+  const scenes = count === 1 ? 'scene' : 'scenes';
+
+  return named === null
+    ? `${ROUGH_CUT_FILE}: this write states no revision and the file holds ${held} - a write names ` +
+        `the revision it read, and the cut holds ${count} ${scenes} now`
+    : `${ROUGH_CUT_FILE}: revision ${named} is not the revision the file holds (${held ?? 'none'}) - ` +
+        `the cut holds ${count} ${scenes} now; read it again`;
 }
 
 /**
@@ -224,12 +272,19 @@ export function timelineOf({ dir } = {}) {
  * Returns the timeline as the file now reads, plus `path` and `dropped`: the ids a previous cut
  * named that the storyboard no longer holds, which `assemble` reports for the same reason.
  *
+ * `revision` is the revision the caller read - `timelineOf` hands it back - and the write states one
+ * past it in the file. A write naming a revision the file has moved past is refused rather than
+ * applied, and so is a write naming none when the file states one: absence there is a caller written
+ * before the key existed, not a caller with nothing to say. The first write of a file stating none is
+ * not refused, because there is nothing to have moved on from.
+ *
  * Throws `TimelineError` for a project with no cut, an id the storyboard or the cut does not hold, a
  * scene named twice, a scene of the cut left out, a start time no film can begin at, and a
- * transition the renderer cannot draw; `ProjectError` from `readProject` for a directory that is not
+ * transition the renderer cannot draw; `RevisionError` - a `TimelineError` - for a write naming a
+ * revision the cut has moved past; `ProjectError` from `readProject` for a directory that is not
  * a project; and `TypeError` for a `scenes` that is not a list.
  */
-export function writeTimeline({ dir, scenes } = {}) {
+export function writeTimeline({ dir, scenes, revision } = {}) {
   if (!Array.isArray(scenes) || scenes.length === 0) {
     throw new TypeError("writeTimeline needs scenes: the cut's ids in the order the film plays them");
   }
@@ -331,12 +386,20 @@ export function writeTimeline({ dir, scenes } = {}) {
     );
   }
 
+  // The edit is sound; the question left is whether the file it is about to replace is still the one
+  // the caller read. Asked here rather than first, so a list with a fault in it is answered by the
+  // fault rather than by the revision.
+  const carries = revisionOf(loaded.roughCut);
+  const named = revisionValue(revision);
+  if (named !== carries) throw new RevisionError(staleRevision(named, carries, current.length));
+
   const path = join(loaded.dir, ROUGH_CUT_FILE);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(
     path,
     stringify({
       schema_version: SCHEMA_VERSION,
+      [REVISION_KEY]: bumpedRevision(loaded.roughCut),
       storyboard: STORYBOARD_FILE,
       scenes: written,
       ...carried(loaded.roughCut),

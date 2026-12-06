@@ -96,6 +96,9 @@ Options:
                       Absent: no budget.
   --scenes <list>     timeline: write the cut - the ids in the order the film plays them, each with
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
+  --revision <n>      timeline: the revision of the cut this write replaces - the number the read
+                      printed. Absent: a write of a cut that states none, which a cut already
+                      rewritten here or by the page is not.
   --name <name>       variant, brand: apply the named alternate, or the named kit to the frame, in
                       memory - its findings, what it moved or placed, and the summary that counts it.
   --record <name>     variant: record an alternate under this name, from the targets --patch names.
@@ -299,6 +302,24 @@ function scenesFrom(list) {
 }
 
 /**
+ * `--revision` as the number a write names: the revision the read printed, and not a guess at one.
+ *
+ * A value that is not a whole revision is the command line's mistake rather than the project's, so
+ * it is a `UsageError` - the split `scenesFrom` draws for a list that does not parse. Absent stays
+ * absent: a write of a cut that states no revision names none.
+ */
+function revisionFrom(stated) {
+  if (stated === undefined) return undefined;
+
+  const revision = Number(stated);
+  if (!/^\d+$/.test(stated) || revision < 1) {
+    throw new UsageError(`--revision is the number the read printed, a whole one from 1, not ${show(stated)}`);
+  }
+
+  return revision;
+}
+
+/**
  * The patch a `--patch` file states, read with the same reader the project's own files go through.
  *
  * A file the YAML subset will not read is the person's file rather than the project's, and it is
@@ -374,6 +395,14 @@ function recordAlternate({ dir, name, patch }) {
 }
 
 /**
+ * The revision a cut states, as the line that prints it - and nothing when the file states none,
+ * which is a cut written before the key or one `assemble` rebuilt from the assets.
+ */
+function revisionNote(timeline) {
+  return timeline.revision === null ? '' : `, revision ${timeline.revision}`;
+}
+
+/**
  * The cut as a person reads it: the file, how long it runs, and a row per scene in film order.
  *
  * The read and the write print the same rows - a written timeline is a read one with a "written"
@@ -387,7 +416,7 @@ function timelineRows(timeline) {
   return [
     timeline.scenes.length === 0
       ? `${timeline.relative}: no scene yet - assemble the project first`
-      : `${timeline.relative}: ${timeline.scenes.length} ${count}, ${seconds(timeline.duration_seconds)}`,
+      : `${timeline.relative}: ${timeline.scenes.length} ${count}, ${seconds(timeline.duration_seconds)}${revisionNote(timeline)}`,
     ...timeline.scenes.map(
       (scene, index) =>
         `  ${line(String(index + 1), scene.id, seconds(scene.start_seconds), seconds(scene.duration_seconds), scene.transition_in, scene.type)}`,
@@ -841,7 +870,7 @@ const COMMANDS = {
   timeline: {
     summary: 'Read the cut in film order, or rewrite it with --scenes.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, ['scenes'], 'timeline', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['scenes', 'revision'], 'timeline', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -868,7 +897,11 @@ const COMMANDS = {
         return 0;
       }
 
-      const written = writeTimeline({ dir, scenes: scenesFrom(flags.scenes) });
+      const written = writeTimeline({
+        dir,
+        scenes: scenesFrom(flags.scenes),
+        revision: revisionFrom(flags.revision),
+      });
 
       if (flags.json) {
         process.stdout.write(`${JSON.stringify(written, null, 2)}\n`);
@@ -879,7 +912,7 @@ const COMMANDS = {
 
       process.stdout.write(
         [
-          `${written.relative}: written - ${written.scenes.length} ${count}, ${seconds(written.duration_seconds)}`,
+          `${written.relative}: written - ${written.scenes.length} ${count}, ${seconds(written.duration_seconds)}${revisionNote(written)}`,
           ...timelineRows(written).slice(1),
           ...(written.dropped.length === 0 ? [] : [`  ${line('dropped', written.dropped.join(', '))}`]),
           '',

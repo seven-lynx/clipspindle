@@ -110,7 +110,15 @@ test('the page is two files, served from the package rather than from the projec
   const script = await fetch(`${base}/app.js`);
   assert.equal(script.status, 200);
   assert.match(script.headers.get('content-type'), /text\/javascript/);
-  assert.match(await script.text(), /async function api\(/, 'the only fetch path is in that module');
+
+  const page = await script.text();
+  assert.match(page, /async function api\(/, 'the only fetch path is in that module');
+  assert.match(page, /revision: timeline\?\.revision/, 'and a save states the revision it read');
+  assert.match(
+    page,
+    /error\.body\?\.timeline/,
+    'a refusal that carries the cut is drawn from that answer rather than fetched again',
+  );
 });
 
 test('the project the interface reports is the object status makes', async (t) => {
@@ -222,6 +230,7 @@ test('the timeline is the cut, read and written through the engine', async (t) =
     ['scene-01', 'scene-02', 'scene-03'],
     'the cut `assemble` wrote, in the order it plays',
   );
+  assert.equal(read.body.timeline.revision, null, 'and it states no revision: a cut no reader has held');
 
   const written = await ask(base, '/api/timeline', {
     scenes: [
@@ -229,6 +238,7 @@ test('the timeline is the cut, read and written through the engine', async (t) =
       { id: 'scene-01', start_seconds: 4 },
       { id: 'scene-02', start_seconds: 9 },
     ],
+    revision: read.body.timeline.revision,
   });
 
   assert.equal(written.code, 200);
@@ -242,10 +252,35 @@ test('the timeline is the cut, read and written through the engine', async (t) =
     [0, 4, 9],
     'and the answer is what the file says, not what the page sent',
   );
+  assert.equal(written.body.timeline.revision, 1, 'the write states which writing it left');
 
   const refused = await ask(base, '/api/timeline', { scenes: [{ id: 'scene-09' }] });
   assert.equal(refused.code, 400);
   assert.match(refused.body.error, /scene-09 is not a scene of this project/);
+
+  const rows = [
+    { id: 'scene-01', start_seconds: 0 },
+    { id: 'scene-03', start_seconds: 4 },
+    { id: 'scene-02', start_seconds: 9 },
+  ];
+
+  const again = await ask(base, '/api/timeline', {
+    scenes: rows,
+    revision: written.body.timeline.revision,
+  });
+  assert.equal(again.code, 200, 'the revision the page read is the one it may name');
+  assert.equal(again.body.timeline.revision, 2);
+
+  const stale = await ask(base, '/api/timeline', { scenes: rows, revision: 1 });
+  assert.equal(stale.code, 409, 'a file that moved is a 409, not a 400: this caller has to look first');
+  assert.match(stale.body.error, /revision 1 is not the revision the file holds \(2\)/);
+  assert.match(stale.body.error, /the cut holds 3 scenes now/);
+  assert.deepEqual(
+    stale.body.timeline.scenes.map((scene) => scene.id),
+    ['scene-01', 'scene-03', 'scene-02'],
+    'the refusal carries the cut as it now stands, so the page has nothing left to ask for',
+  );
+  assert.equal(readProject(dir).roughCut.revision, 2, 'and the refused write wrote nothing');
 
   const wrong = await ask(base, '/api/preview');
   assert.equal(wrong.code, 405);

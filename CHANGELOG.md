@@ -16,7 +16,22 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · Refuse a schema this build does not know — `SCHEMA_VERSION` was stamped
+- **pending** · 2026-12-05 · A write names the revision it read — the cut was written whole from two
+  places, `timeline --scenes` and the page's save, and neither said what it had read, so a person
+  with both open lost the slower drag without a message. The cut and the storyboard carry a
+  `revision` now: a write states the one it read, one more of it is stamped, and a write naming a
+  revision the file has moved past - or naming none once the file states one - is refused with both
+  numbers and the count of scenes the file holds now. `timeline --revision` is that number for a
+  script. The interface answers the refusal with a 409 and the cut as it stands, and the page draws
+  both, so a stale drag is a sentence and the real strip rather than an overwrite. `assemble` states
+  no revision, because a cut rebuilt from the assets is a film no reader has held: a page that held
+  the old one is refused and reads it again. `src/formats.js`, `src/timeline.js`,
+  `src/storyboard.js`, `src/assemble.js`, `bin/clipspindle.js`, `gui/server.js`, `gui/app.js`,
+  `docs/formats.md`, `test/timeline.test.js`, `test/gui.test.js`, `test/cli.test.js`,
+  `test/formats.test.js`, `test/planner.test.js`, `test/generate.test.js`. Proved by
+  `test/timeline.test.js`.
+
+- **b753f4e** · 2026-12-05 · Refuse a schema this build does not know — `SCHEMA_VERSION` was stamped
   into every file this tree writes and compared with nothing, so a project from a build that knows a
   newer version was opened, planned, cut and written back: the unknown fields survived only because
   the rewrites carry `schema_version` forward, which kept the number honest while the file was

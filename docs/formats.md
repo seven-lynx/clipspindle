@@ -159,6 +159,7 @@ can be replaced without rebuilding the project.
 
 ```yaml
 schema_version: 1
+revision: 2
 title: "Spring feature launch"
 scenes:
   - id: scene-01
@@ -187,6 +188,13 @@ scenes:
       status: planned
 ```
 
+`revision` is the writing of the file rather than of a scene: the tool stamps one more of it each
+time it rewrites the storyboard, and a caller that read the file states the number back when it
+writes. A write naming a revision the file has moved past is refused - both numbers and the count of
+scenes the file holds now in the sentence - so an edit made from a stale reading is a message rather
+than a scene quietly restored. A file stating no `revision` is one written before the key existed: it
+reads as it stands, and the first write the tool makes adds the number.
+
 ## edit/rough-cut.yaml
 
 The edit decisions, kept apart from the storyboard so that revising one does not mean revising the
@@ -195,6 +203,7 @@ rough cut refers to scenes by id and never restates their content.
 
 ```yaml
 schema_version: 1
+revision: 3
 storyboard: "storyboard.yaml"
 scenes:
   - id: scene-01
@@ -214,6 +223,14 @@ captions:
   enabled: true
   language: "en"
 ```
+
+`revision` is what makes two writers on one cut a message rather than a lost drag. `timeline --scenes`
+and the page's save both state the revision they read, every write of the cut stamps one more of it,
+and a write naming a revision the file has moved past - or naming none once the file states one - is
+refused, with both numbers and the count of entries the cut holds now. `timeline --revision` is that
+number for a script. `assemble` writes no revision at all: a cut rebuilt from the assets is a film no
+reader has held, so a page that held the old one is refused and reads the cut again rather than
+sending the same list at it.
 
 ## Variants
 

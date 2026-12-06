@@ -21,12 +21,20 @@
 //                    timeline a person is dragging is not yet a decision about the project. `Preview`
 //                    writes them first, so the film watched is the strip on the page; a move
 //                    re-times the rows from zero, since a strip with a gap in it is not one a
-//                    person drew.
+//                    person drew. The save states the revision the page read, and a cut that has
+//                    moved past it is refused with the file as it now stands - so a stale drag
+//                    becomes a sentence and the real strip rather than a silent overwrite.
 
 /** How often the job panel is read while a run is in flight, in milliseconds. */
 const POLL_MS = 1000;
 
-/** One request, as JSON, with the server's own refusal as the error. */
+/**
+ * One request, as JSON, with the server's own refusal as the error.
+ *
+ * The body travels on the error as well as in its message: a refusal the server answered with the
+ * file it is about - a stale revision arrives with the cut as it now stands - is drawn from that
+ * body, so the page never has to ask a second time for the thing it was just told.
+ */
 async function api(path, options = undefined) {
   const response = await fetch(path, options);
   let body = null;
@@ -36,7 +44,12 @@ async function api(path, options = undefined) {
     body = null; // an answer that is not JSON is the failure below, not a second one here
   }
 
-  if (!response.ok) throw new Error(body?.error ?? `${path}: ${response.status} ${response.statusText}`);
+  if (!response.ok) {
+    const error = new Error(body?.error ?? `${path}: ${response.status} ${response.statusText}`);
+    error.body = body;
+    throw error;
+  }
+
   return body;
 }
 
@@ -323,6 +336,8 @@ async function load() {
  * Only an id and a start time travel: the order of the list is the order of the film, and the join
  * at each position is the engine's to name. The answer is what the file says now, so the panel is
  * redrawn from it rather than from what the page hoped it wrote.
+ *
+ * The revision the page read travels with them, because the file it is writing is the one it drew.
  */
 async function saveRows() {
   const answer = await api('/api/timeline', {
@@ -330,11 +345,24 @@ async function saveRows() {
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       scenes: draft.map((scene) => ({ id: scene.id, start_seconds: scene.start_seconds })),
+      revision: timeline?.revision ?? null,
     }),
   });
 
   renderTimeline(answer.timeline);
   return answer.timeline;
+}
+
+/**
+ * A refusal, shown - and the file as it now stands when the answer carried one.
+ *
+ * A stale save is the case this exists for: the server answers it with the refusal and the cut the
+ * project now holds, so the panel is redrawn from that file and the sentence says what happened. The
+ * next `Save` then carries the revision of the rows a person is actually looking at.
+ */
+function refused(error) {
+  if (error.body?.timeline !== undefined) renderTimeline(error.body.timeline);
+  timelineNote(error.message);
 }
 
 /** The three timeline controls, so a save and a preview cannot overlap. */
@@ -354,10 +382,10 @@ async function saveTimeline() {
     const count = saved.scenes.length === 1 ? 'scene' : 'scenes';
     timelineNote(
       `${saved.relative}: written - ${saved.scenes.length} ${count}, ` +
-        `${seconds(saved.duration_seconds)}s`,
+        `${seconds(saved.duration_seconds)}s, revision ${saved.revision}`,
     );
   } catch (error) {
-    timelineNote(error.message);
+    refused(error);
   } finally {
     setTimelineBusy(false);
   }
@@ -386,7 +414,7 @@ async function previewFilm() {
         `${saved.relative}`,
     );
   } catch (error) {
-    timelineNote(error.message);
+    refused(error);
   } finally {
     setTimelineBusy(false);
   }

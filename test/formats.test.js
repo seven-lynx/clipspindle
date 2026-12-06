@@ -599,6 +599,30 @@ test('the doc says what a reader does with a version this build does not read', 
   );
 });
 
+// The two files that carry a revision print it in the same place - under the version, where a reader
+// looks for which writing of the file it is holding - and each section says what moves the number
+// and what a refusal means. Without that, a `revision: 3` in a worked example reads as decoration.
+test('the doc states the revision both writers keep, where they print it', () => {
+  for (const file of ['storyboard.yaml', 'edit/rough-cut.yaml']) {
+    const record = toValue(parse(examples(section(file))[0]));
+
+    assert.deepEqual(
+      Object.keys(record).slice(0, 2),
+      ['schema_version', 'revision'],
+      `${file} states its revision on the second line`,
+    );
+    assert.ok(Number.isInteger(record.revision), `${file} states a whole revision`);
+    assert.ok(section(file).includes('`revision`'), `the section says what ${file}'s revision is`);
+  }
+
+  const cut = section('edit/rough-cut.yaml').replace(/\s+/g, ' ');
+  assert.match(cut, /naming a revision the file has moved past/, 'the cut states what a refusal is');
+  assert.match(cut, /`assemble` writes no revision/, 'and why a rebuilt cut states none');
+
+  const storyboard = section('storyboard.yaml').replace(/\s+/g, ' ');
+  assert.match(storyboard, /states the number back/, 'the storyboard says a caller names what it read');
+});
+
 test('the doc works one example of each file, one of the record and one of a kit', () => {
   assert.equal(examples(doc).length, FILES.length + 3, 'the lede adds no yaml block of its own');
   for (const file of FILES) {

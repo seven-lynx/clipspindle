@@ -20,6 +20,9 @@
 //                            `GenerationError`, `ProfileError`, `LogError`, `BackendError`,
 //                            `TimelineError`, `RenderError`) and a caller's `TypeError` carry a
 //                            message a person can act on, so that message is the response body.
+//                            The one exception is a stale revision, which is a 409 with the cut as it
+//                            now stands in the same body: that caller has to look before it writes
+//                            again, and a second round trip would only tell it what the answer could.
 //                            Anything else is a bug in this file and stays a 500.
 //   the loopback is the host The server binds `127.0.0.1`, and it has no token and no `--host`:
 //                            exposing a project to a network is a decision with its own gate, and
@@ -48,7 +51,13 @@ import { ProjectError, readProject } from '../src/project.js';
 import { RenderError } from '../src/render.js';
 import { status } from '../src/status.js';
 
-import { TimelineError, previewTimeline, timelineOf, writeTimeline } from '../src/timeline.js';
+import {
+  RevisionError,
+  TimelineError,
+  previewTimeline,
+  timelineOf,
+  writeTimeline,
+} from '../src/timeline.js';
 
 /**
  * The two files the page is made of, by the path a browser asks for.
@@ -172,9 +181,26 @@ async function startJob({ dir, job }) {
 /** An error as the answer it becomes: the engine's own words, or this file's 500. */
 function failure(error) {
   if (error instanceof MethodError) return { code: 405, body: { error: error.message } };
+  if (error instanceof RevisionError) return { code: 409, body: { error: error.message } };
   if (error instanceof TypeError) return { code: 400, body: { error: error.message } };
   if (REFUSALS.some((Kind) => error instanceof Kind)) return { code: 400, body: { error: error.message } };
   return { code: 500, body: { error: `the interface failed: ${error?.message ?? String(error)}` } };
+}
+
+/**
+ * The rows a page sends, written into the cut - and the revision it read, stated back.
+ *
+ * A write the cut has moved past is answered here rather than by `failure`, because the answer is
+ * the refusal and the file it is about: the page draws the cut that now exists instead of sending the
+ * same list a second time at it.
+ */
+function writeCut({ dir, body }) {
+  try {
+    return { code: 200, body: { timeline: writeTimeline({ dir, scenes: body.scenes, revision: body.revision }) } };
+  } catch (error) {
+    if (!(error instanceof RevisionError)) throw error;
+    return { code: 409, body: { error: error.message, timeline: timelineOf({ dir }) } };
+  }
 }
 
 /**
@@ -228,7 +254,8 @@ async function answer(request, response, opened) {
     }
     if (method === 'POST') {
       const body = await bodyOf(request);
-      sendJson(response, 200, { timeline: writeTimeline({ dir: opened.dir, scenes: body.scenes }) });
+      const { code, body: answer } = writeCut({ dir: opened.dir, body });
+      sendJson(response, code, answer);
       return;
     }
     throw new MethodError('/api/timeline is read with GET and written with POST');

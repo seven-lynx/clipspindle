@@ -414,6 +414,36 @@ test('timeline --scenes is the order and the times a script asked for', (t) => {
   assert.match(read.stdout, /^  1  scene-03  0s  /m);
 });
 
+test('timeline --revision names the writing of the cut a script read', (t) => {
+  const dir = assembled(t);
+  const rows = 'scene-03@0,scene-01@4,scene-02@9';
+
+  const first = clipspindle(['timeline', '--scenes', rows], dir);
+  assert.equal(first.status, 0, first.stderr);
+  assert.match(first.stdout, /^edit\/rough-cut\.yaml: written - 3 scenes, .*revision 1$/m, 'the line names it');
+
+  const read = clipspindle(['timeline'], dir);
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /revision 1/, 'and a read prints the number the write left behind');
+
+  // The cut states a revision now, so a write that names none is a script written before the key.
+  const old = clipspindle(['timeline', '--scenes', rows], dir);
+  assert.equal(old.status, 1);
+  assert.match(old.stderr, /this write states no revision and the file holds 1/);
+
+  const second = clipspindle(['timeline', '--scenes', rows, '--revision', '1'], dir);
+  assert.equal(second.status, 0, second.stderr);
+  assert.match(second.stdout, /revision 2/);
+
+  const behind = clipspindle(['timeline', '--scenes', rows, '--revision', '1'], dir);
+  assert.equal(behind.status, 1, 'a refusal is the project saying no, so the code is the project\'s');
+  assert.match(behind.stderr, /revision 1 is not the revision the file holds \(2\)/);
+
+  const wrong = clipspindle(['timeline', '--scenes', rows, '--revision', 'latest'], dir);
+  assert.equal(wrong.status, 2, 'a flag that names no revision is the invocation to change');
+  assert.match(wrong.stderr, /--revision is the number the read printed/);
+});
+
 test('variant reads the alternates the project holds, and the engine holds the same ones', (t) => {
   const dir = planned(t);
 

@@ -33,6 +33,36 @@ export function unsupportedVersion(data) {
 }
 
 /**
+ * The key a rewritten file uses to say which writing of itself it replaced.
+ *
+ * One bump per write, from `1`: a caller reads the number, states it back, and a write naming one the
+ * file has moved past is refused rather than laid on top. Each file's section of `docs/formats.md`
+ * states what bumps it and what a refusal means, and `test/timeline.test.js` holds the two writers
+ * to it.
+ */
+export const REVISION_KEY = 'revision';
+
+/** A revision as one reading of it: a whole number from `1`, or `null` for anything else. */
+export function revisionValue(value) {
+  return Number.isInteger(value) && value >= 1 ? value : null;
+}
+
+/**
+ * The revision a file states, or `null` when it states none.
+ *
+ * Absence is not a fault: it is a file written before the key existed, or one a person typed, or a
+ * cut an `assemble` rebuilt from the assets, which is a schedule no reader has held.
+ */
+export function revisionOf(data) {
+  return revisionValue(data?.[REVISION_KEY]);
+}
+
+/** The revision a write stamps: one past the one the file holds, or the first of a file holding none. */
+export function bumpedRevision(data) {
+  return (revisionOf(data) ?? 0) + 1;
+}
+
+/**
  * What a scene's `visual.type` may be - every way a scene can be filled with something.
  *
  * Each one names media that lives under `assets/` by project-relative path, except `placeholder`:

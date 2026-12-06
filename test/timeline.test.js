@@ -8,7 +8,8 @@
 //
 // The states a test has to stage are the ones a person reaches: a project nothing assembled yet, a
 // scene the cut does not hold because nothing filled it, a scene named twice, a start before the
-// film begins, and a join no renderer can draw.
+// film begins, a join no renderer can draw, and two writers on one cut - where the second has to say
+// which writing of the file it read before it may replace it.
 
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -16,13 +17,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { TimelineError, previewTimeline, timelineOf, writeTimeline } from '../src/timeline.js';
+import { RevisionError, TimelineError, previewTimeline, timelineOf, writeTimeline } from '../src/timeline.js';
 import { assembleProject } from '../src/assemble.js';
 import { initProject } from '../src/init.js';
 import { planProject } from '../src/planner.js';
 import { ROUGH_CUT_FILE, readProject } from '../src/project.js';
 import { planRender } from '../src/render.js';
-import { updateScene } from '../src/storyboard.js';
+import { StoryboardError, updateScene } from '../src/storyboard.js';
 
 /** A temporary directory, removed when the test ends. */
 function workspace(t) {
@@ -220,7 +221,7 @@ test('the blocks the timeline does not own are printed back', (t) => {
   assert.match(cutText(dir), /^audio:$/m, 'the mix under the film is the person\'s, not a reorder\'s');
 });
 
-test('the same timeline written twice is the same file', (t) => {
+test('the same timeline written twice is the same edit, and the revision is what moved', (t) => {
   const dir = assembled(t);
   const scenes = [
     { id: 'scene-02', start_seconds: 0 },
@@ -230,9 +231,124 @@ test('the same timeline written twice is the same file', (t) => {
 
   writeTimeline({ dir, scenes });
   const first = cutText(dir);
+  writeTimeline({ dir, scenes, revision: 1 });
+
+  assert.equal(
+    cutText(dir),
+    first.replace('revision: 1', 'revision: 2'),
+    'no clock and no counter in the edit: one line moved, and it is the revision',
+  );
+});
+
+test('a write states the revision it read, and the file says which one it is', (t) => {
+  const dir = assembled(t);
+  const scenes = [
+    { id: 'scene-02', start_seconds: 0 },
+    { id: 'scene-01', start_seconds: 7 },
+    { id: 'scene-03', start_seconds: 12 },
+  ];
+
+  assert.equal(timelineOf({ dir }).revision, null, 'the cut `assemble` wrote states no revision');
+
+  const first = writeTimeline({ dir, scenes });
+  assert.equal(first.revision, 1, 'the first write of a file that holds none');
+  assert.equal(readProject(dir).roughCut.revision, 1, 'and the file says which writing it is');
+
+  const second = writeTimeline({ dir, scenes, revision: first.revision });
+  assert.equal(second.revision, 2, 'one bump per write');
+  assert.equal(timelineOf({ dir }).revision, 2, 'a reader of the file gets the number it states');
+});
+
+test('a write naming a revision the cut has moved past is refused, naming both numbers', (t) => {
+  const dir = assembled(t);
+  const scenes = [
+    { id: 'scene-02', start_seconds: 0 },
+    { id: 'scene-01', start_seconds: 7 },
+    { id: 'scene-03', start_seconds: 12 },
+  ];
+
+  writeTimeline({ dir, scenes });
+  writeTimeline({ dir, scenes, revision: 1 });
+  const before = cutText(dir);
+
+  assert.throws(
+    () => writeTimeline({ dir, scenes: [{ id: 'scene-03', start_seconds: 0 }, ...scenes.slice(0, 2)], revision: 1 }),
+    (error) => {
+      assert.ok(error instanceof RevisionError, 'a refusal the interface answers differently, not a 400');
+      assert.match(error.message, /revision 1 is not the revision the file holds \(2\)/);
+      assert.match(error.message, /the cut holds 3 scenes now/, 'and what the file holds now');
+      return true;
+    },
+  );
+
+  assert.equal(cutText(dir), before, 'a refused write writes nothing');
+});
+
+test('a write naming no revision is refused once the file states one', (t) => {
+  const dir = assembled(t);
+  const scenes = [
+    { id: 'scene-02', start_seconds: 0 },
+    { id: 'scene-01', start_seconds: 7 },
+    { id: 'scene-03', start_seconds: 12 },
+  ];
+
   writeTimeline({ dir, scenes });
 
-  assert.equal(cutText(dir), first, 'no clock, no counter: the same edit writes the same bytes');
+  assert.throws(
+    () => writeTimeline({ dir, scenes }),
+    (error) =>
+      error instanceof RevisionError &&
+      /this write states no revision and the file holds 1/.test(error.message),
+    'absence is a caller written before the key, not a caller with nothing to say',
+  );
+});
+
+test('a cut rebuilt without a revision is a cut this write never read', (t) => {
+  const dir = assembled(t);
+  const scenes = [
+    { id: 'scene-02', start_seconds: 0 },
+    { id: 'scene-01', start_seconds: 7 },
+    { id: 'scene-03', start_seconds: 12 },
+  ];
+
+  writeTimeline({ dir, scenes });
+  // Assembling again rebuilds the schedule from the assets and states no revision, which is the
+  // file a page that held revision 1 is talking to.
+  assembleProject({ dir });
+  assert.equal(timelineOf({ dir }).revision, null);
+
+  assert.throws(
+    () => writeTimeline({ dir, scenes, revision: 1 }),
+    (error) =>
+      error instanceof RevisionError &&
+      /revision 1 is not the revision the file holds \(none\)/.test(error.message),
+    'the film moved under the reader even though the number went away',
+  );
+});
+
+test('the storyboard carries a revision, and every edit moves it on', (t) => {
+  const dir = planned(t);
+  const read = () => readProject(dir).storyboard.revision;
+
+  assert.equal(typeof read(), 'number', 'a planned storyboard says which writing it is');
+  const before = read();
+
+  const written = updateScene(dir, 'scene-01', { narration: 'Meet a calmer inbox.' });
+  assert.equal(written.revision, before + 1, 'an edit hands back the revision it left');
+  assert.equal(read(), before + 1, 'and the file states it');
+
+  assert.throws(
+    () => updateScene(dir, 'scene-01', { narration: 'Anything at all.' }, { revision: before }),
+    (error) => {
+      assert.ok(error instanceof StoryboardError, 'a storyboard refusal, in the storyboard\'s words');
+      assert.match(error.message, new RegExp(`revision ${before} is not the revision the file holds`));
+      assert.match(error.message, /the storyboard holds 3 scenes now/);
+      return true;
+    },
+  );
+
+  updateScene(dir, 'scene-02', { narration: 'A second hook.' }, { revision: read() });
+  assert.equal(read(), before + 2, 'the revision the file states is the one a write may name');
 });
 
 test('a start an entry leaves out is the number the file already states', (t) => {

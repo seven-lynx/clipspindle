@@ -42,7 +42,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { SCHEMA_VERSION } from './formats.js';
+import { REVISION_KEY, SCHEMA_VERSION } from './formats.js';
 import { ROUGH_CUT_FILE, STORYBOARD_FILE, readProject, sceneLabel, validateProject } from './project.js';
 import { stringify } from './yaml.js';
 
@@ -71,8 +71,14 @@ export const OPENING_TRANSITION = 'fade';
 /** The transition every later scene joins with: a cut, until a person says otherwise. */
 export const CUT_TRANSITION = 'cut';
 
-/** The keys this module writes. Every other block in the file is the author's and is printed back. */
-const OWNED_KEYS = Object.freeze(['schema_version', 'storyboard', 'scenes']);
+/**
+ * The keys this module writes. Every other block in the file is the author's and is printed back.
+ *
+ * The revision is here with them, and not carried: a cut rebuilt from the assets is a schedule no
+ * reader has held, so it states none, and the write a page was about to make with the one it read is
+ * refused rather than laid over a film that moved under it.
+ */
+const OWNED_KEYS = Object.freeze(['schema_version', REVISION_KEY, 'storyboard', 'scenes']);
 
 /** The decimals a start time is held to: milliseconds, which is what a timeline can place. */
 const PRECISION = 1000;

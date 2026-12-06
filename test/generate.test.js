@@ -587,7 +587,11 @@ test('a cancel puts every scene back where it was, and stops the run', async (t)
     'a cancel is not a failure: nothing ran, so the scene is back in the state it was found in',
   );
   assert.match(report.skipped.find((each) => each.id === 'scene-02').reason, /cancelled before this scene/);
-  assert.equal(storyboardText(dir), before, 'and the file is what it was');
+  assert.equal(
+    storyboardText(dir).replace(/^revision: \d+$/m, 'revision: -'),
+    before.replace(/^revision: \d+$/m, 'revision: -'),
+    'every line but the revision is what it was: the scenes went back, the file was written',
+  );
 });
 
 test('the model is unloaded after the run unless the project asks to keep it', async (t) => {
