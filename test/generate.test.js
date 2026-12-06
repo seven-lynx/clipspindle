@@ -27,6 +27,7 @@ import {
   BudgetError,
   GENERATED_TYPES,
   GenerationError,
+  SHOT_LEAVES,
   WORK_STATES,
   costOf,
   generateProject,
@@ -651,6 +652,159 @@ test('a backend is handed the scene and the settings the project asked for', asy
     { prompt: null, duration_seconds: null, resolution: null, aspect_ratio: null, fps: null, profile: null },
     'a project that states nothing records nothing - no invented default',
   );
+});
+
+/**
+ * A shot, as a storyboard states it: the leaves a card has no use for, under the scene's `visual`.
+ *
+ * Written as the file rather than patched onto a scene in memory, because the spelling is the claim:
+ * a person writes this block into `storyboard.yaml`, and what a driver is handed is what the file
+ * said rather than what this suite handed the engine.
+ */
+const SHOT = ['      shot:', '        negative: "text, watermark, blurred limbs"', '        seconds: 4', '        frames: 64', '        seed: 2205112432', '        reference: "assets/source/hound.png"'];
+
+/** A project stating two scenes: one shot through a stated shot, one a card the way it always was. */
+function shotStoryboard(t) {
+  const dir = workspace(t);
+
+  writeFileSync(
+    join(dir, 'project.yaml'),
+    [
+      'schema_version: 2',
+      'title: "Baton"',
+      'output:',
+      '  resolution: "832x480"',
+      '  aspect_ratio: "16:9"',
+      '  fps: 16',
+      'generation:',
+      '  video_backend: mock',
+      '  profile: low-memory',
+      '',
+    ].join('\n'),
+  );
+
+  writeFileSync(
+    join(dir, 'storyboard.yaml'),
+    [
+      'schema_version: 2',
+      'title: "Baton"',
+      'scenes:',
+      '  - id: scene-01',
+      '    duration_seconds: 4',
+      '    visual:',
+      '      type: generated_video',
+      '      prompt: "a robot walks through a doorway, slow push in"',
+      '      status: planned',
+      ...SHOT,
+      '  - id: scene-02',
+      '    duration_seconds: 4',
+      '    visual:',
+      '      type: generated_video',
+      '      prompt: "a doorway at dusk"',
+      '      status: planned',
+      '',
+    ].join('\n'),
+  );
+
+  return dir;
+}
+
+test('a scene that states a shot hands a backend the leaves a shot needs', async (t) => {
+  const dir = shotStoryboard(t);
+  const { project, storyboard } = readProject(dir);
+  const [shot, card] = storyboard.scenes;
+
+  const asked = settingsFor(project, shot);
+
+  assert.deepEqual(
+    asked,
+    {
+      prompt: 'a robot walks through a doorway, slow push in',
+      duration_seconds: 4,
+      resolution: '832x480',
+      aspect_ratio: '16:9',
+      fps: 16,
+      profile: 'low-memory',
+      negative: 'text, watermark, blurred limbs',
+      seconds: 4,
+      frames: 64,
+      seed: 2205112432,
+      reference: 'assets/source/hound.png',
+    },
+    'the six leaves a card is described by, then the five a shot adds',
+  );
+  assert.deepEqual(Object.keys(asked).slice(6), [...SHOT_LEAVES], 'and the block is the one the doc states');
+
+  assert.deepEqual(
+    settingsFor(project, card),
+    {
+      prompt: 'a doorway at dusk',
+      duration_seconds: 4,
+      resolution: '832x480',
+      aspect_ratio: '16:9',
+      fps: 16,
+      profile: 'low-memory',
+    },
+    'a scene that states no shot is the object it was, leaf for leaf',
+  );
+
+  const seen = [];
+  const { backend } = staged({
+    run: (task) => {
+      seen.push(task.settings);
+      return {
+        scene: task.scene.id,
+        type: task.scene.visual.type,
+        path: `assets/generated/${task.scene.id}.mp4`,
+        bytes: 0,
+        settings: task.settings,
+      };
+    },
+  });
+
+  await generateProject({ dir, backend, ids: ['scene-01'] });
+
+  assert.deepEqual(seen, [asked], 'the backend is handed the shot rather than a summary of it');
+  assert.deepEqual(
+    scene(dir, 'scene-01').visual.shot,
+    {
+      negative: 'text, watermark, blurred limbs',
+      seconds: 4,
+      frames: 64,
+      seed: 2205112432,
+      reference: 'assets/source/hound.png',
+    },
+    'and the write a run makes keeps the shot it did not touch',
+  );
+});
+
+test('a leaf a shot does not state is null rather than a default, and a shot that is not a block is no shot', () => {
+  const settings = settingsFor(
+    { output: { resolution: '832x480' } },
+    { id: 'scene-01', duration_seconds: 4, visual: { type: 'generated_video', prompt: 'a doorway', shot: { seconds: 4 } } },
+  );
+
+  assert.deepEqual(settings, {
+    prompt: 'a doorway',
+    duration_seconds: 4,
+    resolution: '832x480',
+    aspect_ratio: null,
+    fps: null,
+    profile: null,
+    negative: null,
+    seconds: 4,
+    frames: null,
+    seed: null,
+    reference: null,
+  });
+
+  for (const shot of ['a robot walks through a doorway', 64, ['negative'], true]) {
+    assert.deepEqual(
+      settingsFor({}, { id: 'scene-01', visual: { type: 'generated_video', prompt: 'a doorway', shot } }),
+      { prompt: 'a doorway', duration_seconds: null, resolution: null, aspect_ratio: null, fps: null, profile: null },
+      `${String(shot)} is not a shot, so the task carries none of its leaves`,
+    );
+  }
 });
 
 test('an unknown scene, a project with no storyboard and a broken backend each refuse', async (t) => {

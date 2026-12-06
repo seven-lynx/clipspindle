@@ -34,8 +34,13 @@
 //                              and is left to surface where it stopped.
 //
 // `settingsFor` is the merge a backend records: the scene's own prompt and duration, then the output
-// a project settles for every scene. Where an asset's record is *saved* belongs to whoever owns the
-// job record; this module hands the same settings to the backend and to nothing else.
+// a project settles for every scene, and - when the scene states one - the shot it is written as.
+// A card is described by six leaves and a shot is not: it also says what it must not contain, how
+// long it runs in seconds and in frames, the seed it is asked for with, and the picture it must
+// stay. Left out, a driver guesses those, and a guessed shot is a lottery rather than a take. The
+// five are added only where a shot is stated, so a scene that states a prompt still hands a backend
+// exactly the object it handed back before. Where an asset's record is *saved* belongs to whoever
+// owns the job record; this module hands the same settings to the backend and to nothing else.
 //
 // This module reads no flag and no `process.argv`. The caller names the directory and the backend;
 // the CLI is one caller of it, and a future GUI is a second caller rather than a second pipeline.
@@ -109,18 +114,50 @@ const count = (value) => (typeof value === 'number' && Number.isFinite(value) ? 
 const seconds = (value) => `${Math.round(value * 1000) / 1000}s`;
 
 /**
+ * The leaves a shot states and a card does not, in the order a driver reads them.
+ *
+ * One fact with two readers: `settingsFor` appends these to the settings a backend records, and the
+ * paragraph `docs/formats.md` gives the task names them in this order, so a driver written from the
+ * doc reads the block the engine writes.
+ */
+export const SHOT_LEAVES = Object.freeze(['negative', 'seconds', 'frames', 'seed', 'reference']);
+
+/**
+ * The leaves `visual.shot` states, or `null` where the scene states no shot.
+ *
+ * Read rather than invented, for the reason every other setting is: a shot that says nothing about
+ * its `negative` is a shot nobody constrained, and an empty string sent in its place would be a
+ * constraint nobody wrote. A `visual.shot` that is not a block is therefore no shot at all -
+ * refusing its shape is `validate`'s sentence against the storyboard, and a second refusal here
+ * would be two answers to one field.
+ */
+function shotFor(scene) {
+  const shot = scene?.visual?.shot;
+  if (shot === null || typeof shot !== 'object' || Array.isArray(shot)) return null;
+
+  return {
+    negative: word(shot.negative),
+    seconds: count(shot.seconds),
+    frames: count(shot.frames),
+    seed: count(shot.seed),
+    reference: word(shot.reference),
+  };
+}
+
+/**
  * What a backend is asked for, as the settings it records.
  *
  * Built from `project.yaml` and the scene rather than from defaults, so a backend's record is what
  * the project asked for: the scene's prompt and duration, then the output shape and the profile
- * every scene shares. A setting the project does not state is `null`, which is this engine's
- * spelling of absent - not an invented default a later reader would mistake for a choice.
+ * every scene shares, then - where the scene states one - the five leaves of its shot. A setting
+ * the project does not state is `null`, which is this engine's spelling of absent - not an invented
+ * default a later reader would mistake for a choice.
  */
 export function settingsFor(project, scene) {
   const output = project?.output ?? {};
   const generation = project?.generation ?? {};
 
-  return {
+  const settings = {
     prompt: word(scene?.visual?.prompt),
     duration_seconds: count(scene?.duration_seconds),
     resolution: word(output.resolution),
@@ -128,6 +165,9 @@ export function settingsFor(project, scene) {
     fps: count(output.fps),
     profile: word(generation.profile),
   };
+
+  const shot = shotFor(scene);
+  return shot === null ? settings : { ...settings, ...shot };
 }
 
 /**

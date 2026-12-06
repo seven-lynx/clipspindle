@@ -16,7 +16,7 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · A missing face is named — a card needs a face, and a machine that has
+- **0b244e6** · 2026-12-06 · A missing face is named — a card needs a face, and a machine that has
   `ffmpeg` and no fonts found out from the renderer: `"ffmpeg" exited 3221225477 - Fontconfig error:
   Cannot load default config file: File not found`, which reads like a broken build rather than an
   empty machine. Every other absent program is named before a render is spent -

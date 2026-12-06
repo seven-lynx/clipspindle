@@ -761,6 +761,47 @@ hand. That failure is retried the way any other failure is - a profile spends it
 never answers. A stop a person asked for is not retried: it is honoured once, and the run says what it
 kept rather than what it failed to make.
 
+### What the task carries
+
+A program is handed one task file, named in `argv`, as one JSON object: `backend`, `model`, `scene`,
+`type`, `output` (absolute, so the program can write it from any directory), `path` (the same file
+as the project spells it, so a line of the program's log is findable) and `settings` - what the run
+was asked for. The program is started in the project directory, so a project-relative path in the
+task resolves against the project it belongs to.
+
+For a scene that states only a prompt, `settings` is the six leaves a card is described by: the
+`prompt`, the scene's `duration_seconds`, the `resolution`, `aspect_ratio` and `fps` the project
+settles for every scene, and the `profile` the run is under.
+
+A scene that states a shot adds five leaves, and nothing else in the task changes:
+
+```json
+"settings": {
+  "prompt": "a robot walks through a doorway, slow push in",
+  "duration_seconds": 4,
+  "resolution": "832x480",
+  "aspect_ratio": "16:9",
+  "fps": 16,
+  "profile": "low-memory",
+  "negative": "text, watermark, blurred limbs",
+  "seconds": 4,
+  "frames": 64,
+  "seed": 2205112432,
+  "reference": "assets/source/hound.png"
+}
+```
+
+`negative` is what the picture must not contain, `seconds` how long the shot runs, `frames` the same
+length as the window a model counts in, `seed` the seed it is asked for with so a take can be
+repeated, and `reference` the picture the shot must stay, as a project path. The block is the scene's
+`visual.shot`: a scene with no shot is written with none, and a card is one - which is why the six
+leaves remain the whole of what a card asks a backend for.
+
+A leaf the scene does not state is `null` rather than an invented default, this engine's spelling of
+absent, so a driver reads `null` as "nobody said" instead of a value somebody chose. A scene that
+states no shot carries no leaf of one at all, so a project written before shots existed produces the
+task it always did, leaf for leaf.
+
 ## Profiles
 
 `generation.profile` names a bundle of resource settings, not a guarantee about a machine: a profile
