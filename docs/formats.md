@@ -802,6 +802,296 @@ absent, so a driver reads `null` as "nobody said" instead of a value somebody ch
 states no shot carries no leaf of one at all, so a project written before shots existed produces the
 task it always did, leaf for leaf.
 
+### A driver
+
+The other half of that contract is a program, and it is not part of this tree: `src/` never imports it
+and opens no connection of its own (R7), and a driver is where a model actually lives (R9). A project
+names it the way it names its weights - `generation.local.model.name` and `model.file` for the weights,
+`generation.local.runtime.command` and `runtime.args` for the program, which `## project.yaml` states.
+
+The program is handed one path in `argv`: the task file. It prints progress as one JSON object per
+line, `{"fraction": 0.5}`, and anything else it prints is its own words - kept, and quoted back if it
+fails. It writes the clip to the `output` path the task names and exits 0; any other exit is the run's
+sentence, `scene-01: the program exited 1 - <the lines it printed>`.
+
+The leaves it reads are the task's own: `prompt` and `negative`, the `seconds` or `frames` the shot
+runs, the `fps` those frames are counted at, the `resolution` or `aspect_ratio` the picture is drawn at,
+the `seed` it is asked for with, the `reference` it must stay, the `duration_seconds` a scene plays and
+the `profile` the run is under. Every one of them arrives for every scene, so a card and a shot reach
+the same program through one contract.
+
+A composer that is not listening is a refusal rather than a timeout. The run stops a program that has
+not answered within the hour, and a refused connection needs no hour: the program says what it could
+not reach and exits, so a person reads a port instead of waiting for a limit.
+
+The program below speaks to a composer already running on this machine - a ComfyUI install with a
+text-to-video model in it - and needs nothing installed beside Python 3: it is the standard library
+only. It asks the composer which files and nodes it has before building a graph, so a build that names
+them differently is a sentence rather than a stack trace, and it reads every leaf it needs from the
+task. Put it in the project as `scripts/comfy_driver.py`, name it in `project.yaml`, and it is a `local`
+run like any other.
+
+```python
+#!/usr/bin/env python3
+"""Shoot one task with a local composer: a task file in argv, a fraction per line, the clip at the path.
+
+Named by project.yaml as generation.local.runtime, with the weights at generation.local.model. Python 3
+and the standard library only. The composer is http://127.0.0.1:8188 unless COMFY_URL says otherwise;
+COMFY_MODEL, COMFY_CLIP and COMFY_VAE name a file when the composer has more than one of a kind, and
+COMFY_STEPS and COMFY_CFG are the two knobs a slow card turns down.
+"""
+
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+COMPOSER = os.environ.get("COMFY_URL", "http://127.0.0.1:8188").rstrip("/")
+STEPS = int(os.environ.get("COMFY_STEPS", "25"))
+CFG = float(os.environ.get("COMFY_CFG", "6.0"))
+
+
+def said(fraction):
+    """Progress: one JSON object per line, which is the only line the run reads as progress."""
+    sys.stdout.write(json.dumps({"fraction": round(fraction, 3)}) + "\n")
+    sys.stdout.flush()
+
+
+def say(line):
+    """A sentence: the run keeps it, and quotes it back if this program fails."""
+    sys.stderr.write(line + "\n")
+    sys.stderr.flush()
+
+
+def refuse(line):
+    say(line)
+    sys.exit(1)
+
+
+def get(path):
+    with urllib.request.urlopen(COMPOSER + path, timeout=60) as answer:
+        return json.load(answer)
+
+
+def post(path, body):
+    data = json.dumps(body).encode("utf-8")
+    request = urllib.request.Request(COMPOSER + path, data=data, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=120) as answer:
+        return json.load(answer)
+
+
+def composer():
+    """What this composer can do, or the refusal a person reads when it is not listening."""
+    try:
+        return get("/object_info")
+    except urllib.error.URLError as error:
+        refuse(
+            "the composer at %s is not listening - start it, or name another with COMFY_URL (%s)"
+            % (COMPOSER, error.reason)
+        )
+
+
+def choices(info, node, field):
+    """The names a loader offers: its combo input, as the composer lists it."""
+    held = info.get(node, {}).get("input", {}).get("required", {}).get(field)
+    return list(held[0]) if isinstance(held, list) and held and isinstance(held[0], list) else []
+
+
+def choose(info, node, field, env, hints):
+    """The one file a loader must load, or a refusal naming the choice a person has to make."""
+    offered = choices(info, node, field)
+    if not offered:
+        refuse("%s: this composer offers no %s - put the file in ComfyUI/models and start it again" % (node, field))
+
+    stated = os.environ.get(env)
+    if stated:
+        if stated not in offered:
+            refuse("%s: %s names %r and the composer has %s" % (node, env, stated, ", ".join(offered)))
+        return stated
+
+    matched = [name for name in offered if all(hint and hint.lower() in name.lower() for hint in hints)]
+    if len(matched) != 1:
+        refuse("%s: the composer has %s - name the one to use with %s" % (node, ", ".join(offered), env))
+    return matched[0]
+
+
+def fit(info, node, inputs):
+    """Only the inputs this build declares: a field it names differently is dropped, not refused."""
+    declared = info.get(node, {}).get("input", {})
+    allowed = set(declared.get("required", {})) | set(declared.get("optional", {}))
+    return {name: value for name, value in inputs.items() if name in allowed}
+
+
+def frame(settings):
+    """The frame to shoot: the resolution the project states, or its ratio at a 480p long edge."""
+    stated = (settings.get("resolution") or "").lower().replace("*", "x")
+    parts = [part.strip() for part in stated.split("x")]
+    if len(parts) == 2 and all(part.isdigit() for part in parts):
+        return int(parts[0]), int(parts[1])
+
+    ratio = [part.strip() for part in (settings.get("aspect_ratio") or "16:9").split(":")]
+    if len(ratio) != 2 or not all(part.isdigit() for part in ratio):
+        return 832, 480
+
+    wide, tall = int(ratio[0]), int(ratio[1])
+    if wide >= tall:
+        return int(480 * wide / tall) // 16 * 16, 480
+    return 480, int(480 * tall / wide) // 16 * 16
+
+
+def window(task, fps):
+    """The frames to shoot, snapped to the window a Wan VAE counts in: four frames and the one."""
+    settings = task["settings"]
+    stated = settings.get("frames")
+    seconds = settings.get("seconds")
+
+    if isinstance(stated, (int, float)) and stated >= 5:
+        frames = int(stated)
+    elif isinstance(seconds, (int, float)) and seconds > 0:
+        frames = int(round(seconds * fps))
+    else:
+        frames = 81
+
+    snapped = frames - ((frames - 1) % 4)
+    if snapped != frames:
+        say("%s: %d frames is not a window a Wan model counts in - shooting %d, which is %.2fs at %dfps"
+            % (task["scene"], frames, snapped, snapped / fps, fps))
+    return snapped
+
+
+def graph(task, info):
+    """The graph a shot becomes, in the words this composer's own nodes use."""
+    settings = task["settings"]
+    scene = task["scene"]
+
+    prompt = settings.get("prompt")
+    if not isinstance(prompt, str) or prompt.strip() == "":
+        refuse("%s: the task carries no prompt, so there is nothing to shoot" % scene)
+
+    reference = settings.get("reference")
+    if isinstance(reference, str) and reference.strip() != "":
+        refuse("%s: this driver shoots text alone, and the task states a reference (%s) - a text-to-video "
+               "model cannot stay a picture; name a driver that builds an image-to-video graph"
+               % (scene, reference))
+
+    weights = os.path.basename(task.get("model") or "")
+    model = choose(info, "UNETLoader", "unet_name", "COMFY_MODEL", [weights])
+    clip = choose(info, "CLIPLoader", "clip_name", "COMFY_CLIP", ["umt5"])
+    vae = choose(info, "VAELoader", "vae_name", "COMFY_VAE", ["wan"])
+
+    if "CreateVideo" not in info or "SaveVideo" not in info:
+        refuse("%s: this composer has no CreateVideo and SaveVideo, so it cannot write the mp4 a scene "
+               "names - update ComfyUI, or write a driver for the saver it does have" % scene)
+
+    fps = int(settings.get("fps") or 16)
+    width, height = frame(settings)
+    frames = window(task, fps)
+    seed = settings.get("seed")
+    seed = int(seed) if isinstance(seed, (int, float)) else int(time.time()) % (2 ** 32)
+
+    say("%s: %dx%d, %d frames at %dfps, %d steps" % (scene, width, height, frames, fps, STEPS))
+
+    return {
+        "1": {"class_type": "UNETLoader",
+              "inputs": fit(info, "UNETLoader", {"unet_name": model, "weight_dtype": "default"})},
+        "2": {"class_type": "CLIPLoader", "inputs": fit(info, "CLIPLoader", {"clip_name": clip, "type": "wan"})},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": settings.get("negative") or "", "clip": ["2", 0]}},
+        "6": {"class_type": "EmptyHunyuanLatentVideo",
+              "inputs": {"width": width, "height": height, "length": frames, "batch_size": 1}},
+        "7": {"class_type": "KSampler",
+              "inputs": {"model": ["1", 0], "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
+                         "seed": seed, "steps": STEPS, "cfg": CFG, "sampler_name": "uni_pc",
+                         "scheduler": "simple", "denoise": 1.0}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["3", 0]}},
+        "9": {"class_type": "CreateVideo", "inputs": {"images": ["8", 0], "fps": fps}},
+        "10": {"class_type": "SaveVideo",
+               "inputs": {"video": ["9", 0], "filename_prefix": "clipspindle/" + scene,
+                          "format": "mp4", "codec": "h264"}},
+    }
+
+
+def main():
+    if len(sys.argv) < 2:
+        refuse("a driver is handed one task file, and the path arrives in argv")
+
+    with open(sys.argv[1], "r", encoding="utf-8") as handle:
+        task = json.load(handle)
+
+    scene = task.get("scene")
+    output = task.get("output")
+    if not isinstance(scene, str) or not isinstance(output, str):
+        refuse("the task names no scene and no output path - a driver is handed both")
+
+    said(0)
+    info = composer()
+    nodes = graph(task, info)
+
+    try:
+        queued = post("/prompt", {"prompt": nodes, "client_id": uuid.uuid4().hex})
+    except urllib.error.HTTPError as error:
+        refuse("%s: the composer refused the graph - %s" % (scene, error.read().decode("utf-8", "replace")))
+
+    prompt_id = queued.get("prompt_id")
+    if not prompt_id:
+        refuse("%s: the composer accepted no graph - %s" % (scene, json.dumps(queued)))
+
+    said(0.05)
+
+    # A composer reports its steps on a socket rather than over HTTP, so the fraction while it works is
+    # this program's estimate from the work it asked for. That is why it is stated here, and why the
+    # number a film cares about is the one the run records when the clip lands.
+    expected = max(30.0, (task["settings"].get("frames") or 81) * STEPS * 0.35)
+    started = time.time()
+    shown = 0.05
+    while True:
+        time.sleep(2)
+        held = get("/history/" + prompt_id).get(prompt_id)
+        if held:
+            break
+        fraction = min(0.95, 0.05 + 0.9 * (time.time() - started) / expected)
+        if fraction - shown >= 0.05:
+            said(fraction)
+            shown = fraction
+
+    status = held.get("status") or {}
+    if status.get("status_str") == "error":
+        refuse("%s: the composer failed the graph - %s" % (scene, json.dumps(status.get("messages") or [])[-2000:]))
+
+    written = [item for node in (held.get("outputs") or {}).values()
+               for items in node.values() if isinstance(items, list)
+               for item in items if isinstance(item, dict) and item.get("filename")
+               and item.get("type") == "output"]
+    if not written:
+        refuse("%s: the composer finished and named no file - %s" % (scene, json.dumps(held.get("outputs") or {})))
+
+    item = written[0]
+    query = urllib.parse.urlencode(
+        {"filename": item["filename"], "subfolder": item.get("subfolder", ""), "type": item.get("type", "output")}
+    )
+    with urllib.request.urlopen(COMPOSER + "/view?" + query, timeout=300) as answer:
+        data = answer.read()
+
+    if data[:4] == b"\x1aE\xdf\xa3":
+        refuse("%s: the composer wrote webm and the scene's asset is an mp4 - name the format on its saver" % scene)
+
+    os.makedirs(os.path.dirname(output) or ".", exist_ok=True)
+    with open(output, "wb") as handle:
+        handle.write(data)
+
+    say("%s: %d bytes at %s" % (scene, len(data), task.get("path") or output))
+    said(1)
+
+
+if __name__ == "__main__":
+    main()
+```
+
 ## Profiles
 
 `generation.profile` names a bundle of resource settings, not a guarantee about a machine: a profile

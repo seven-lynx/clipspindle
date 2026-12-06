@@ -42,6 +42,12 @@ record a job leaves, and the YAML subset the reader accepts.
 - Nothing else, and nothing leaves the machine: the page binds `127.0.0.1` and the tool opens no
   connection of its own.
 
+A project that names `local` needs a model and a program that runs it, and the program is yours. The
+tool hands it a task file and reads a fraction back, so a driver may be a wrapper around a composer
+on this machine or around a rented endpoint - and the tool still opens no connection of its own,
+because the program does. `docs/formats.md` gives one written out in full, to copy into a project
+and run.
+
 `SECURITY.md` says where to send a hole privately, and what counts as one.
 
 ## Get it

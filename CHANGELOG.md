@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · Record the step the gate did not reach — `31/01` was recorded from
+- **pending** · 2026-12-06 · A driver speaks to the composer — the task contract was written
+  from the engine's side only, and the program on the other side of it had never been written
+  down, so the promise that a `local` project can make a clip was a paragraph rather than
+  something a person could run. `docs/formats.md` now states both halves: what a program is
+  handed, what it prints, where it writes - and then the program itself, in full, in Python 3
+  with nothing to install. It asks the composer which files and nodes it has before building a
+  graph, so a build that spells them differently is a sentence rather than a trace; it refuses
+  with the port named when nothing is listening, which is the difference between a refusal and an
+  hour of waiting; and a shot's frames are snapped to the window a Wan model counts in, out loud.
+  A `reference` it cannot honour is refused rather than ignored, because a driver that drops a
+  leaf is the lottery the segment exists to close. `README.md` says where the program sits in the
+  promise that the tool opens no connection of its own. `docs/formats.md`, `README.md`,
+  `test/formats.test.js`. Proved by `test/formats.test.js`.
+
+- **a1a5eb1** · 2026-12-06 · Record the step the gate did not reach — `31/01` was recorded from
   its own `Verify:` before an entry describing it had been written, so the change and its entry
   landed one commit apart and the check that reads this file stopped on the one file whose only
   job is to describe work. This one names it after the step, stamps `00a321b`

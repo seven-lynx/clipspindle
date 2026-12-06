@@ -41,6 +41,7 @@ import {
 } from '../src/brand.js';
 import { CAPTION_EXTENSION, EXPORT_FORMATS, PROBE_PROGRAM, exportProject } from '../src/export.js';
 import { ASSET_STATES, SCHEMA_VERSION, VISUAL_TYPES } from '../src/formats.js';
+import { SHOT_LEAVES, settingsFor } from '../src/generate.js';
 import { BRIEF_FILE } from '../src/init.js';
 import { LOG_EVENTS } from '../src/logs.js';
 import {
@@ -254,6 +255,55 @@ test('the doc and the module name the same aspect ratios', () => {
 test('the doc and the module name the same backends', () => {
   assert.deepEqual(tableNames(section('Backends')), [...BACKEND_NAMES]);
 });
+
+// A driver is handed the task, so the doc has to state every leaf the engine hands one. Read from
+// `settingsFor` rather than written out here: a leaf added to the engine and not to the doc fails,
+// which is the direction that matters - the engine is where a leaf is added.
+test('the doc states every leaf a driver is handed, where it states the driver', () => {
+  const text = subsection('Backends', 'A driver').replace(/\s+/g, ' ');
+
+  const card = Object.keys(settingsFor(null, { id: 'scene-01' }));
+  assert.deepEqual(
+    card,
+    ['prompt', 'duration_seconds', 'resolution', 'aspect_ratio', 'fps', 'profile'],
+    'the six leaves a card is described by, in the order the engine writes them',
+  );
+
+  for (const leaf of [...card, ...SHOT_LEAVES]) {
+    assert.ok(text.includes(`\`${leaf}\``), `docs/formats.md names \`${leaf}\` where it states the driver`);
+  }
+});
+
+// The three things a program keeps are prose rather than a list - what arrives, what it prints, and
+// what it does when nothing is listening - so they are read as prose, and only where the doc states
+// the driver rather than the engine.
+test('the doc states the contract a driver keeps', () => {
+  const text = subsection('Backends', 'A driver').replace(/\s+/g, ' ');
+
+  assert.match(text, /one path in `argv`/, 'the task file arrives as one argument');
+  assert.match(text, /`\{"fraction": 0\.5\}`/, 'progress is a fraction on a line of its own');
+  assert.match(text, /writes the clip to the `output` path the task names/, 'and the asset lands where it was asked for');
+  assert.match(text, /not listening is a refusal rather than a timeout/, 'a composer that is not there is a refusal');
+});
+
+// The program is printed in the doc rather than shipped in `src/`, so the one claim a copy cannot be
+// checked for is that it is complete: a fence that opens and never closes renders the rest of the
+// section as code, and a person copying it gets a file with the next paragraph in it.
+test('the driver the doc prints is one complete program', () => {
+  const text = subsection('Backends', 'A driver');
+  const blocks = [...text.matchAll(/^```python\n([\s\S]*?)^```$/gm)].map((match) => match[1]);
+
+  assert.equal(blocks.length, 1, 'the driver is printed once');
+
+  const [program] = blocks;
+  assert.match(program, /^#!\/usr\/bin\/env python3$/m, 'it starts with the line that makes it a program');
+  assert.match(program, /^if __name__ == "__main__":$/m, 'and ends able to run itself');
+  assert.match(program, /sys\.argv\[1\]|sys\.argv\[2\]/, 'it reads the task file it is handed');
+  assert.match(program, /"fraction"/, 'it prints the fraction the run reads');
+  assert.match(program, /open\(output, "wb"\)/, 'and writes the clip at the path the task names');
+  assert.doesNotMatch(program, /^(import|from) (comfyui|torch|numpy|requests)/m, 'with nothing to install beside Python 3');
+});
+
 
 // The formats are a table of names and the ratios they fill; the delivery record is the second
 // example the tool writes rather than a person, so it is read as a record the way `jobs/<job>.yaml`
