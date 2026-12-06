@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { initProject } from '../src/init.js';
 import { ProjectError } from '../src/project.js';
+import { updateScene } from '../src/storyboard.js';
 import {
   ASSET_PRESENCE,
   IDENTITY_FIELDS,
@@ -79,6 +80,13 @@ function fixture(
   if (storyboard !== null) put(dir, 'storyboard.yaml', storyboard);
   if (roughCut !== null) put(dir, 'edit/rough-cut.yaml', roughCut);
   for (const rel of media) put(dir, rel, '');
+
+  // An approval is a fact about bytes, so the worked example's `ready` scene is approved here the way
+  // a person approves one - once its file is on disk. A fixture that moved the scene to another state
+  // is left alone, because there is nothing to approve.
+  if (storyboard !== null && readFileSync(join(dir, 'storyboard.yaml'), 'utf8').includes('status: ready')) {
+    updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+  }
 
   return dir;
 }

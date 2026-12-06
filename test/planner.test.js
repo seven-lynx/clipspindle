@@ -267,10 +267,13 @@ test('a field a scene does not carry yet is added at the column the others print
 
 test('a scene can be moved to another documented state, and the project still validates', (t) => {
   const { dir } = planned(t);
+  writeFileSync(join(dir, 'assets/source/hook.mp4'), 'a take');
 
-  updateScene(dir, 'scene-01', { 'visual.status': 'ready' });
+  updateScene(dir, 'scene-01', { 'visual.source': 'assets/source/hook.mp4', 'visual.status': 'ready' });
 
-  assert.equal(readProject(dir).storyboard.scenes[0].visual.status, 'ready');
+  const scene = readProject(dir).storyboard.scenes[0];
+  assert.equal(scene.visual.status, 'ready', 'the file it names is the one it was approved for');
+  assert.equal(scene.visual.approval.bytes, 6, 'and the approval says what was approved');
   assert.deepEqual(validateProject(readProject(dir)), []);
 });
 

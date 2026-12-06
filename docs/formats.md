@@ -197,6 +197,19 @@ scenes the file holds now in the sentence - so an edit made from a stale reading
 than a scene quietly restored. A file stating no `revision` is one written before the key existed: it
 reads as it stands, and the first write the tool makes adds the number.
 
+`ready` is the one state in a scene that is a person's word rather than a program's, so it carries the
+two numbers that make the word checkable: `visual.approval.digest` is the `sha256` of the file the
+scene names, written `sha256:<hex>`, and `visual.approval.bytes` is how many bytes that file had when
+the approval was recorded. Every write that sets a scene `ready` records them - a `generate` run, an
+import, and any caller of the edit the fields below describe - so approving takes no second step.
+
+A file whose digest or size no longer matches is not the file that was approved, and the scene reads
+`stale`: the asset is there, the approval is of something else, and a re-render, a replaced take or a
+file copied over the old one is visible in the storyboard rather than hidden behind a word. A file
+that is gone is not approved either. A `ready` line carrying no approval at all reads `needs_review`,
+because a value a person typed is not a fact about bytes; the next write that sets the scene `ready`
+records the two numbers, and until then a reader is told nobody has said they looked.
+
 ## edit/rough-cut.yaml
 
 The edit decisions, kept apart from the storyboard so that revising one does not mean revising the
@@ -608,10 +621,14 @@ re-running any of them.
 | `planned` | The scene says what it wants; no work has been queued for it. |
 | `queued` | A job is waiting for the resources the profile allows. |
 | `generating` | The job is running; a partial output may already be on disk. |
-| `ready` | The asset exists and is the one the scene asked for. |
-| `stale` | The asset exists but the scene has moved since - new prompt, new duration, new source - so it is usable and out of date. |
+| `ready` | The asset exists, is the one the scene asked for, and carries the approval of the bytes it is. |
+| `stale` | The asset exists but the scene has moved since - new prompt, new duration, new source - or the file is no longer the one its approval names, so it is usable and out of date. |
 | `failed` | The job stopped with an error; the reason is in its log, and the scene can be retried on its own. |
-| `needs_review` | The asset exists and a person has not approved it; export may wait on it. |
+| `needs_review` | The asset exists and a person has not approved it - no approval is recorded; export may wait on it. |
+
+`ready` is the one state of the seven a reader checks rather than believes: the approval of
+`## storyboard.yaml` is two numbers, and the reader holds them against the file before it answers. The
+six that say nothing about bytes are read as the file spells them.
 
 `stale` is not the same as having no asset: a file is there, and comparing the new work against it
 is the point of regenerating rather than discarding. `planned` and `stale` are the two states a

@@ -16,7 +16,23 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · Snap a drop to the frame and its neighbour — the page had no grid
+- **pending** · 2026-12-06 · An approval belongs to the file it approved — `ready` was a word about a
+  scene and named no file, so a re-rendered take, a replaced file or a deleted one left the
+  storyboard still telling a reader that somebody had approved it. The write that sets a scene `ready`
+  records `visual.approval` now: the `sha256` of the file the scene names, spelled `sha256:<hex>`, and
+  the bytes it had. `readProject` holds those two numbers against the disk, which is what turns the
+  word into a fact - a file whose digest or size differs reads `stale`, a file that is gone reads
+  `stale`, and a `ready` line carrying no approval reads `needs_review`, because a value a person
+  typed is not a fact about bytes and the state the doc already had for "nobody has looked" is the
+  honest answer. Both numbers are read from the scene the edit produced, so a patch that names a
+  source and a status together approves the file it just pointed at, and an approval is dropped the
+  moment a scene leaves `ready`. The size is compared before the digest, so the common case is one
+  `statSync` per approved scene rather than a whole file read, and a digest is read in chunks so a
+  long take is never held in memory. `src/project.js`, `src/storyboard.js`, `src/formats.js`,
+  `docs/formats.md`, `test/project.test.js`, `test/status.test.js`, `test/planner.test.js`. Proved by
+  `test/project.test.js`.
+
+- **7fb1074** · 2026-12-06 · Snap a drop to the frame and its neighbour — the page had no grid
   and no neighbours: a start was typed and a move was two buttons, so nine equal shots could not
   be put on the beat without placing every edge by hand, twice. The strip holds frames now, and
   has a grip: a drag is a distance in pixels, divided by the page's pixels per second and given one

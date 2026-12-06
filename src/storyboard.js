@@ -24,8 +24,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
-import { REVISION_KEY, SCHEMA_VERSION, bumpedRevision, revisionOf, revisionValue } from './formats.js';
-import { STORYBOARD_FILE, versionRefusal } from './project.js';
+import { APPROVAL_KEY, REVISION_KEY, SCHEMA_VERSION, bumpedRevision, revisionOf, revisionValue } from './formats.js';
+import { STORYBOARD_FILE, approvalFor, versionRefusal } from './project.js';
 import { YamlError, fromValue, parse, stringify, toValue } from './yaml.js';
 
 /** The scene fields an edit may name, dotted where the file nests them. `id` is deliberately out. */
@@ -173,8 +173,9 @@ function idOf(map) {
  * This is what "editable before any asset is generated" costs: the caller hands a patch of dotted
  * field names to values, `{ narration: '…', 'visual.status': 'ready' }`, and every other byte of the
  * file - a comment, a blank line, the quoting an author chose, the columns - is printed back as it
- * was found. Returns `{ dir, path, relative, scene, fields, revision }`: what moved, where it lives,
- * and the revision the write left behind.
+ * was found. Returns `{ dir, path, relative, scene, fields, approval, revision }`: what moved, where
+ * it lives, the digest and the size the write recorded when the scene ended `ready` (or `null`), and
+ * the revision the write left behind.
  *
  * A `revision` in the options is the one the caller read, and the write states one past it. A caller
  * that names one the file has moved past is refused, naming both numbers and the scenes the file
@@ -213,9 +214,85 @@ export function updateScene(dir, id, patch, { revision } = {}) {
   const stamped = bumpedRevision(toValue(opened.tree));
   for (const field of fields) setField(scene, field.split('.'), changes[field]);
   setRevision(opened.tree.body, stamped);
+  const approval = recordApproval(opened.dir, scene);
 
   writeFileSync(opened.path, stringify(opened.tree));
-  return { dir: opened.dir, path: opened.path, relative: STORYBOARD_FILE, scene: id, fields, revision: stamped };
+  return {
+    dir: opened.dir,
+    path: opened.path,
+    relative: STORYBOARD_FILE,
+    scene: id,
+    fields,
+    approval,
+    revision: stamped,
+  };
+}
+
+/**
+ * The approval the write leaves behind, or `null` when the scene ends in a state that records none.
+ *
+ * An approval is a fact about a file, so it is written by the same edit that says the file is the one
+ * the scene asked for - `ready` - and read from the scene the edit just produced, so a patch that
+ * names a new `visual.source` and `visual.status` together (`src/import.js` does) approves the file it
+ * just pointed at rather than the one that was there. A scene moved off `ready` loses any approval it
+ * carried, because the word no longer holds, and a scene that names no file to approve records
+ * nothing: `approvalFor` answers `null` and the report already has a sentence for why.
+ *
+ * Two numbers, in `docs/formats.md`'s words: the digest of the file and its size. `readProject` reads
+ * them back against the disk and answers `stale` or `needs_review` when they no longer hold.
+ *
+ * This is a consequence of the edit rather than a field the caller named, which is why it is not on
+ * `fields`: that list is what the caller asked to change, the way `revision` is not on it either.
+ */
+function recordApproval(dir, scene) {
+  const visual = mapAt(scene, 'visual');
+  if (visual === null) return null;
+
+  if (scalarAt(visual, 'status') !== 'ready') {
+    dropEntry(visual, APPROVAL_KEY);
+    return null;
+  }
+
+  const held = approvalFor(dir, scalarAt(visual, 'source'));
+  if (held === null) {
+    dropEntry(visual, APPROVAL_KEY);
+    return null;
+  }
+
+  setBlock(visual, APPROVAL_KEY, held);
+  return held;
+}
+
+/** The entry a map carries under `key`, or `undefined` when it carries none. */
+function entryOf(map, key) {
+  return map?.entries.find((entry) => entry.key.value === key);
+}
+
+/** The scalar a map states under `key`, as text, or `null` when it states none. */
+function scalarAt(map, key) {
+  const entry = entryOf(map, key);
+  return entry?.value.kind === 'scalar' ? String(entry.value.value) : null;
+}
+
+/** The block a map holds under `key`, or `null` when it holds none. */
+function mapAt(map, key) {
+  const entry = entryOf(map, key);
+  return entry?.value.kind === 'map' ? entry.value : null;
+}
+
+/** Remove the entry a map holds under `key`, if it holds one: the shape of a fact that stopped being. */
+function dropEntry(map, key) {
+  const at = map?.entries.findIndex((entry) => entry.key.value === key) ?? -1;
+  if (at !== -1) map.entries.splice(at, 1);
+}
+
+/** Set a block-valued entry on a map, replacing the one that is there rather than leaving two. */
+function setBlock(map, key, value) {
+  const replacement = createdEntry(key, value, map.indent);
+  const at = map.entries.findIndex((entry) => entry.key.value === key);
+
+  if (at === -1) map.entries.push(replacement);
+  else map.entries[at] = replacement;
 }
 
 /**

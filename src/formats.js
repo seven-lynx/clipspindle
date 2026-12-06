@@ -68,6 +68,34 @@ export function bumpedRevision(data) {
   return (revisionOf(data) ?? 0) + 1;
 }
 
+/**
+ * The block a scene carries beside `visual.status: ready`: what the approval was given for.
+ *
+ * A review is the one fact a person asserts rather than a program produces, so it has to name its
+ * object or it is a word about a scene rather than about a film - the gap `docs/formats.md` states
+ * under `## Asset states`. Two numbers hold it: the `digest` of the file the scene named, written
+ * `sha256:<hex>` so the algorithm travels with the value, and the `bytes` it had. A file whose digest
+ * or size differs is not the file that was approved.
+ *
+ * The check that reads them against a disk is `approvalFor` in `src/project.js`, because this module
+ * reads no file: the shape of a stated value is here, and the bytes are there.
+ */
+export const APPROVAL_KEY = 'approval';
+
+/**
+ * An approval as one reading of it: the digest and the size, or `null` for anything else.
+ *
+ * An approval a person typed by hand and got half right is no approval - a `digest` with no `bytes`
+ * could not be held against a file, and a size that is not a whole number of bytes names nothing.
+ */
+export function approvalValue(value) {
+  const digest = value?.digest;
+  const bytes = value?.bytes;
+  if (typeof digest !== 'string' || digest === '') return null;
+  if (!Number.isInteger(bytes) || bytes < 0) return null;
+  return { digest, bytes };
+}
+
 // The unit the cut is measured in: whole frames, counted at the rate `project.yaml` states.
 //
 // A cut is placed on a grid, not on a clock. The film is drawn at `output.fps`, every edge handed to
@@ -223,9 +251,14 @@ export const VISUAL_TYPES = Object.freeze([
  *                                 \-> failed
  *   needs_review sits beside ready: a file exists and a person has not approved it yet.
  *
+ * A `ready` scene is one whose approval names the bytes on disk - `APPROVAL_KEY` above - and a `ready`
+ * line that carries no approval reads `needs_review`, because a word a person typed is not a fact
+ * about a file. Approval is not a fifth state: a file the approval no longer matches is `stale`.
+ *
  * `stale` is not the absence of an asset. The file is there, and the scene has moved since it was
- * made - a new prompt, a new duration, a new source - so there is work for a regeneration to do and
- * throwing the old file away would lose the thing that work is compared against.
+ * made - a new prompt, a new duration, a new source, or a file that is not the one the approval named
+ * - so there is work for a regeneration to do and throwing the old file away would lose the thing
+ * that work is compared against.
  */
 export const ASSET_STATES = Object.freeze([
   'planned',
