@@ -30,14 +30,18 @@ import { initProject } from '../src/init.js';
 import {
   CAPTION_ADVANCE,
   CAPTION_BAND,
+  CAPTION_BANDS,
   CAPTION_LINE_HEIGHT,
   CAPTION_MAX_CHARS,
   CAPTION_MIN_CHARS,
+  CARD_BANDS,
   FONT_SAMPLE,
   OVERFLOW_REASONS,
   OVERLAY_PRESENCE,
   OverlayError,
   SAFE_MARGIN,
+  captionBand,
+  cardBand,
   fontFile,
   measureAdvance,
   overlayFrame,
@@ -468,7 +472,77 @@ test('a scene drawn from its own words is a card, and a scene with media behind 
   assert.equal(card.start_seconds, 12);
   assert.equal(card.end_seconds, 16);
   assert.equal(card.placed, true);
-  assert.deepEqual(card.rect, { x: 43, y: 1092, width: 634, height: 60 }, 'one line on the band');
+  assert.deepEqual(
+    card.rect,
+    { x: 43, y: 585, width: 634, height: 60 },
+    'one line, centred in the safe area a film with no caption gives it',
+  );
+});
+
+// A scene a template writes carries both, so the two are drawn in the room the other leaves and never
+// on top of each other. The report is the whole proof: a renderer draws the rectangle it states, so a
+// rectangle that does not reach the caption is a card the caption cannot print through.
+test('a card and a caption are drawn in different rooms', (t) => {
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir });
+  const card = report.titles[0];
+  const cue = report.captions.cues.find((row) => row.scene === 'scene-03');
+
+  assert.deepEqual(card.rect, { x: 43, y: 406, width: 634, height: 60 }, 'centred in the room above the band');
+  assert.ok(card.rect.y + card.rect.height <= cue.rect.y, 'and ending where the caption begins');
+  assert.deepEqual(codes(report), [], 'so neither is reported: both fit the picture');
+});
+
+test('a caption at the top leaves the card the room below it', (t) => {
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n');
+  const frame = overlayFrame(readProject(dir).project);
+  const theme = {
+    position: 'top',
+    scale: 1,
+    band: captionBand(frame.height, 'top'),
+    line_height: frame.line_height,
+    color: null,
+    stroke: { color: null, width: 0 },
+    background: { color: null, margin: 0 },
+    stated: true,
+  };
+
+  const report = planOverlays({ dir, theme });
+  const card = report.titles[0];
+  const cue = report.captions.cues.find((row) => row.scene === 'scene-03');
+
+  assert.equal(card.rect.y, 764, 'centred in the room the band leaves below it');
+  assert.ok(card.rect.y >= cue.rect.y + cue.rect.height, 'so the card follows the caption rather than sitting on it');
+});
+
+test('a card is centred in the safe area of a film that draws no caption', (t) => {
+  const dir = cut(t);
+
+  const report = planOverlays({ dir });
+  const card = report.titles[0];
+  const room = cardBand(report.frame.height, null);
+
+  assert.equal(card.rect.y + card.rect.height / 2, Math.round((room.top + room.bottom) / 2), 'the middle of its room');
+});
+
+// The table is derived from the bands rather than stated beside them, so this is the check that stops a
+// band edit from putting a card back on top of a caption.
+test('a card keeps out of the caption band it is derived from', () => {
+  for (const [position, band] of Object.entries(CAPTION_BANDS)) {
+    const room = CARD_BANDS[position];
+
+    assert.ok(room, `${position} gives a card a room of its own`);
+    assert.ok(
+      room.bottom <= band.top || room.top >= band.bottom,
+      `${position}: the card's room ${room.top}-${room.bottom} does not overlap the band ${band.top}-${band.bottom}`,
+    );
+    assert.ok(room.bottom > room.top, `${position}: and it is a room rather than a line`);
+  }
+
+  assert.deepEqual(CARD_BANDS.none, { top: 0.06, bottom: 0.9 }, 'a film with no caption gives the card the safe area');
 });
 
 test('text too long for the safe area is reported, and every word of it is kept', (t) => {
@@ -514,12 +588,11 @@ test('a word wider than a line is reported rather than broken in two', (t) => {
   assert.match(report.findings[0].message, /Supercalifragilisticexpialidocious/);
 });
 
-test('a card too long for the safe area is reported as a card, not as a caption', (t) => {
+test('a card too long for the room it has is reported as a card, not as a caption', (t) => {
   const dir = cut(t);
   updateScene(dir, 'scene-03', {
-    on_screen_text:
-      'Try it today, and bring the whole team along with you, because the more people who see it ' +
-      'work the faster it spreads.',
+    // More than the safe area holds, now that a card is no longer squeezed into a caption's band.
+    on_screen_text: Array.from({ length: 20 }, () => 'Try it today, and bring the whole team along').join(' '),
   });
 
   const report = planOverlays({ dir });

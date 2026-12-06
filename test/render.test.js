@@ -545,7 +545,7 @@ test('a captions block that is not a block refuses the kit rather than being gue
   assert.throws(() => applyBrand({ dir }), /captions.stroke is not a block/);
 });
 
-test('a caption theme moves the caption and leaves the card where it was', (t) => {
+test('a caption theme moves the caption and the card with it', (t) => {
   const dir = themed(t, { position: 'top' });
   const theme = applyBrand({ dir }).captions;
   const report = planOverlays({ dir, theme });
@@ -555,7 +555,8 @@ test('a caption theme moves the caption and leaves the card where it was', (t) =
   assert.ok(cue.rect.y + cue.rect.height < report.frame.height / 2, 'a top theme draws above the middle');
 
   const card = report.titles[0];
-  assert.deepEqual(card.rect, { x: 43, y: 1092, width: 634, height: 60 }, 'the card stays in the lower third');
+  assert.deepEqual(card.rect, { x: 43, y: 764, width: 634, height: 60 }, 'the card takes the room the band leaves');
+  assert.ok(card.rect.y >= theme.band.bottom, 'which is below a caption that moved to the top');
 });
 
 test('the caption theme is the kit\'s, so the label a project writes moves nothing', (t) => {
@@ -754,8 +755,8 @@ test('a card states its words in the rectangle the overlays measured', (t) => {
   assert.equal(card.scene, 'scene-03', 'the closing card is a layer of the plan');
   assert.deepEqual(
     card.rect,
-    { x: 43, y: 1092, width: 634, height: 60 },
-    'the safe margin, the foot of the band and one line of it',
+    { x: 43, y: 585, width: 634, height: 60 },
+    'the safe margin, and one line centred in the safe area this film gives it',
   );
   assert.ok(script.includes('drawtext=text=Try it today:fontfile='), script);
   assert.ok(script.includes('inter.ttf'), 'the type the kit names its file for');
@@ -773,7 +774,7 @@ test('a project with no kit draws the card in the colour this build has always u
 
   assert.equal(plan.ok, true, 'a card is the film\'s, not the kit\'s');
   assert.ok(
-    script.includes(`drawtext=text=Try it today:fontsize=60:fontcolor=${DRAWN_TEXT}:x=43:y=1092:expansion=none`),
+    script.includes(`drawtext=text=Try it today:fontsize=60:fontcolor=${DRAWN_TEXT}:x=43:y=585:expansion=none`),
     script,
   );
   assert.equal(script.includes('fontfile='), false, 'and in the type the renderer keeps, because no kit named one');
@@ -785,8 +786,8 @@ test('a card that wraps is one drawtext per line, stacked down its rectangle', (
   const script = filterText(planRender({ dir }));
 
   assert.ok(script.includes('drawtext=text=Spring is here.'), script);
-  assert.ok(script.includes(':x=43:y=1032:expansion=none,drawtext=text=Start free today.'), script);
-  assert.ok(script.includes(':x=43:y=1092:expansion=none'), 'the second line sits one line lower than the first');
+  assert.ok(script.includes(':x=43:y=555:expansion=none,drawtext=text=Start free today.'), script);
+  assert.ok(script.includes(':x=43:y=615:expansion=none'), 'the second line sits one line lower than the first');
 });
 
 test('a card that does not fit is reported and not drawn at all', (t) => {
@@ -994,7 +995,7 @@ test('a word a graph would read as its own is drawn as the word it is', (t) => {
 
   assert.ok(script.includes(String.raw`text=It\\\'s 100%\\: free\,:fontsize=60`), script);
   assert.ok(script.includes(',drawtext=text=today:fontsize=60'), 'the second line is its own drawtext');
-  assert.ok(script.includes(':x=43:y=1092:expansion=none[s2]'), script);
+  assert.ok(script.includes(':x=43:y=615:expansion=none[s2]'), script);
 });
 
 test('a film with no audio is muxed with no audio track at all', (t) => {

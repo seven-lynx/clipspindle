@@ -49,6 +49,7 @@ import {
   CAPTION_MAX_CHARS,
   CAPTION_MIN_CHARS,
   CAPTION_POSITIONS,
+  CARD_BANDS,
 } from '../src/overlays.js';
 import { BRIEF_SECTION } from '../src/planner.js';
 import { PROFILE_NAMES, RESOURCE_PROFILES, SLOT_FILE } from '../src/profiles.js';
@@ -814,6 +815,31 @@ test('the doc states what a caption says, and the one script it cannot break', (
   assert.ok(text.includes('output.subtitles'), 'and where the sidecar comes from');
   assert.match(text, /never broken mid-word/, 'a line is not split');
   assert.match(text, /Japanese, Chinese, Thai/, 'the script that puts no spaces between words is stated');
+});
+
+// A scene a template writes states both the words to show and the words to say, so the section says
+// where the card goes: every row of `CARD_BANDS`, with the caption position it is derived from.
+test('the doc says where a card is drawn when a caption is drawn too', () => {
+  const text = section('Captions');
+  const rows = tableRows(text);
+
+  for (const [position, room] of Object.entries(CARD_BANDS)) {
+    const name = position === 'none' ? 'captions off' : position;
+    const row = rows.find((cells) => cells[0] === name);
+
+    assert.ok(row, `the section states the room a card gets at ${name}`);
+    assert.ok(
+      row[1].includes(String(room.top)) && row[1].includes(String(room.bottom)),
+      `${name} is the room the module holds: ${room.top} to ${room.bottom}`,
+    );
+  }
+
+  assert.ok(text.includes('CARD_BANDS'), 'the section names the table it answers to');
+  assert.match(
+    text.replace(/\s+/g, ' '),
+    /never be printed through/,
+    'and why a card and a caption have a place each',
+  );
 });
 
 test('the doc works a kit in the blocks the module writes, in its order', () => {

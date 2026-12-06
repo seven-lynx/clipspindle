@@ -51,6 +51,12 @@
 // `captionBand` turns one into the pixels of a picture, and `src/brand.js` resolves the rest of a theme
 // from the kit that states it; `defaultCaptionTheme` is the theme a project that names none is drawn in.
 //
+// A card and a caption are two things, so they are drawn in two places. A scene may state both - every
+// scene a template writes does - and two layers placed in one band are two layers painted over each
+// other: the caption prints through the card and neither can be read. `CARD_BANDS` is the place a card
+// gets, derived from the one the caption's band leaves rather than stated again, and the card is
+// centred in what remains - so a film that captions its narration still puts its words on screen.
+//
 // What a glyph costs is measured rather than guessed. A kit names the file its type is drawn from,
 // `src/render.js` already hands that file to `drawtext`, so `overlayFrame` reads it and sums the
 // advance widths of the characters a sentence is made of. The caller names the file rather than this
@@ -114,6 +120,22 @@ export const CAPTION_BANDS = Object.freeze({
   top: Object.freeze({ top: 0.06, bottom: 0.34 }),
   center: Object.freeze({ top: 0.36, bottom: 0.64 }),
   bottom: CAPTION_BAND,
+});
+
+/**
+ * The place a card is drawn in, keyed by where the caption sits: everything that band leaves.
+ *
+ * Derived from `CAPTION_BANDS` rather than stated beside it, so the two cannot drift apart: each row is
+ * the part of the picture the named band does not use, with the margin no text crosses kept at the outer
+ * edge. `center` leaves two halves 0.30 and 0.26 of the height, and the card takes the upper one, because
+ * a card is read before the words under it. `none` is a film that draws no caption at all: the card has
+ * the whole safe area, centred in the picture, which is what a title card is.
+ */
+export const CARD_BANDS = Object.freeze({
+  top: Object.freeze({ top: CAPTION_BANDS.top.bottom, bottom: CAPTION_BANDS.bottom.bottom }),
+  center: Object.freeze({ top: CAPTION_BANDS.top.top, bottom: CAPTION_BANDS.center.top }),
+  bottom: Object.freeze({ top: CAPTION_BANDS.top.top, bottom: CAPTION_BANDS.bottom.top }),
+  none: Object.freeze({ top: CAPTION_BANDS.top.top, bottom: CAPTION_BANDS.bottom.bottom }),
 });
 
 /** One line of overlay text, as a fraction of the frame's height - the size a person reads it at. */
@@ -332,6 +354,23 @@ export function captionBand(height, position) {
 }
 
 /**
+ * The band a card sits in, in the pixels of a picture, for the place the caption sits - or for none.
+ *
+ * `position` is the theme's, or `null` for a film that draws no caption: the card then has the whole
+ * safe area. A place no row answers for falls back to `none`, for the reason `captionBand` falls back to
+ * the lower third - the refusal belongs to the kit, and a card drawn somewhere is a card a person can
+ * see and correct.
+ */
+export function cardBand(height, position) {
+  const fractions = CARD_BANDS[position ?? 'none'] ?? CARD_BANDS.none;
+
+  return {
+    top: Math.round(height * fractions.top),
+    bottom: Math.round(height * fractions.bottom),
+  };
+}
+
+/**
  * The frame an overlay is placed in: the picture the project's ratio is drawn in, the margin text keeps
  * from the sides, and the three numbers the safe area gives a line of text - how wide an average glyph
  * is, how many characters fit across one line, and how many lines the band holds.
@@ -435,6 +474,25 @@ function captionFrame(frame, theme) {
     line_height: lineHeight,
     chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * frame.advance))),
     max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
+  };
+}
+
+/**
+ * The frame a card is wrapped and placed in: the picture's own numbers, with the room the caption leaves.
+ *
+ * The card keeps the picture's line height rather than the theme's `scale` - a theme is how the words
+ * being said are drawn, and the title over them is the film's own - so a kit that shrinks its captions
+ * leaves the card the size it was. What the room does decide is how many lines the card may hold: a card
+ * that needs more is reported `overlay-overflow` rather than drawn over the caption it shares the scene
+ * with, which is the same refusal a caption too long for its band gets.
+ */
+function cardFrame(frame, position) {
+  const band = cardBand(frame.height, position);
+
+  return {
+    ...frame,
+    band,
+    max_lines: Math.max(1, Math.floor((band.bottom - band.top) / frame.line_height)),
   };
 }
 
@@ -606,6 +664,25 @@ function rectOf(lineCount, frame) {
   };
 }
 
+/**
+ * The rectangle a card is drawn in: the margin either side, and its lines centred in the room it has.
+ *
+ * Centred rather than stacked on the band's bottom, because a card is a statement and a caption is a line
+ * of speech: that difference is the whole reason the two have a place each, and a card pinned to the
+ * bottom of its room would read as one more line said over the film.
+ */
+function centredRect(lineCount, frame) {
+  const height = lineCount * frame.line_height;
+  const room = frame.band.bottom - frame.band.top;
+
+  return {
+    x: frame.margin,
+    y: frame.band.top + Math.round((room - height) / 2),
+    width: frame.width - frame.margin * 2,
+    height,
+  };
+}
+
 /** The finding that says overlay text does not fit, in the words a person can act on. */
 function overflowing({ id, field, reason, overlong, lines, frame }) {
   const noun = field === 'on_screen_text' ? 'card' : 'caption';
@@ -631,11 +708,15 @@ function overflowing({ id, field, reason, overlong, lines, frame }) {
  * One run of text over one scene: the lines it is drawn on, the rectangle it fills and the time it is
  * up - or, when it does not fit, every word still present, no rectangle, and the finding that says so.
  *
+ * `place` is how the lines are put in the room they have: a caption stacks up from the bottom of its band
+ * and a card is centred in the room the band leaves, so the two never share a row. Both are handed the
+ * frame the caller measured that room with, which is why the card's own `max_lines` is the card's.
+ *
  * `placed` is the whole answer for a renderer: a layer it may draw, or one it may only report. Nothing
  * here shortens a string, so a caption a viewer would have seen only half of is a caption the person
  * who wrote it can see in full.
  */
-function textLayer({ id, field, text, timing, frame }) {
+function textLayer({ id, field, text, timing, frame, place = rectOf }) {
   if (typeof text !== 'string' || text.trim() === '') return { layer: null, finding: null };
 
   const lines = wrapOverlayText(text, frame.chars_per_line);
@@ -648,7 +729,7 @@ function textLayer({ id, field, text, timing, frame }) {
       ...timing,
       text,
       lines,
-      rect: fits ? rectOf(lines.length, frame) : null,
+      rect: fits ? place(lines.length, frame) : null,
       placed: fits,
     },
     finding: fits ? null : overflowing({ id, field, reason, overlong, lines, frame }),
@@ -738,6 +819,10 @@ export function planOverlays({ dir, font = null, theme = null } = {}) {
   const resolved = theme ?? defaultCaptionTheme(frame);
   const captions = captionsLayer(loaded, resolved);
   const captionPlacement = captionFrame(frame, resolved);
+  // A card is placed in the room the caption's band leaves, and in the whole safe area when the film
+  // draws no caption at all. The room is the film's rather than the scene's, so a card does not hop down
+  // the picture because the scene beside this one happens to say nothing.
+  const cardPlacement = cardFrame(frame, captions.enabled ? resolved.position : null);
   const scenes = scenesById(loaded.storyboard);
   const titles = [];
   const cues = [];
@@ -760,7 +845,14 @@ export function planOverlays({ dir, font = null, theme = null } = {}) {
     };
 
     if (DRAWN_TYPES.includes(scene?.visual?.type)) {
-      const card = textLayer({ id, field: 'on_screen_text', text: scene?.on_screen_text, timing, frame });
+      const card = textLayer({
+        id,
+        field: 'on_screen_text',
+        text: scene?.on_screen_text,
+        timing,
+        frame: cardPlacement,
+        place: centredRect,
+      });
       if (card.layer !== null) titles.push(card.layer);
       if (card.finding !== null) findings.push(card.finding);
     }

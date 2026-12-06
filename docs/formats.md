@@ -689,6 +689,27 @@ A caption is drawn into the picture and written beside it. `output.subtitles: tr
 `exports/<format>.srt` as well, because a player, an upload form and a translator read text rather than
 pixels - the same cues, in the same seconds, with the same lines.
 
+### A card and a caption
+
+A scene may state both the words to show and the words to say, and every scene a template writes does:
+`on_screen_text` is a card, `narration` is a caption. They are different things - a statement over the
+picture, and what is being said under it - so they are drawn in different places, and one can never be
+printed through the other. `CARD_BANDS` derives the card's place from the caption's band rather than
+stating a second set of numbers:
+
+| Caption position | The room a card is drawn in |
+|---|---|
+| `bottom` | `0.06` to `0.62`: the picture above the band. |
+| `center` | `0.06` to `0.36`: the larger of the two halves the band leaves. |
+| `top` | `0.34` to `0.9`: the picture below the band. |
+| captions off | `0.06` to `0.9`: the whole safe area, which is what a title card has. |
+
+The card is centred in that room and keeps the picture's line height, so a kit that scales its captions
+leaves the title above them the size it was. The room belongs to the film rather than to the scene: a
+card does not move because the scene beside it happens to say nothing. A card that needs more lines than
+the room holds is `overlay-overflow` with `too-many-lines`, reported rather than drawn over the caption
+it shares a scene with.
+
 ## Backends
 
 `generation.video_backend` is one of these and nothing else. The list is closed for the reason the

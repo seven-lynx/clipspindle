@@ -16,7 +16,26 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · A person can approve — an approval is recorded by the write that sets
+- **pending** · 2026-12-06 · A card and a caption sit in two places — `planOverlays` placed a
+  scene's `on_screen_text` and its `narration` with one function, `rectOf`, which stacks lines on
+  the caption band's bottom, and both layers were measured against the same frame. A scene that
+  states both - every scene a template writes does - got a card and a caption at the same `y`, and
+  the renderer drew the caption over the card, the two interleaving into a band nobody can read.
+  Nine films were cut around it, each with its `on_screen_text` emptied or its captions left off,
+  because a narration and a card could not share a scene. The two are different things and now get
+  a place each: `CARD_BANDS` derives a card's room from `CAPTION_BANDS` rather than stating a
+  second set of numbers - above the band when the caption sits at the bottom, below it when the
+  caption sits at the top, the larger half when it sits in the middle, and the whole safe area when
+  the film draws no caption at all - so a card cannot be placed on a caption again. `cardFrame`
+  measures that room and the card's `max_lines` from it, `centredRect` centres the lines in it, and
+  `textLayer` takes the placer as an argument, so a caption keeps stacking on its band and the card
+  stops doing so. The room belongs to the film rather than to the scene: a card does not hop down
+  the picture because the scene beside it happens to say nothing. A card that needs more lines than
+  its room holds is still `overlay-overflow`, reported rather than drawn across a caption.
+  `src/overlays.js`, `docs/formats.md`, `test/overlays.test.js`, `test/render.test.js`,
+  `test/formats.test.js`. Proved by `test/overlays.test.js` and `test/render.test.js`. Closes #11.
+
+- **a5a2f04** · 2026-12-06 · A person can approve — an approval is recorded by the write that sets
   a scene `ready`, and no verb a person runs reached that write: `generate` approves what a run
   drew, and the import module that would record somebody's choice of file has no caller in the
   command line or the page. So a `ready` line in a hand-edited storyboard read `needs_review` for
