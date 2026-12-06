@@ -293,17 +293,71 @@ test('a mock project reports neither: a placeholder asks no machine for anything
   assert.equal(report.ok, true);
 });
 
-test('a local project that states no pair reports neither, because the selector refuses it', (t) => {
-  // `init` names `local` and states no `generation.local` block: what a project is until a person
-  // fills it in. `backendFor` is where that refusal lives, so a second sentence about the same
-  // repair here would be one too many.
+test('a local project whose scenes ask for nothing is asked for no model', (t) => {
+  // `init` names `local` and states no `generation.local` block, and the template it writes is four
+  // placeholders: a film of cards needs no weights, so the pair is nobody's question here. This is
+  // the half of the ruling that keeps the other half from being noise.
   const dir = clean(t);
 
   const report = checked(dir);
 
-  assert.deepEqual(report.findings, [], 'a finding about a model nobody named is noise');
+  assert.deepEqual(report.findings, [], 'a finding about weights no scene asks for is noise');
   assert.equal(report.summary, 'nothing to report');
   assert.equal(cli(['validate'], dir).status, 0);
+});
+
+test('a local project that states no pair is told what it lacks, before a run starts', (t) => {
+  // The state every film in the batch was in: `video_backend: local`, no `generation.local` block, and
+  // a scene that asks a model for a picture. `validate` said nothing to report, and the first scene of
+  // a run said it instead - after the planning, the cutting and the waiting.
+  const dir = fixture(t, {
+    project: [
+      'schema_version: 2',
+      'title: "Houndmind"',
+      'output:',
+      '  aspect_ratio: "9:16"',
+      '  resolution: "720x1280"',
+      '  fps: 24',
+      'generation:',
+      '  profile: low-memory',
+      '  video_backend: "local"',
+      '',
+    ].join('\n'),
+    storyboard: [
+      'schema_version: 2',
+      'title: "Houndmind"',
+      'scenes:',
+      '  - id: scene-01',
+      '    duration_seconds: 6',
+      '    visual:',
+      '      type: generated_video',
+      '      prompt: "a robot walks through a doorway"',
+      '      status: planned',
+      '',
+    ].join('\n'),
+    roughCut: null,
+    media: [],
+  });
+
+  const report = checked(dir);
+
+  assert.deepEqual(
+    report.findings.map((finding) => finding.code),
+    ['generation-model-missing', 'generation-runtime-unknown'],
+    'both absences, one finding each, in the order a run touches them',
+  );
+  assert.match(
+    report.findings[0].message,
+    /^local: no model file was named - /,
+    'the sentence a refused run uses, rather than a second wording of it',
+  );
+  assert.match(report.findings[1].message, /^local: no runtime command was named - /);
+  assert.equal(report.findings[0].field, 'generation.local.model.file', 'and the field a person adds');
+  assert.equal(report.findings[1].field, 'generation.local.runtime.command');
+  assert.equal(report.findings[0].path, undefined, 'there is no path to name when nobody named one');
+  assert.equal(report.summary, '2 problems');
+
+  assert.equal(cli(['validate', dir]).status, 1, 'a run on this machine would stop at its first scene');
 });
 
 test('a machine with no renderer says so, and names the flag that points at another', (t) => {

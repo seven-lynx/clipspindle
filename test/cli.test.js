@@ -237,8 +237,12 @@ test('a script drives a whole project, and every read is the report the engine m
   for (const name of ['ffmpeg.cmd', 'ffprobe.cmd']) writeFileSync(join(dir, 'bin', name), '@echo off\n');
 
   const check = clipspindle(['validate', '--renderer', 'bin/ffmpeg.cmd'], dir);
-  assert.equal(check.status, 0, check.stderr);
+  assert.equal(check.status, 1, 'a local project that names no model and no program is refused here');
+  assert.match(check.stdout, /no model file was named/, 'the pair a `local` run needs, before a run starts');
+  assert.match(check.stdout, /no runtime command was named/);
 
+  // The script chooses the backend that needs no machine, which is what a project shaped and cut
+  // before anything is generated does.
   mockBackend(dir);
 
   // `status --json` is what `GET /api/project` answers with, for the reason the route gives: one

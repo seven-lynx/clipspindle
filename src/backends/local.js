@@ -93,6 +93,45 @@ function show(value) {
 }
 
 /**
+ * What a `local` run would find missing on this machine, in the order a run touches it.
+ *
+ * Exported because `validate` reports the same two absences for a project that states no pair at all -
+ * which is the state a project is in from `init` until somebody fills it in - and a second wording of
+ * "no model file was named" there would be one fact said twice in two sentences that could drift.
+ *
+ * `model.file` resolves against `dir` the way every project path does; `runtime.command` goes as
+ * written, because whether there is such a program is what `findCommand` answers.
+ */
+export function absenceFor({ dir, model, runtime }) {
+  const file = typeof model?.file === 'string' && model.file !== '' ? resolve(dir, model.file) : null;
+  const command = typeof runtime?.command === 'string' && runtime.command !== '' ? runtime.command : null;
+
+  const said = {};
+  const unset = [];
+
+  if (file === null) {
+    said.model = 'no model file was named';
+    unset.push('model');
+  } else if (!isFile(file)) {
+    said.model = `the model ${show(file)} is not a file`;
+  }
+
+  if (command === null) {
+    said.runtime = 'no runtime command was named';
+    unset.push('runtime');
+  } else if (findCommand(command, { cwd: dir }) === null) {
+    said.runtime = `no program ${show(command)} is on this machine`;
+  }
+
+  return {
+    missing: ['model', 'runtime'].filter((leaf) => leaf in said),
+    said,
+    unset,
+    reason: [said.model, said.runtime].filter(Boolean).join(', and '),
+  };
+}
+
+/**
  * Whether a path is a file that is really there.
  *
  * Exported beside `findCommand`, for the same reason: `src/validate.js` asks whether the model a
@@ -264,50 +303,29 @@ export function createLocalBackend({
    * Asked afresh by every call rather than remembered: a model downloaded while the project was open
    * is present, and an answer from an hour ago would refuse a job that can run now.
    */
-  function missing() {
-    const absent = [];
-    if (weights === null || !isFile(weights)) absent.push('model');
-    if (program === null || findCommand(program, { cwd: root }) === null) absent.push('runtime');
-    return absent;
-  }
-
-  /** Why the machine cannot run the job, as the clause a message ends with. */
-  function why(absent) {
-    const said = [];
-
-    if (absent.includes('model')) {
-      said.push(weights === null ? 'no model file was named' : `the model ${show(weights)} is not a file`);
-    }
-    if (absent.includes('runtime')) {
-      said.push(
-        program === null ? 'no runtime command was named' : `no program ${show(program)} is on this machine`,
-      );
-    }
-
-    return said.join(', and ');
-  }
+  const absence = () => absenceFor({ dir: root, model: { file: weights }, runtime: { command: program } });
 
   /** The refusal a call gets when this machine cannot run the job at all. */
   function refuseUnavailable(id, verb) {
-    const absent = missing();
-    if (absent.length === 0) return;
+    const { missing, reason } = absence();
+    if (missing.length === 0) return;
 
     const doing = id === null ? `cannot ${verb}` : `${id} cannot ${verb}`;
     throw new BackendError(
-      `${BACKEND_NAME}: ${doing} - ${why(absent)} - a local job needs its model and the program that runs it`,
+      `${BACKEND_NAME}: ${doing} - ${reason} - a local job needs its model and the program that runs it`,
     );
   }
 
   async function inspect() {
-    const absent = missing();
+    const { missing, reason } = absence();
 
     return {
       backend: BACKEND_NAME,
       model: name,
       software,
-      available: absent.length === 0,
-      missing: absent,
-      reason: absent.length === 0 ? null : why(absent),
+      available: missing.length === 0,
+      missing,
+      reason: missing.length === 0 ? null : reason,
     };
   }
 

@@ -16,7 +16,18 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · A driver speaks to the composer — the task contract was written
+- **pending** · 2026-12-06 · Validate names the clip it lacks — a project could name `local` and
+  state no `generation.local` block at all, and be told it had nothing to report: `init` writes
+  exactly that file, so every film in the batch was one run away from discovering, scene by scene,
+  that no model and no program were ever named. `validate` now answers for the pair a run needs
+  whether the file states it or not, one finding per absence, and stops asking at all when no scene
+  of the storyboard wants a picture - a film of footage, cards and silence needs no weights. The two
+  sentences are the backend's own, from the function a refused run answers with, so `validate`
+  and a run cannot describe one absence two ways; and the reported pair is now asked of the same
+  lookup that answers a spawn, rather than a second `stat` here. `src/validate.js`,
+  `src/backends/local.js`, `test/validate.test.js`. Proved by `test/validate.test.js`.
+
+- **cf2e8ba** · 2026-12-06 · A driver speaks to the composer — the task contract was written
   from the engine's side only, and the program on the other side of it had never been written
   down, so the promise that a `local` project can make a clip was a paragraph rather than
   something a person could run. `docs/formats.md` now states both halves: what a program is

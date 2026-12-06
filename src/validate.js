@@ -36,12 +36,13 @@
 // This module reads no flag and no working directory of its own. The CLI names the directory it was
 // asked about, a future GUI names its own, and `src/` stays the product both of them call.
 
-import { basename, resolve } from 'node:path';
+import { basename } from 'node:path';
 
-import { BACKEND_NAME as LOCAL_NAME, findCommand, isFile } from './backends/local.js';
+import { BACKEND_NAME as LOCAL_NAME, absenceFor, findCommand } from './backends/local.js';
 import { BRAND_DIRECTORY, BrandError, DEFAULT_KIT, KIT_EXTENSION, applyBrand, listBrandKits } from './brand.js';
 import { PROBE_PROGRAM, findProbe, reviewFindings } from './export.js';
 import { cutRate, framesOf, rateOf, secondsOf, shownSeconds } from './formats.js';
+import { GENERATED_TYPES } from './generate.js';
 import { OverlayError } from './overlays.js';
 import { PROJECT_FILE, STORYBOARD_FILE, readProject, sceneLabel, validateProject } from './project.js';
 import { DEFAULT_RENDERER } from './render.js';
@@ -52,6 +53,19 @@ const plural = (value, word) => `${value} ${value === 1 ? word : `${word}s`}`;
 /** A value as a message shows it: a string quoted, anything else as itself. */
 function show(value) {
   return typeof value === 'string' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * Whether any scene of this storyboard asks a model for something.
+ *
+ * The one question that decides whether weights matter: a project of footage, cards and silence runs
+ * on any machine, and a project with one `generated_video` scene needs a model before it can make a
+ * film at all. A storyboard nobody wrote yet asks for nothing, which is the reading a project in its
+ * first minute should get.
+ */
+function asksForAModel(storyboard) {
+  const scenes = Array.isArray(storyboard?.scenes) ? storyboard.scenes : [];
+  return scenes.some((scene) => GENERATED_TYPES.includes(scene?.visual?.type));
 }
 
 /**
@@ -70,15 +84,21 @@ function show(value) {
  * it here before they have planned, generated and cut one. Only one of the pair is reported, because
  * one install holds both and a machine with neither has one repair.
  *
- * The pair is reported only for a project that names `local`: a `mock` run asks no model for
- * anything, and a finding about weights nobody asked for is noise. Nothing is reported for a `local`
- * project that states no `generation.local` block at all, because that refusal belongs to
- * `backendFor` - saying it here as well would be one refusal too many for one repair.
+ * The pair is reported only for a project that names `local` and has a scene a model makes: a `mock`
+ * run asks no model for anything, and a film of footage, cards and silence needs no weights, so a
+ * finding about a pair nobody asked for is noise.
+ *
+ * A `local` project that states no `generation.local` block at all is reported for both absences,
+ * because that is the state a project is in from `init` onward - the file names the backend and not
+ * the pair, so nothing was ever generated and nothing could be - and a person should read it here
+ * rather than from the first scene of a run. Both sentences are `./backends/local.js`'s, taken from
+ * the function a refused run uses, so `validate` and a run cannot describe one absence two ways.
  *
  * And nothing is reported for a leaf `validateProject` has already named: a value that is not a
  * string is `generation-local-invalid`, and a person told to fix one field does not need a second
- * line about the same field. What is left is the case this function exists for - a project that
- * states where its model and its program are, and a machine that does not have them.
+ * line about the same field. What is left is what this function exists for - a project that states
+ * where its model and its program are and a machine that does not have them, and a project that
+ * states neither.
  *
  * Every finding here says `scope: 'machine'`, which is what keeps a report of this computer apart
  * from a report of the project: a caller reading `--json` can print what its owner has to fix
@@ -88,7 +108,7 @@ function show(value) {
  * project path does, and both commands go to the one lookup that decides whether a program is there
  * - against the same directory the program is started in.
  */
-function machineFindings({ dir, project, renderer = DEFAULT_RENDERER }) {
+function machineFindings({ dir, project, storyboard, renderer = DEFAULT_RENDERER }) {
   const findings = [];
 
   if (findCommand(renderer, { cwd: dir }) === null) {
@@ -118,33 +138,43 @@ function machineFindings({ dir, project, renderer = DEFAULT_RENDERER }) {
 
   if (project?.generation?.video_backend !== LOCAL_NAME) return findings;
 
-  const local = project.generation.local;
+  if (!asksForAModel(storyboard)) return findings;
 
-  const file = local?.model?.file;
-  if (typeof file === 'string' && file !== '' && !isFile(resolve(dir, file))) {
+  const local = project.generation.local;
+  const { said, unset } = absenceFor({ dir, model: local?.model, runtime: local?.runtime });
+
+  if (said.model !== undefined) {
+    const field = 'generation.local.model.file';
+    const file = local?.model?.file;
+    const missing = unset.includes('model');
+
     findings.push({
       code: 'generation-model-missing',
       scope: 'machine',
       file: PROJECT_FILE,
-      field: 'generation.local.model.file',
-      path: file,
-      message:
-        `${PROJECT_FILE}: generation.local.model.file ${show(file)} is not a file - ` +
-        `a ${LOCAL_NAME} run loads the weights it names`,
+      field,
+      ...(missing ? {} : { path: file }),
+      message: missing
+        ? `${LOCAL_NAME}: ${said.model} - a ${LOCAL_NAME} run loads the weights it names, so name ${field}`
+        : `${PROJECT_FILE}: ${field} ${show(file)} is not a file - a ${LOCAL_NAME} run loads the weights it names`,
     });
   }
 
-  const command = local?.runtime?.command;
-  if (typeof command === 'string' && command !== '' && findCommand(command, { cwd: dir }) === null) {
+  if (said.runtime !== undefined) {
+    const field = 'generation.local.runtime.command';
+    const command = local?.runtime?.command;
+    const missing = unset.includes('runtime');
+
     findings.push({
       code: 'generation-runtime-unknown',
       scope: 'machine',
       file: PROJECT_FILE,
-      field: 'generation.local.runtime.command',
-      command,
-      message:
-        `${PROJECT_FILE}: generation.local.runtime.command ${show(command)} is not a program on ` +
-        `this machine - a ${LOCAL_NAME} run starts the program it names`,
+      field,
+      ...(missing ? {} : { command }),
+      message: missing
+        ? `${LOCAL_NAME}: ${said.runtime} - a ${LOCAL_NAME} run starts the program it names, so name ${field}`
+        : `${PROJECT_FILE}: ${field} ${show(command)} is not a program on this machine - a ` +
+          `${LOCAL_NAME} run starts the program it names`,
     });
   }
 
