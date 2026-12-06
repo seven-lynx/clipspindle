@@ -16,6 +16,22 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
+- **pending** · 2026-12-06 · Record the step the gate did not reach — `31/01` was recorded from
+  its own `Verify:` before an entry describing it had been written, so the change and its entry
+  landed one commit apart and the check that reads this file stopped on the one file whose only
+  job is to describe work. This one names it after the step, stamps `00a321b`
+  beside it, and records this commit. `CHANGELOG.md`. Proved by `test/changelog.test.js`.
+
+- **00a321b** · 2026-12-06 · The task carries a shot — `settingsFor` handed a backend the six
+  leaves a card is described by, and a scene that is shot was handed the same six: nothing said
+  what the picture must not contain, how long it runs, which window of frames, which seed, or
+  which picture it must stay, so a driver could only guess and the take was a lottery. The five
+  leaves a shot states are merged in where the scene states one, and only there, because every
+  record this tree writes, every placeholder the mock makes and every expectation derived from
+  `settingsFor` is the object it was. `docs/formats.md` states the task beside the model pair
+  that produces one, so a driver is written from the doc rather than from the module.
+  `src/generate.js`, `docs/formats.md`, `test/generate.test.js`. Proved by `test/generate.test.js`.
+
 - **0b244e6** · 2026-12-06 · A missing face is named — a card needs a face, and a machine that has
   `ffmpeg` and no fonts found out from the renderer: `"ffmpeg" exited 3221225477 - Fontconfig error:
   Cannot load default config file: File not found`, which reads like a broken build rather than an
