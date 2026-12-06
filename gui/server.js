@@ -1,17 +1,17 @@
 // The GUI's server: one HTTP surface over the engine, and nothing else.
 //
-// `gui/index.html` and `gui/app.js` are a page; this is what the page talks to. Every answer it
-// gives is a function `src/` already exports and the command line already calls - `status` for the
-// project, `readJob` and `readLog` for the record a run leaves, `runJob` for the run itself,
-// `requestCancel` for a stop, and the timeline's own reads and writes from `src/timeline.js` - so
-// the interface cannot become a second pipeline with its own rules.
+// `gui/index.html`, `gui/app.js` and `gui/snap.js` are a page; this is what the page talks to. Every
+// answer it gives is a function `src/` already exports and the command line already calls - `status`
+// for the project, `readJob` and `readLog` for the record a run leaves, `runJob` for the run itself,
+// `requestCancel` for a stop, and the timeline's own reads and writes from `src/timeline.js` - so the
+// interface cannot become a second pipeline with its own rules.
 //
 // Five decisions hold the module together:
 //
-//   the routes are a table   two static files and five endpoints, named literally. A handler that
+//   the routes are a table   three static files and five endpoints, named literally. A handler that
 //                            resolved a request path against a directory would be the one place a
 //                            `..` could leave `gui/`, so there is no such handler: a path that is
-//                            not one of the two files is a 404, whatever it says.
+//                            not one of the three files is a 404, whatever it says.
 //   a body is JSON or nothing `POST` takes an optional `{ job }` and, on the timeline, `{ scenes }`;
 //                            it reads nothing else. A body that will not parse is a 400 rather than a
 //                            default, because the caller who mistyped should be told instead of
@@ -356,4 +356,5 @@ const STATIC = Object.freeze({
   '/': { file: new URL('./index.html', import.meta.url), type: 'text/html; charset=utf-8' },
   '/index.html': { file: new URL('./index.html', import.meta.url), type: 'text/html; charset=utf-8' },
   '/app.js': { file: new URL('./app.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
+  '/snap.js': { file: new URL('./snap.js', import.meta.url), type: 'text/javascript; charset=utf-8' },
 });

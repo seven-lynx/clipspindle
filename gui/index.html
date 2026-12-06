@@ -154,6 +154,32 @@
       button.move + button.move { margin-left: 4px; }
       td.moves { white-space: nowrap; }
 
+      td.starts { white-space: nowrap; }
+
+      /* The grip: the handle a person drags to move a scene's start. A distance on a screen rather
+         than a number, so it is sized in pixels and the page divides it by the zoom. */
+      span.grip {
+        display: inline-block;
+        width: 8px;
+        height: 1.9em;
+        margin-right: calc(var(--step) * 0.75);
+        vertical-align: middle;
+        border-left: 2px dotted var(--line);
+        border-right: 2px dotted var(--line);
+        cursor: grab;
+        touch-action: none;
+      }
+      span.grip:active { cursor: grabbing; }
+
+      /* The zoom is a scale rather than a value: pixels of strip for one second of film. */
+      input[type="range"] {
+        flex: 0 1 14ch;
+        padding: 0;
+        border: none;
+        background: transparent;
+        accent-color: var(--accent);
+      }
+
       @media (max-width: 800px) {
         main { grid-template-columns: minmax(0, 1fr); }
       }
@@ -239,6 +265,8 @@
           <button id="save" type="button">Save</button>
           <button id="preview" type="button" class="quiet">Preview</button>
           <button id="reload" type="button" class="quiet">Reload</button>
+          <label for="timeline-zoom">Zoom</label>
+          <input id="timeline-zoom" name="timeline-zoom" type="range" min="20" max="160" step="10" value="60" />
         </div>
 
         <p id="timeline-state" class="notice" role="status" aria-live="polite"></p>

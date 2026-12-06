@@ -17,8 +17,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { createGuiServer } from '../gui/server.js';
+import { SNAP_PIXELS, draggedFrame, edgeIndex, frameOf, secondsOf, snappedFrame } from '../gui/snap.js';
 import { assembleProject } from '../src/assemble.js';
 import { createMockBackend } from '../src/backends/mock.js';
+import { framesOf, secondsOf as engineSeconds } from '../src/formats.js';
 import { initProject } from '../src/init.js';
 import { runJob } from '../src/jobs.js';
 import { planProject } from '../src/planner.js';
@@ -96,7 +98,10 @@ async function ask(base, path, body = undefined) {
   return { code: response.status, body: await response.json() };
 }
 
-test('the page is two files, served from the package rather than from the project', async (t) => {
+/** One file of the page as text, for the assertions that read it rather than run it. */
+const read = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+
+test('the page is three files, served from the package rather than from the project', async (t) => {
   const base = await listening(t, served(t));
 
   const shell = await fetch(`${base}/`);
@@ -106,6 +111,7 @@ test('the page is two files, served from the package rather than from the projec
   const html = await shell.text();
   assert.match(html, /<title>ClipSpindle<\/title>/);
   assert.match(html, /<script type="module" src="\/app\.js"><\/script>/, 'the page loads one module');
+  assert.match(html, /id="timeline-zoom"/, 'and the scale a drag is read at is a control on it');
 
   const script = await fetch(`${base}/app.js`);
   assert.equal(script.status, 200);
@@ -119,6 +125,79 @@ test('the page is two files, served from the package rather than from the projec
     /error\.body\?\.timeline/,
     'a refusal that carries the cut is drawn from that answer rather than fetched again',
   );
+  assert.match(page, /from '\.\/snap\.js'/, 'the magnet is a module of its own, so it can be read alone');
+  assert.match(page, /start_frame: scene\.start_frame/, 'and a save sends a frame, not a decimal time');
+
+  const snap = await fetch(`${base}/snap.js`);
+  assert.equal(snap.status, 200, 'the module the page imports is served beside it');
+  assert.match(snap.headers.get('content-type'), /text\/javascript/);
+  assert.match(await snap.text(), /export function snappedFrame\(/, 'and it is the magnet it names');
+});
+
+test("the page's grid is the engine's grid, and the threshold is one distance in pixels", () => {
+  for (const fps of [24, 25, 30, 29.97, 60]) {
+    for (const seconds of [0, 0.1, 1.25, 2.567, 5, 12.5]) {
+      assert.equal(frameOf(seconds, fps), framesOf(seconds, fps), `${seconds}s at ${fps} is the same frame`);
+    }
+    for (const frame of [0, 1, 7, 120, 384]) {
+      assert.equal(secondsOf(frame, fps), engineSeconds(frame, fps), `frame ${frame} at ${fps} is the same time`);
+    }
+  }
+
+  assert.equal(SNAP_PIXELS, 12, 'the one threshold, stated once, as a distance a hand understands');
+  assert.equal(read('gui/snap.js').match(/SNAP_PIXELS =/g).length, 1, 'and stated nowhere else in that module');
+  assert.doesNotMatch(read('gui/app.js'), /SNAP_PIXELS =/, 'nor in the page that uses it');
+});
+
+test('a gesture close to an edge lands on it, and the same gesture lands there at every zoom', () => {
+  const fps = 24;
+  // Four scenes of four seconds: a cut of shots of equal length, which is the case a magnet is for.
+  const rows = [0, 96, 192, 288].map((start_frame) => ({ start_frame, frames: 96 }));
+  const edges = edgeIndex(rows);
+
+  assert.deepEqual(edges, [0, 96, 192, 288, 384], 'the zero, every scene edge, and the end of the cut');
+
+  const edge = 192;
+
+  for (const pixelsPerSecond of [30, 60, 120]) {
+    // The same hand at three zooms: it lets go ten pixels short of the edge, and the strip is drawn
+    // at a different scale each time - so the frame it stopped on differs and the answer does not.
+    const dropped = draggedFrame(edge, -10, { pixelsPerSecond, fps });
+    assert.notEqual(dropped, edge, `${pixelsPerSecond}px/s stops on a frame of its own`);
+    assert.equal(
+      snappedFrame(dropped, edges, { pixelsPerSecond, fps }),
+      edge,
+      `ten pixels short of a beat is that beat at ${pixelsPerSecond}px/s`,
+    );
+  }
+
+  const clear = draggedFrame(edge, 40, { pixelsPerSecond: 120, fps });
+  assert.equal(snappedFrame(clear, edges, { pixelsPerSecond: 120, fps }), clear, 'a clear miss keeps its frame');
+
+  assert.equal(snappedFrame(3, edges, { pixelsPerSecond: 120, fps }), 0, 'the zero is an edge a drop lands on');
+  assert.equal(snappedFrame(382, edges, { pixelsPerSecond: 120, fps }), 384, 'and so is the end of the cut');
+
+  // A drag always lands on a whole frame, whether the magnet moved it or not.
+  for (const pixels of [-37, -2, 1, 4, 91]) {
+    assert.ok(Number.isInteger(draggedFrame(96, pixels, { pixelsPerSecond: 60, fps })), `${pixels}px is a frame`);
+  }
+});
+
+test('the index is built once per gesture, and a drop cannot be dragged to its own start', () => {
+  const page = read('gui/app.js');
+  const began = page.slice(page.indexOf('function beginDrag'), page.indexOf('function move('));
+
+  assert.equal(page.match(/edgeIndex\(/g).length, 1, 'one place in the page builds an index');
+  assert.match(began, /const edges = edgeIndex\(/, 'and it is built when the gesture begins');
+  assert.match(
+    began,
+    /draft\.filter\(\(_, at\) => at !== index\)/,
+    'the row being dragged is left out, or its own start would be a magnet it could never leave',
+  );
+
+  const rows = [{ start_frame: 0, frames: 96 }, { start_frame: 96, frames: 96 }];
+  assert.deepEqual(edgeIndex(rows), [0, 96, 192], 'and the index holds the edges of the strip as it stood');
+  assert.deepEqual(edgeIndex([]), [0], 'a strip of nothing still has a zero to land on');
 });
 
 test('the project the interface reports is the object status makes', async (t) => {
@@ -281,6 +360,28 @@ test('the timeline is the cut, read and written through the engine', async (t) =
     'the refusal carries the cut as it now stands, so the page has nothing left to ask for',
   );
   assert.equal(readProject(dir).roughCut.revision, 2, 'and the refused write wrote nothing');
+
+  // What the page sends once a drag has been snapped onto the grid: frames, and the engine places
+  // them exactly where they say - the same list `timeline --scenes` in a terminal could have written.
+  const framed = await ask(base, '/api/timeline', {
+    scenes: [
+      { id: 'scene-02', start_frame: 0 },
+      { id: 'scene-03', start_frame: 168 },
+      { id: 'scene-01', start_frame: 264 },
+    ],
+    revision: 2,
+  });
+
+  assert.equal(framed.code, 200, 'a frame-aligned list is written as it stands');
+  assert.deepEqual(
+    framed.body.timeline.scenes.map((scene) => [scene.id, scene.start_frame]),
+    [
+      ['scene-02', 0],
+      ['scene-03', 168],
+      ['scene-01', 264],
+    ],
+    'and the answer is the frames the file now holds',
+  );
 
   const wrong = await ask(base, '/api/preview');
   assert.equal(wrong.code, 405);

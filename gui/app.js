@@ -24,9 +24,22 @@
 //                    person drew. The save states the revision the page read, and a cut that has
 //                    moved past it is refused with the file as it now stands - so a stale drag
 //                    becomes a sentence and the real strip rather than a silent overwrite.
+//   a drag lands on a frame
+//                    a start is a whole frame of the cut, so the page holds frames and never a
+//                    decimal time: a typed number is converted once, a drag is converted once, and
+//                    `gui/snap.js` decides which of the neighbouring edges was close enough to count.
+//                    The threshold is stated there in pixels and the scale it is divided by is the
+//                    zoom this page is drawing at, which is why one gesture snaps the same way at
+//                    every zoom. What `Save` sends is a frame-aligned list - the same list
+//                    `timeline --scenes` could have written, because it is the same engine writing it.
+
+import { SNAP_PIXELS, draggedFrame, edgeIndex, frameOf, secondsOf, snappedFrame } from './snap.js';
 
 /** How often the job panel is read while a run is in flight, in milliseconds. */
 const POLL_MS = 1000;
+
+/** The scale a drag is read at until the zoom control says otherwise: pixels for one second of film. */
+const DEFAULT_PIXELS_PER_SECOND = 60;
 
 /**
  * One request, as JSON, with the server's own refusal as the error.
@@ -189,13 +202,21 @@ function renderJob(state) {
 }
 
 /** The timeline the server last answered, and the rows the page has moved since. */
-let timeline = { relative: 'the cut', scenes: [], unplaced: [] };
+let timeline = { relative: 'the cut', fps: null, scenes: [], unplaced: [] };
 let draft = [];
 
-/** Where the film ends: the last row's start plus its length, on the rows the page holds. */
+/** The scale a gesture is read at: pixels for one second of film, from the zoom control. */
+let pixelsPerSecond = DEFAULT_PIXELS_PER_SECOND;
+
+/** The rate the strip is counted at: the cut's own, from the engine's answer. */
+function rate() {
+  return timeline.fps ?? null;
+}
+
+/** Where the film ends, in frames: the last row's start plus the frames it lasts. */
 function endOfFilm() {
   const last = draft[draft.length - 1];
-  return last === undefined ? 0 : last.start_seconds + last.duration_seconds;
+  return last === undefined ? 0 : last.start_frame + last.frames;
 }
 
 /** The rows and the two sentences under them, from the draft. */
@@ -208,11 +229,12 @@ function drawTimeline() {
       : `${timeline.unplaced.join(', ')} - assemble places a scene whose asset is there`;
 
   const count = draft.length === 1 ? 'scene' : 'scenes';
+  const length = seconds(secondsOf(endOfFilm(), rate()) ?? 0);
 
   timelineNote(
     draft.length === 0
       ? `${timeline.relative}: no scene yet - assemble the project first`
-      : `${timeline.relative}: ${draft.length} ${count}, ${seconds(endOfFilm())}s`,
+      : `${timeline.relative}: ${draft.length} ${count}, ${length}s - ${SNAP_PIXELS}px snaps to an edge`,
   );
 }
 
@@ -238,6 +260,7 @@ function moveButton(index, by) {
 /** One row: where it plays, which scene, when it starts, how long, how it joins, and its handles. */
 function timelineRow(scene, index) {
   const tr = document.createElement('tr');
+  const fps = rate();
 
   const position = document.createElement('td');
   position.className = 'position';
@@ -246,19 +269,29 @@ function timelineRow(scene, index) {
   const name = document.createElement('td');
   name.textContent = scene.id;
 
+  // The grip is the gesture: a handle a person drags, beside the number they can type instead. Both
+  // end in the same field, so a drag is a faster way to say what the input says exactly.
   const starts = document.createElement('td');
+  starts.className = 'starts';
+
+  const grip = document.createElement('span');
+  grip.className = 'grip';
+  grip.title = 'drag to move this scene';
+  grip.setAttribute('aria-hidden', 'true');
+  grip.addEventListener('pointerdown', (event) => beginDrag(event, index, grip));
+
   const start = document.createElement('input');
   start.className = 'start';
   start.type = 'number';
   start.step = '0.001';
   start.min = '0';
-  start.value = seconds(scene.start_seconds);
+  start.value = seconds(secondsOf(scene.start_frame, fps) ?? 0);
   start.setAttribute('aria-label', `${scene.id} start, in seconds`);
   start.addEventListener('change', () => retime(index, start.value));
-  starts.append(start);
+  starts.append(grip, start);
 
   const length = document.createElement('td');
-  length.textContent = `${seconds(scene.duration_seconds)}s`;
+  length.textContent = `${seconds(secondsOf(scene.frames, fps) ?? 0)}s`;
 
   const join = document.createElement('td');
   join.textContent = scene.transition_in;
@@ -272,10 +305,52 @@ function timelineRow(scene, index) {
 }
 
 /**
+ * A drag of one row's start: the gesture begins, the magnet answers, and the strip moves under it.
+ *
+ * The edge index is built here, once, and the row being dragged is left out of it - its own start
+ * would be an edge it could never leave. Every pointer move asks that one index a question, so a drag
+ * of nine scenes costs what a drag of two does. The pointer is captured on the grip so a drag that
+ * leaves the row still ends when the button is let go, and the frame the gesture lands on is what the
+ * draft holds until `Save` writes it.
+ */
+function beginDrag(event, index, grip) {
+  const fps = rate();
+  if (fps === null) return;
+  if (event.button !== undefined && event.button !== 0) return;
+
+  event.preventDefault();
+
+  const origin = { x: event.clientX, frame: draft[index].start_frame };
+  const edges = edgeIndex(draft.filter((_, at) => at !== index));
+  const scale = pixelsPerSecond;
+
+  grip.setPointerCapture?.(event.pointerId);
+
+  const followed = (point) => {
+    const frame = draggedFrame(origin.frame, point.clientX - origin.x, { pixelsPerSecond: scale, fps });
+    if (frame === null) return;
+
+    retimeTo(index, snappedFrame(frame, edges, { pixelsPerSecond: scale, fps }));
+  };
+
+  const ended = () => {
+    grip.removeEventListener('pointermove', followed);
+    grip.removeEventListener('pointerup', ended);
+    grip.removeEventListener('pointercancel', ended);
+    timelineNote(`${draft[index].id}: frame ${draft[index].start_frame} - Save writes it`);
+  };
+
+  grip.addEventListener('pointermove', followed);
+  grip.addEventListener('pointerup', ended);
+  grip.addEventListener('pointercancel', ended);
+}
+
+/**
  * Move one row, and re-time the strip from zero.
  *
  * A move changes where every later row plays, so the starts are recomputed rather than dragged
- * along: the rows a person can see stay contiguous, and the strip that is saved is one film.
+ * along: the rows a person can see stay contiguous, and the strip that is saved is one film. Counted
+ * in frames, so a reorder cannot walk the schedule off the grid.
  */
 function move(index, by) {
   const to = index + by;
@@ -286,34 +361,49 @@ function move(index, by) {
 
   let clock = 0;
   for (const scene of draft) {
-    scene.start_seconds = clock;
-    clock += scene.duration_seconds;
+    scene.start_frame = clock;
+    clock += scene.frames;
   }
 
   drawTimeline();
 }
 
 /**
- * Put a row at the time typed into it, and shift the rows after it by the same difference.
+ * Put a row on a frame, and shift the rows after it by the same difference.
  *
- * What came before is the timeline a person was looking at, so only the rest of the strip moves -
- * including a negative difference, which the engine refuses at `Save` if it puts a scene before the
- * one ahead of it.
+ * The one edit a typed start and a drag both make. What came before is the timeline a person was
+ * looking at, so only the rest of the strip moves - including a negative difference, which puts one
+ * scene over the end of the one ahead of it and is a cut the engine will still write.
+ */
+function retimeTo(index, frame) {
+  const difference = frame - draft[index].start_frame;
+  if (difference === 0) return;
+
+  draft[index].start_frame = frame;
+  for (const scene of draft.slice(index + 1)) scene.start_frame += difference;
+
+  drawTimeline();
+}
+
+/**
+ * Put a row at the time typed into it, rounded once onto the cut's grid.
+ *
+ * The input is seconds because that is what a person reads; the strip is frames because that is what
+ * the film is made of. `frameOf` is the one line between them, and a value that is not a time at all
+ * is a sentence rather than a row moved to nowhere.
  */
 function retime(index, value) {
-  const start = Number(value);
+  const typed = Number(value);
+  const frame = typed >= 0 ? frameOf(typed, rate()) : null;
 
-  if (!Number.isFinite(start) || start < 0) {
-    timelineNote(`${value} is not a time a film can begin at`);
+  if (frame === null) {
+    timelineNote(`${value} is not a frame a film can begin at`);
     drawTimeline();
     return;
   }
 
-  const difference = start - draft[index].start_seconds;
-  draft[index].start_seconds = start;
-  for (const scene of draft.slice(index + 1)) scene.start_seconds += difference;
-
-  drawTimeline();
+  retimeTo(index, frame);
+  timelineNote(`${draft[index].id}: frame ${frame} - Save writes it`);
 }
 
 
@@ -333,9 +423,12 @@ async function load() {
 /**
  * The rows the page holds, written into the cut.
  *
- * Only an id and a start time travel: the order of the list is the order of the film, and the join
- * at each position is the engine's to name. The answer is what the file says now, so the panel is
- * redrawn from it rather than from what the page hoped it wrote.
+ * Only an id and a frame travel: the order of the list is the order of the film, the length is the
+ * storyboard's, and the join at each position is the engine's to name. A frame rather than a time,
+ * because that is what the cut states - so what reaches the server is a list a terminal could have
+ * written, which is what keeps the page a caller of the engine rather than a second cut of its own.
+ * The answer is what the file says now, so the panel is redrawn from it rather than from what the
+ * page hoped it wrote.
  *
  * The revision the page read travels with them, because the file it is writing is the one it drew.
  */
@@ -344,7 +437,7 @@ async function saveRows() {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      scenes: draft.map((scene) => ({ id: scene.id, start_seconds: scene.start_seconds })),
+      scenes: draft.map((scene) => ({ id: scene.id, start_frame: scene.start_frame })),
       revision: timeline?.revision ?? null,
     }),
   });
@@ -515,6 +608,13 @@ function main() {
   el('cancel').addEventListener('click', stop);
   el('refresh').addEventListener('click', () => {
     load().catch((error) => note(error.message));
+  });
+
+  const zoom = el('timeline-zoom');
+  pixelsPerSecond = Number(zoom.value) || DEFAULT_PIXELS_PER_SECOND;
+  zoom.addEventListener('input', () => {
+    pixelsPerSecond = Number(zoom.value) || DEFAULT_PIXELS_PER_SECOND;
+    timelineNote(`${pixelsPerSecond} pixels a second - the same ${SNAP_PIXELS}px gesture, snapped the same way`);
   });
 
   el('save').addEventListener('click', saveTimeline);
