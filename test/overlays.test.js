@@ -545,6 +545,51 @@ test('a card keeps out of the caption band it is derived from', () => {
   assert.deepEqual(CARD_BANDS.none, { top: 0.06, bottom: 0.9 }, 'a film with no caption gives the card the safe area');
 });
 
+/** A caption theme as a kit resolves one, with the box margin a test wants to try. */
+function boxedTheme(frame, margin) {
+  return {
+    position: 'bottom',
+    scale: 1,
+    band: captionBand(frame.height, 'bottom'),
+    line_height: frame.line_height,
+    color: null,
+    stroke: { color: null, width: 0 },
+    background: { color: null, margin },
+    stated: true,
+  };
+}
+
+// The box is drawn behind each line and grows by its margin on every side, so rows one line height apart
+// would overlap by twice it and the row below would paint over the descenders of the row above.
+test('a boxed caption spaces its rows by what the box costs', (t) => {
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n');
+  const frame = overlayFrame(readProject(dir).project);
+
+  const report = planOverlays({ dir, theme: boxedTheme(frame, 15) });
+  const cue = report.captions.cues[0];
+
+  assert.equal(cue.line_height, 60, 'the type is the size the frame solved for');
+  assert.equal(cue.row_height, 90, 'and a row is the type plus twice the box margin');
+  assert.equal(cue.rect.height, cue.lines.length * 90, 'so the block it fills is as tall as its rows');
+  assert.equal(cue.rect.y + cue.rect.height, captionBand(frame.height, 'bottom').bottom, 'still on the band');
+});
+
+test('a box that spends band rows reports a caption it no longer holds', (t) => {
+  const dir = cut(t);
+  edit(dir, 'captions:\n  enabled: true\n');
+  updateScene(dir, 'scene-01', { narration: 'Meet a clearer way to organize your work, wherever it happens.' });
+  const frame = overlayFrame(readProject(dir).project);
+
+  const plain = planOverlays({ dir, theme: boxedTheme(frame, 0) });
+  const boxed = planOverlays({ dir, theme: boxedTheme(frame, 15) });
+
+  assert.equal(plain.captions.cues[0].lines.length, 4, 'four rows of this narration');
+  assert.equal(plain.captions.cues[0].placed, true, 'which the band holds when nothing is boxed');
+  assert.deepEqual(codes(boxed), ['overlay-overflow'], 'and three do not, once a box needs its room');
+  assert.equal(boxed.findings[0].reason, 'too-many-lines');
+});
+
 test('text too long for the safe area is reported, and every word of it is kept', (t) => {
   const dir = cut(t);
   const long =

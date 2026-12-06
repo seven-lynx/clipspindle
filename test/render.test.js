@@ -802,6 +802,21 @@ test('a card that does not fit is reported and not drawn at all', (t) => {
   assert.equal(filterText(plan).includes('drawtext'), false, 'so no half of it is drawn');
 });
 
+// The box a theme draws grows by its margin on every side, so the rows are spaced by the type's height
+// plus twice that margin - otherwise the row below paints over the descenders of the row above.
+test('a boxed caption draws its rows further apart than its type is tall', (t) => {
+  const dir = themed(t, { background: { color: 'background', margin: 0.25 } });
+  const plan = planRender({ dir });
+  const [cue] = plan.captions.cues;
+  const script = filterText(plan);
+
+  assert.equal(cue.line_height, 60, 'the type is drawn at the line height the shape solved for');
+  assert.equal(cue.row_height, 90, 'and the rows sit the box margin apart on each side, so 15 more a side');
+  assert.ok(script.includes('fontsize=60'), 'the graph draws the type at that size');
+  assert.ok(script.includes(`y=${cue.rect.y + 90}`), 'and puts the second row a row below the first');
+  assert.ok(script.includes(`y=${cue.rect.y + 180}`), 'and the third below that');
+});
+
 test('a preview draws the card inside the preview rather than below it', (t) => {
   const preview = planRender({ dir: typed(t), longEdge: PREVIEW_LONG_EDGE });
   const [card] = preview.titles;

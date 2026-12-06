@@ -484,6 +484,12 @@ sits in, a number outside its range and a colour the kit does not state are `bra
 naming the file and the field, and the rest of the theme is still drawn - a caption in half a theme beats
 a film that will not render.
 
+A box costs the band rows, which is why `background.margin` is not free. The box is drawn behind each line
+and grows by that margin on every side, so two rows one line height apart would overlap by twice it, and
+the row below would paint over the descenders of the row above. Rows are spaced by the line height plus
+twice the margin instead, and the band holds fewer of them: a caption that no longer fits is
+`overlay-overflow`, reported rather than drawn through the box above it.
+
 Every colour is a role the kit's own `colors` block states, never a hex of its own: one file owns the
 palette, so `accent` is the accent that file names, and a kit that states no accent has none to name. A
 theme that names no colour draws its words in `colors.text`, and one that states no `captions` block

@@ -460,20 +460,25 @@ export function defaultCaptionTheme(frame) {
  * The characters a line holds and the lines a band holds follow from those two, because the type is the
  * budget: a theme that doubles the height of its lines gets half as many of them, which is the whole
  * point of a scale and the reason a caption that fits at one size is reported at another rather than
- * drawn past the edge. Everything else is the frame's, untouched - a card is placed in the frame rather
- * than in a band, so the theme belongs to the lines this returns and to nothing else.
+ * drawn past the edge. A box is the third: the box of a row grows by its margin on every side, so two
+ * rows one line height apart overlap by twice it and the row below paints over the descenders of the row
+ * above - the rows are spaced by the line height plus twice the margin, and the band holds fewer of them.
+ * Everything else is the frame's, untouched - a card is placed in the frame rather than in a band, so the
+ * theme belongs to the lines this returns and to nothing else.
  */
 function captionFrame(frame, theme) {
   const usable = frame.width - frame.margin * 2;
   const lineHeight = Math.max(1, Math.round(frame.line_height * theme.scale));
   const band = captionBand(frame.height, theme.position);
+  const rowHeight = lineHeight + 2 * Math.max(0, theme.background?.margin ?? 0);
 
   return {
     ...frame,
     band,
     line_height: lineHeight,
+    row_height: rowHeight,
     chars_per_line: Math.max(1, Math.floor(usable / (lineHeight * frame.advance))),
-    max_lines: Math.max(1, Math.floor((band.bottom - band.top) / lineHeight)),
+    max_lines: Math.max(1, Math.floor((band.bottom - band.top) / rowHeight)),
   };
 }
 
@@ -652,9 +657,16 @@ function captionsLayer(loaded, theme) {
   };
 }
 
-/** The rectangle text is drawn in: the margin either side, and lines stacked on the band's bottom. */
+/**
+ * The rectangle text is drawn in: the margin either side, and lines stacked on the band's bottom.
+ *
+ * A row is as tall as the frame says its rows are - the type's height, or that plus the room a theme's
+ * box needs - so a boxed caption's lines are further apart and the block it fills is taller by the same
+ * amount. The bottom of the block stays on the band's bottom either way, which is where a caption is
+ * read from.
+ */
 function rectOf(lineCount, frame) {
-  const height = lineCount * frame.line_height;
+  const height = lineCount * (frame.row_height ?? frame.line_height);
 
   return {
     x: frame.margin,
@@ -731,6 +743,11 @@ function textLayer({ id, field, text, timing, frame, place = rectOf }) {
       lines,
       rect: fits ? place(lines.length, frame) : null,
       placed: fits,
+      // What a renderer needs that a rectangle cannot carry: the size the type is drawn at, and the
+      // distance between two rows of it - the same number until a box asks for more room than the type
+      // does, which is the one thing a caption can need and a card cannot.
+      line_height: frame.line_height,
+      row_height: frame.row_height ?? frame.line_height,
     },
     finding: fits ? null : overflowing({ id, field, reason, overlong, lines, frame }),
   };

@@ -338,6 +338,17 @@ function scaleRect(rect, from, to) {
 }
 
 /**
+ * A length `src/overlays.js` measured in pixels, in the frame this film is drawn in.
+ *
+ * The same factor `scaleRect` applies, for the numbers that are not a rectangle: how tall a line of type
+ * is and how far apart two rows sit. A preview that scaled the rectangle and not these would draw the
+ * delivery's type inside the preview's box.
+ */
+function scalePixels(value, from, to) {
+  return Math.round(value * (to.height / from.height));
+}
+
+/**
  * The finding that says a kit names fonts and states no type to draw a card in.
  *
  * The one case in which a card has no words on screen: a kit that names no font at all leaves the type
@@ -624,6 +635,8 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   const titles = overlays.titles.map((layer) => ({
     ...layer,
     rect: layer.rect === null ? null : scaleRect(layer.rect, overlays.frame, frame),
+    line_height: scalePixels(layer.line_height, overlays.frame, frame),
+    row_height: scalePixels(layer.row_height, overlays.frame, frame),
   }));
 
   // The film ends where the kit says it does. The card is one more segment, pushed before anything
@@ -660,6 +673,8 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     cues: overlays.captions.cues.map((layer) => ({
       ...layer,
       rect: layer.rect === null ? null : scaleRect(layer.rect, overlays.frame, frame),
+      line_height: scalePixels(layer.line_height, overlays.frame, frame),
+      row_height: scalePixels(layer.row_height, overlays.frame, frame),
     })),
     // What those lines are drawn in: the theme the kit states, resolved by `src/brand.js` against this
     // frame, or the band and line height this build has always drawn with when no kit states one.
@@ -815,9 +830,11 @@ function endCardSegment(brand, start_seconds) {
  *
  * A line rather than a layer because a newline cannot travel inside a filtergraph option - the graph
  * would have to carry a raw one - and because each line then lands on the row that module reserved for
- * it: the rectangle is as many lines high as the layer holds, so one line of it is one line height,
- * at whichever size the rectangle was measured. `expansion=none` because a card is words a person
- * wrote - a `%` in one is a percent sign, not the start of a template.
+ * it. The size a line is drawn at and the distance between two rows are two numbers a layer states, and
+ * they are the same one until a theme's box asks for room the type does not need: a boxed caption draws
+ * its type at the line height and puts its rows further apart, so no box paints over the line above it.
+ * `expansion=none` because a card is words a person wrote - a `%` in one is a percent sign, not the start
+ * of a template.
  *
  * `theme` is the caption theme, and the three options it can add are the whole of what a theme draws:
  * `borderw=` for the stroke, widened by `bordercolor=` when the kit names a role for it, and `box=1`
@@ -828,7 +845,8 @@ function endCardSegment(brand, start_seconds) {
  * fill it with its own default rather than with a colour nobody named.
  */
 function drawtexts(layer, { color, font, theme = null }) {
-  const size = Math.round(layer.rect.height / layer.lines.length);
+  const size = layer.line_height ?? Math.round(layer.rect.height / layer.lines.length);
+  const row = layer.row_height ?? size;
   const stroke =
     theme === null || theme.stroke.width <= 0
       ? []
@@ -854,7 +872,7 @@ function drawtexts(layer, { color, font, theme = null }) {
       ...stroke,
       ...box,
       `x=${layer.rect.x}`,
-      `y=${layer.rect.y + index * size}`,
+      `y=${layer.rect.y + index * row}`,
       'expansion=none',
     ].join(':')}`,
   );

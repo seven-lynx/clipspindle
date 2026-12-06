@@ -16,7 +16,23 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · Validate resolves the frame — `validate` is the verb a person runs
+- **pending** · 2026-12-06 · A box keeps the line above — a caption theme may draw a `background`
+  box behind its words, and `drawtexts` drew one per line with `boxborderw`, each line one line
+  height below the last. A box grows by its margin on every side, so two rows that far apart
+  overlapped by twice the margin, and the row below painted over the descenders of the row above -
+  which is why none of the nine batch kits states a `captions` block at all. One rule fixes it, and
+  it moves where the type's size is stated: a theme that draws a box spaces its rows by the line
+  height plus twice its margin, so the boxes meet rather than overlap, and the band holds fewer rows
+  by the same arithmetic that already decided how many it holds. A layer now states the size its
+  type is drawn at and the distance between its rows - the same number until a box asks for more
+  room than the type needs - and `drawtexts` draws `fontsize=` from the first and each row's `y=`
+  from the second, rather than dividing the rectangle it was handed. `planRender` scales both into
+  the frame a film is drawn in, so a preview is not drawn at the delivery's type. A caption that no
+  longer fits is `overlay-overflow`, reported rather than drawn through the box above it.
+  `src/overlays.js`, `src/render.js`, `docs/formats.md`, `test/overlays.test.js`,
+  `test/render.test.js`. Proved by `test/render.test.js`.
+
+- **c54fd26** · 2026-12-06 · Validate resolves the frame — `validate` is the verb a person runs
   before planning, generating and cutting a film, and about a kit that stops the render it said
   `nothing to report`: `brand` and `preview` both refused an `end_card.text` 29 characters wide in
   a frame whose widest line holds 20, and the report a person checked their project with never
