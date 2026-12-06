@@ -62,7 +62,7 @@ import {
 } from '../src/render.js';
 import { JOB_ID, JOB_STATES, STEP_STATES } from '../src/jobs.js';
 import { ASPECT_RATIOS } from '../src/project.js';
-import { EDITABLE_SCENE_FIELDS } from '../src/storyboard.js';
+import { EDITABLE_SCENE_FIELDS, updateScene } from '../src/storyboard.js';
 import { VARIANT_TARGETS, VARIANTS_FILE, planVariant, readVariants } from '../src/variants.js';
 import { parse, REFUSED_CONSTRUCTS, READ_CONSTRUCTS, toValue } from '../src/yaml.js';
 
@@ -336,6 +336,11 @@ function deliverable(t, aspect_ratio) {
   ]) {
     put(dir, media, `not really media: ${media}`);
   }
+
+  // An approval is a fact about bytes, so the scene the example says is `ready` is approved here the
+  // way a person approves one, now that its file is on disk: this project states the delivery rule,
+  // and a delivery waits on a scene nobody has approved.
+  updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
 
   writeFileSync(
     join(dir, 'renderer.mjs'),

@@ -16,20 +16,35 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · An approval belongs to the file it approved — `ready` was a word about a
-  scene and named no file, so a re-rendered take, a replaced file or a deleted one left the
-  storyboard still telling a reader that somebody had approved it. The write that sets a scene `ready`
-  records `visual.approval` now: the `sha256` of the file the scene names, spelled `sha256:<hex>`, and
-  the bytes it had. `readProject` holds those two numbers against the disk, which is what turns the
-  word into a fact - a file whose digest or size differs reads `stale`, a file that is gone reads
-  `stale`, and a `ready` line carrying no approval reads `needs_review`, because a value a person
-  typed is not a fact about bytes and the state the doc already had for "nobody has looked" is the
-  honest answer. Both numbers are read from the scene the edit produced, so a patch that names a
-  source and a status together approves the file it just pointed at, and an approval is dropped the
-  moment a scene leaves `ready`. The size is compared before the digest, so the common case is one
-  `statSync` per approved scene rather than a whole file read, and a digest is read in chunks so a
-  long take is never held in memory. `src/project.js`, `src/storyboard.js`, `src/formats.js`,
-  `docs/formats.md`, `test/project.test.js`, `test/status.test.js`, `test/planner.test.js`. Proved by
+- **pending** · 2026-12-06 · An export asks the review setting it was given — `init` has written
+  `review.require_approval_before_final_export: true` into every project it made and nothing ever
+  read it, which is worse than not having the key: a person's own `project.yaml` told them something
+  about the tool that was not true. It is read now, as a finding rather than a second gate, so the
+  sentence has one home: a project that states it `true` refuses a delivery naming a scene that is
+  `needs_review` or `stale` - the `asset-not-approved` finding - and because the finding is the
+  register `validate` already prints, a person hears it before a render is attempted rather than
+  after a film is drawn. `export` asks it before the probe and before a frame is drawn, for the rule
+  the probe itself is resolved by. A preview is not a delivery and is not refused: a person has to be
+  able to watch the cut to approve it. A scene whose file is gone is left to `asset-missing`, which
+  is the finding about the file rather than a second sentence about approval, and a project stating
+  `false` or nothing at all exports exactly what it exported before. `src/export.js`,
+  `src/validate.js`, `docs/formats.md`, `test/render.test.js`, `test/validate.test.js`,
+  `test/formats.test.js`. Proved by `test/render.test.js`, `test/validate.test.js`.
+
+- **4fac504** · 2026-12-06 · An approval belongs to the file it approved — `ready` was a word
+  about a scene and named no file, so a re-rendered take, a replaced file or a deleted one left
+  the storyboard telling a reader that somebody had approved it. The write that sets a scene
+  `ready` records `visual.approval` now: the `sha256` of the file the scene names, spelled
+  `sha256:<hex>`, and the bytes it had. `readProject` holds those two numbers against the disk,
+  which is what turns the word into a fact - a file whose digest or size differs reads `stale`,
+  a file that is gone reads `stale`, and a `ready` line carrying no approval reads
+  `needs_review`, because a value a person typed is not a fact about bytes. Both numbers are read
+  from the scene the edit produced, so a patch that names a source and a status together approves
+  the file it just pointed at, and an approval is dropped when a scene leaves `ready`. The size is
+  compared before the digest, so the common case is one `statSync` per approved scene rather than
+  a whole file read, and a digest is read in chunks so a long take is never held in memory.
+  `src/project.js`, `src/storyboard.js`, `src/formats.js`, `docs/formats.md`,
+  `test/project.test.js`, `test/status.test.js`, `test/planner.test.js`. Proved by
   `test/project.test.js`.
 
 - **7fb1074** · 2026-12-06 · Snap a drop to the frame and its neighbour — the page had no grid

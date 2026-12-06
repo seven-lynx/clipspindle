@@ -1295,3 +1295,62 @@ test('a machine with no probe is refused before a render is spent', async (t) =>
 
   assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false, 'nothing was rendered, so nothing was written');
 });
+
+
+// `review.require_approval_before_final_export` has been written into every project `init` made since
+// the first release, and nothing read it: a person reading their own `project.yaml` was told something
+// about the tool that was not true. These four are what reading it costs, and what it deliberately
+// does not cost.
+
+test('a delivery waits for a scene nobody has approved', async (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES) }),
+    (error) => {
+      assert.ok(error instanceof ExportError, 'a refusal the person can act on, not a crash');
+      assert.match(error.message, /scene-02 is needs_review/);
+      assert.match(error.message, /require_approval_before_final_export/, 'and the setting it is waiting on');
+      return true;
+    },
+  );
+
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false, 'no frames were drawn to refuse it');
+});
+
+test('a take replaced under its approval waits as well', async (t) => {
+  const dir = cut(t);
+  writeFileSync(join(dir, 'assets/generated/scene-02.mp4'), 'a replaced take');
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES) }),
+    (error) => error instanceof ExportError && /scene-02 is stale/.test(error.message),
+  );
+});
+
+test('a preview of the same film is not refused, because looking is how a person approves it', async (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  const previewed = await previewProject({ dir, renderer: program(dir, WRITES) });
+
+  assert.equal(previewed.relative, PREVIEW_FILE, 'the cut a person watches before they decide');
+});
+
+test('a project that states the setting false, or states nothing, delivers what it always did', async (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  const file = join(dir, PROJECT_FILE);
+  const stated = readFileSync(file, 'utf8');
+  writeFileSync(file, stated.replace(/require_approval_before_final_export: true/, 'require_approval_before_final_export: false'));
+
+  const exported = await exportProject({ dir, renderer: program(dir, WRITES) });
+  assert.equal(exported.relative, 'exports/vertical.mp4', 'a project that said no is asked no further');
+
+  // The same project with the block taken off the file: a project written before the key existed.
+  writeFileSync(file, stated.replace(/^review:\n(?: {2}.*\n)+/m, ''));
+  const older = await exportProject({ dir, renderer: program(dir, WRITES) });
+  assert.equal(older.relative, 'exports/vertical.mp4', 'absence is a fact, not a refusal');
+});

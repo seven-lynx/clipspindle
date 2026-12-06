@@ -2,7 +2,7 @@
 //
 // `preview` renders the cut at a size a screen can hold and writes it beside the cut - a rough cut to
 // look at, not a deliverable - and `export` renders a delivery version into `exports/` and writes the
-// record of what it made. Four decisions hold the module together:
+// record of what it made. Five decisions hold the module together:
 //
 //   the format is a frame   `EXPORT_FORMATS` maps `landscape`, `vertical`, `square`, `portrait`,
 //                           `classic` and `tall` onto the six ratios `src/project.js` holds as
@@ -32,6 +32,13 @@
 //   no clock                nothing in the record is a timestamp, so exporting the same cut twice
 //                           writes the same bytes. A record that moved every run would make every
 //                           export a diff and the history unreadable.
+//   the delivery is approved `review.require_approval_before_final_export` is the project's own word
+//                           about what a delivery needs, and this is the only place it is read: a
+//                           scene a person has not approved, or one whose approval no longer names
+//                           the file that is there, is a finding in the register every other refusal
+//                           uses, so `validate` says it before a render starts and `export` refuses
+//                           on it. A preview never asks, because looking at the film is how a person
+//                           approves it.
 //
 // `exports/` is created here, by the step that writes into it, for the reason `src/init.js` gives for
 // leaving it out: an empty directory nothing reads yet is a promise the tool cannot keep.
@@ -47,11 +54,11 @@
 
 import { spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, resolve } from 'node:path';
 
 import { findCommand, isFile } from './backends/local.js';
 import { SCHEMA_VERSION } from './formats.js';
-import { readProject } from './project.js';
+import { PROJECT_FILE, STORYBOARD_FILE, readProject, sceneLabel } from './project.js';
 import {
   DEFAULT_RENDERER,
   DELIVERY_QUALITY,
@@ -145,6 +152,81 @@ function nameOf(ratio) {
 }
 
 /**
+ * The states a delivery waits on when the project asks for an approval before it.
+ *
+ * `needs_review` is an asset nobody has said they looked at - and, since an approval is what makes a
+ * scene `ready`, it is also what a hand-typed `ready` reads as. `stale` is an approval that no longer
+ * names the file that is there. Both are assets a person has not finished judging, which is the pair
+ * `src/assemble.js` places and comments on; a delivery is the one place that is not enough.
+ *
+ * Closed, for the reason `TRANSITIONS` is: a state this list does not hold is one a delivery has no
+ * opinion about, and adding a name to it is a decision rather than a typo.
+ */
+export const UNBLESSED_STATES = Object.freeze(['needs_review', 'stale']);
+
+/**
+ * The findings a project's review setting makes: the scenes a delivery would name that nobody has
+ * approved, or whose approval no longer matches the file.
+ *
+ * `review.require_approval_before_final_export` has been written into every project `init` made and
+ * nothing read it, which is worse than not having it: `project.yaml` told a person something about
+ * the tool that was not true. This is where it is read, and it answers in the register every other
+ * refusal uses - a finding, so `validate` prints it before a render is attempted and `export` refuses
+ * on it - rather than in a second gate with a second sentence to drift.
+ *
+ * A preview never asks this function. A person has to be able to look at a film to approve it, and a
+ * rule that forbids looking is a rule nobody follows; the setting is about the deliverable.
+ *
+ * The scenes are the ones the cut places, because those are the scenes the delivery names, and a scene
+ * whose file is not there is left to the finding that is about the file: `asset-missing` says it in
+ * the project's own report, and a render refuses it in its own words. A project that states the
+ * setting `false`, and one written before the key existed, gets no findings at all: absence is a
+ * fact, and both export exactly what they exported before this release.
+ */
+export function reviewFindings({ loaded } = {}) {
+  const findings = [];
+  if (loaded?.project?.review?.require_approval_before_final_export !== true) return findings;
+
+  const scenes = new Map();
+  const storyboard = Array.isArray(loaded?.storyboard?.scenes) ? loaded.storyboard.scenes : [];
+  storyboard.forEach((scene, index) => {
+    const source = scene?.visual?.source;
+    scenes.set(sceneLabel(scene, index), {
+      state: scene?.visual?.status ?? null,
+      source: typeof source === 'string' && source !== '' ? source : null,
+    });
+  });
+
+  const placed = Array.isArray(loaded?.roughCut?.scenes) ? loaded.roughCut.scenes : [];
+
+  for (const scene of placed) {
+    const id = typeof scene?.id === 'string' && scene.id !== '' ? scene.id : null;
+    if (id === null) continue;
+
+    const held = scenes.get(id);
+    if (held === undefined || !UNBLESSED_STATES.includes(held.state)) continue;
+
+    // An approval is about a file, so a scene whose file is not there is a finding about the file:
+    // `asset-missing` names it in the project's own report and a render refuses it in its own words.
+    // Saying "nobody approved this" of an asset nothing can find would be the second sentence for one
+    // repair, which is the mistake this module's `findProbe` comment refuses in the same breath.
+    if (held.source === null || !isFile(resolve(loaded.dir, held.source))) continue;
+
+    findings.push({
+      code: 'asset-not-approved',
+      file: STORYBOARD_FILE,
+      scene: id,
+      state: held.state,
+      message:
+        `${STORYBOARD_FILE}: ${id} is ${held.state} - ${PROJECT_FILE} states ` +
+        'review.require_approval_before_final_export, so a delivery waits on a scene a person approved',
+    });
+  }
+
+  return findings;
+}
+
+/**
  * The shape a delivery that names no format fills: the one `project.yaml` states, or `null` when it
  * states one no film can be drawn in.
  *
@@ -154,8 +236,8 @@ function nameOf(ratio) {
  * command has always done; a project stating a ratio this engine refuses is refused by
  * `validateProject`'s finding on `output.aspect_ratio`, before a frame of either shape is drawn.
  */
-function shapeOf(dir) {
-  const stated = readProject(dir).project?.output?.aspect_ratio;
+function shapeOf(loaded) {
+  const stated = loaded?.project?.output?.aspect_ratio;
   return typeof stated === 'string' && Object.values(EXPORT_FORMATS).includes(stated) ? stated : null;
 }
 
@@ -486,10 +568,12 @@ export async function previewProject({ dir, renderer = DEFAULT_RENDERER } = {}) 
  * over the first: the record is the run's, not a history of runs - a job record keeps its steps
  * because a resume needs them, and a delivery has nothing to resume.
  *
- * Throws `ExportError` for a format no export can fill, for a machine with no probe to read the film
- * back, and for a film whose frame or length is not the one the record would claim; and everything
- * `renderProject` throws for a project that cannot be rendered: a delivery is a render first, the
- * measurement second, and the record is written only once both have happened.
+ * Throws `ExportError` for a format no export can fill, for a delivery the project's review setting
+ * refuses - a scene a person has not approved, or one whose approval no longer names the file that is
+ * there - for a machine with no probe to read the film back, and for a film whose frame or length is
+ * not the one the record would claim; and everything `renderProject` throws for a project that cannot
+ * be rendered: a delivery is a render first, the measurement second, and the record is written only
+ * once both have happened.
  */
 export async function exportProject({
   dir,
@@ -500,8 +584,16 @@ export async function exportProject({
   const asked = format ?? null;
   if (asked !== null) assertFormat(asked);
 
+  // The project is read once, because the shape a delivery fills and the review it waits on are two
+  // questions about one project. The review is answered before the probe and the render, for the rule
+  // the probe is resolved by below: nothing is discovered at the last step that could be discovered
+  // at the first, and a delivery a person has not approved costs no frames to refuse.
+  const loaded = readProject(dir);
+  const waited = reviewFindings({ loaded });
+  if (waited.length > 0) throw new ExportError(waited.map((finding) => finding.message).join('\n'));
+
   const aspect_ratio =
-    asked === null ? (shapeOf(dir) ?? EXPORT_FORMATS[DEFAULT_FORMAT]) : EXPORT_FORMATS[asked];
+    asked === null ? (shapeOf(loaded) ?? EXPORT_FORMATS[DEFAULT_FORMAT]) : EXPORT_FORMATS[asked];
   const name = asked ?? nameOf(aspect_ratio);
 
   // The probe is resolved before the render, because a machine without one is a machine that cannot

@@ -128,6 +128,10 @@ The first three are settings a layer may decide, so `status` reports them with t
 `args` is a block sequence, because a flow list is outside the subset, and it is read as written. A
 project that names `mock` states none of it.
 
+`review.require_approval_before_final_export` is the one setting in this file about a person rather
+than a program: the Exports section below states what it refuses to deliver, and what it deliberately
+does not.
+
 ## Templates
 
 `init --template <name>` starts a project from one of these rather than from nothing. A template is
@@ -807,6 +811,19 @@ detail with no subject is a caller's bug and is refused, because the detail is a
 `export` renders a delivery into `exports/` and writes the record of what it made beside the film.
 The directory is created by the step that writes into it, for the reason `init` leaves it out of a
 new project: a directory nothing reads yet is a promise the tool cannot keep.
+
+### Before a delivery
+
+`review.require_approval_before_final_export` is the project's own word about what a delivery needs,
+and a project that states it `true` - which is what `init` writes - delivers nothing while a scene the
+cut places is `needs_review` or `stale`: nobody has approved that asset, or the file is not the one
+the approval names. The finding is `asset-not-approved`, one line per scene, so `validate` says it
+before a render is attempted and `export` refuses on it rather than drawing frames nobody asked for.
+
+A preview is not a delivery, and the setting does not reach it: `edit/preview.mp4` is written whatever
+the scenes say, because a person has to be able to watch the cut to approve it, and a rule that
+forbids looking is a rule nobody follows. A project stating the key `false`, and one written before
+the key existed, exports exactly what it exported before this release.
 
 ### Formats
 

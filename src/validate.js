@@ -33,7 +33,7 @@
 import { basename, resolve } from 'node:path';
 
 import { BACKEND_NAME as LOCAL_NAME, findCommand, isFile } from './backends/local.js';
-import { PROBE_PROGRAM, findProbe } from './export.js';
+import { PROBE_PROGRAM, findProbe, reviewFindings } from './export.js';
 import { PROJECT_FILE, readProject, validateProject } from './project.js';
 import { DEFAULT_RENDERER } from './render.js';
 
@@ -150,10 +150,13 @@ function machineFindings({ dir, project, renderer = DEFAULT_RENDERER }) {
  * print a `message`, whether there were none, and the one sentence that closes the report.
  *
  * The order is the one `validateProject` fixed, extended rather than interleaved: the project's own
- * settings, each scene, every media path in the order the files name it, and then what this machine
- * does not have. Appending is what keeps one copy of that order - a spliced list would be a second.
+ * settings, each scene, every media path in the order the files name it, then what the project's
+ * review setting refuses, and then what this machine does not have. Appending is what keeps one copy
+ * of that order - a spliced list would be a second.
  * A finding the machine contributed says `scope: 'machine'`; one about the project says nothing,
- * which is this module's spelling of "the project's own".
+ * which is this module's spelling of "the project's own" - and a scene a delivery waits on is the
+ * project's, which is why `reviewFindings` keeps the register `render.js` uses rather than a shape of
+ * its own.
  *
  * `renderer` is the program a render would start, defaulting to the one `src/render.js` defaults to:
  * the command line passes `--renderer` through, so `validate` and the render that follows it look for
@@ -164,7 +167,11 @@ function machineFindings({ dir, project, renderer = DEFAULT_RENDERER }) {
  */
 export function validate(dir, { renderer = DEFAULT_RENDERER } = {}) {
   const loaded = readProject(dir);
-  const findings = [...validateProject(loaded), ...machineFindings({ ...loaded, renderer })];
+  const findings = [
+    ...validateProject(loaded),
+    ...reviewFindings({ loaded }),
+    ...machineFindings({ ...loaded, renderer }),
+  ];
 
   return {
     dir: loaded.dir,

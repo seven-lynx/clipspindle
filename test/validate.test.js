@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { initProject } from '../src/init.js';
 import { ProjectError } from '../src/project.js';
+import { updateScene } from '../src/storyboard.js';
 import { validate } from '../src/validate.js';
 
 const CLI = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
@@ -118,6 +119,18 @@ function fixture(
   if (storyboard !== null) put(dir, 'storyboard.yaml', storyboard);
   if (roughCut !== null) put(dir, 'edit/rough-cut.yaml', roughCut);
   for (const rel of media) put(dir, rel, '');
+
+  // An approval is a fact about bytes, so the worked example's `ready` scene is approved here the way
+  // a person approves one, now that its file is on disk. These tests are about other findings; a
+  // fixture that moved the scene to another state is left alone, because there is nothing to approve,
+  // and one that wrote a file the subset refuses is the subject of its own test.
+  try {
+    if (storyboard !== null && readFileSync(join(dir, 'storyboard.yaml'), 'utf8').includes('status: ready')) {
+      updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+    }
+  } catch {
+    // A storyboard a test broke on purpose stays broken.
+  }
 
   return dir;
 }
@@ -418,3 +431,72 @@ test('the usage text names every command it explains', (t) => {
     'and the renderer, which validate reads so a person hears about it before the cut',
   );
 });
+
+
+// `review.require_approval_before_final_export` is the project's own word about what a delivery needs,
+// and the report says it before a render is attempted: one sentence per scene, in the register the
+// rest of the findings use.
+
+test('a project that asks for an approval reports the scene a delivery would wait on', (t) => {
+  const dir = fixture(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  const report = checked(dir);
+  const found = report.findings.filter((finding) => finding.code === 'asset-not-approved');
+
+  assert.equal(found.length, 1, 'one line for the one scene');
+  assert.equal(found[0].scene, 'scene-02');
+  assert.equal(found[0].state, 'needs_review');
+  assert.equal(found[0].file, 'storyboard.yaml', 'the file the scene is in, as every finding names it');
+  assert.match(found[0].message, /scene-02/);
+  assert.match(found[0].message, /review.require_approval_before_final_export/, 'the setting it waits on');
+  assert.equal(report.ok, false);
+});
+
+test('a take that moved under its approval is reported the same way', (t) => {
+  const dir = fixture(t);
+  put(dir, 'assets/source/feature-demo.mp4', 'a replaced take');
+
+  const found = checked(dir).findings.filter((finding) => finding.code === 'asset-not-approved');
+
+  assert.equal(found.length, 1);
+  assert.equal(found[0].state, 'stale', 'the approval names bytes the file no longer has');
+});
+
+test('a project that states the setting false, or states nothing, is asked no further', (t) => {
+  const refused = HOSTED.replace(
+    'require_approval_before_final_export: true',
+    'require_approval_before_final_export: false',
+  );
+  const unstated = HOSTED.replace(/^review:\n(?: {2}.*\n)+/m, '');
+
+  for (const [name, project] of [
+    ['false', refused],
+    ['absent', unstated],
+  ]) {
+    const dir = fixture(t, { project });
+    updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+    const report = checked(dir);
+
+    assert.equal(
+      report.findings.some((finding) => finding.code === 'asset-not-approved'),
+      false,
+      `a project that states ${name} reports no approval`,
+    );
+    assert.equal(report.ok, true);
+  }
+});
+
+test('a scene the cut does not name is not a scene the delivery waits on', (t) => {
+  const cut = ROUGH_CUT.replace(/ {2}- id: scene-02\n(?: {4}.*\n)+/, '');
+  const dir = fixture(t, { roughCut: cut });
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  assert.equal(
+    checked(dir).findings.some((finding) => finding.code === 'asset-not-approved'),
+    false,
+    'a delivery names the scenes the cut places',
+  );
+});
+
