@@ -587,12 +587,14 @@ test('the doc says what a reader does with a version this build does not read', 
   const text = doc
     .slice(doc.indexOf('Schema version:'), doc.indexOf('## The brief'))
     .replace(/\s+/g, ' ');
+  const version = String(SCHEMA_VERSION);
 
-  assert.match(text, /stating a version above `1` is refused/, 'a newer file is refused');
+  assert.match(text, new RegExp(`stating a version above \`${version}\` is refused`), 'a newer file is refused');
   assert.match(text, /both numbers in the sentence/, 'and the refusal names both of them');
   assert.match(text, /filled forward/, 'an older one is read, not refused');
   assert.match(text, /no `schema_version` at all/, 'absence is stated as its own case');
-  assert.match(text, /read as version `1`/, 'and it reads as the version this build writes');
+  assert.match(text, new RegExp(`read as version \`${version}\``), 'and it reads as the version this build writes');
+  assert.match(text, /converted .{0,20}on the way in|is converted\s+to frames on the way in/, 'the cut is the one unit a version moved');
   assert.ok(
     read('src/project.js').includes('versionRefusal'),
     'the reader the doc describes is the one in the tree',

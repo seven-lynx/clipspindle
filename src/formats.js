@@ -13,8 +13,14 @@
  * `readProject` compares it, and `docs/formats.md` states the rule beside the number: a file stating
  * a higher version is refused, because a project from a newer ClipSpindle is one to open with that
  * build rather than to rewrite with this build's understanding of the fields it has never seen.
+ *
+ * `2` is the version that put the cut on the frame grid. The edit data states a start and a length as
+ * whole frames, counted at a rate it states beside them, where version `1` stated a start in seconds
+ * and left every length to the storyboard. A value that was seconds and became a frame count re-times
+ * a project by the rate on the way in, so the difference between the two versions is a reading rather
+ * than a field - which is why `convertCut` below exists, and why nothing else does.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /**
  * The `schema_version` a file states when it is one this build does not read, or `null`.
@@ -60,6 +66,138 @@ export function revisionOf(data) {
 /** The revision a write stamps: one past the one the file holds, or the first of a file holding none. */
 export function bumpedRevision(data) {
   return (revisionOf(data) ?? 0) + 1;
+}
+
+// The unit the cut is measured in: whole frames, counted at the rate `project.yaml` states.
+//
+// A cut is placed on a grid, not on a clock. The film is drawn at `output.fps`, every edge handed to
+// the encoder is a frame, and a start time held to three decimals is a number no frame sits on: a
+// scene of `2.567` seconds is `61.6` frames at `24`, so the length the cut claimed and the length the
+// encoder drew were already different, and the caption file written from the cut inherited the
+// difference at every join.
+//
+// So the cut states a whole `start_frame` and a `frames` per scene, both counted at the `fps` it states
+// beside them, and the sum that places scene *n* is a sum of integers - which is the whole argument:
+// there is nothing left to round at a join. The two functions below are the only places a time and a
+// frame count meet, and they meet in one direction each.
+//
+// `convertCut` is the one conversion allowed, and it is a version's rather than a reader's: a cut at
+// `1` stated seconds and no length of its own, so it is given frames once, on the way in.
+
+/** The decimals a report holds a frame time to: milliseconds, which is how a person reads a time. */
+const SHOWN_PRECISION = 1000;
+
+/** A frame rate as a reading of a stated value: a positive number, or `null` for anything else. */
+export function rateOf(value) {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** A scene's start as the cut states it: a whole number of frames from zero, or `null`. */
+export function startFrames(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/** A scene's length as the cut states it: a whole number of frames above zero, or `null`. */
+export function sceneFrames(value) {
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * A time in seconds as whole frames, rounded once.
+ *
+ * The one place a length or a start becomes an integer, so a project whose durations do not land on
+ * the grid loses at most half a frame, here, and never a sliver at each of the joins after it.
+ * `null` for a time or a rate that is not one, because a caller with nothing to convert has a
+ * finding to report rather than a number to invent.
+ */
+export function framesOf(seconds, fps) {
+  const rate = rateOf(fps);
+  if (rate === null) return null;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.round(seconds * rate);
+}
+
+/** The time a whole number of frames lasts, exactly: `frames / fps`, with nothing rounded. */
+export function secondsOf(frames, fps) {
+  const rate = rateOf(fps);
+  const whole = startFrames(frames);
+  if (rate === null || whole === null) return null;
+  return whole / rate;
+}
+
+/**
+ * That time as a report shows it: held to the millisecond, so a reading is not a float tail.
+ *
+ * A display rather than a measurement - what places a scene is `start_frame`, and what this rounds is
+ * only what a person reads and a page sends back. The round trip is lossless at every rate the
+ * project can state: a millisecond off a frame time is a fraction of a frame, so writing the shown
+ * number back gives the same frame.
+ */
+export function shownSeconds(frames, fps) {
+  const value = secondsOf(frames, fps);
+  return value === null ? null : Math.round(value * SHOWN_PRECISION) / SHOWN_PRECISION;
+}
+
+/** The rate the cut says its frames are counted at, or `null` when it states none. */
+export function cutRate(cut) {
+  return rateOf(cut?.fps);
+}
+
+/** A scene of `storyboard` by the id a cut names it with, as a length in frames at `fps`. */
+function storyboardFrames(storyboard, id, fps) {
+  const scenes = Array.isArray(storyboard?.scenes) ? storyboard.scenes : [];
+
+  for (const [index, scene] of scenes.entries()) {
+    const label = typeof scene?.id === 'string' && scene.id !== '' ? scene.id : `scenes[${index}]`;
+    if (label !== id) continue;
+
+    const duration = scene?.duration_seconds;
+    const positive = typeof duration === 'number' && Number.isFinite(duration) && duration > 0;
+    return positive ? framesOf(duration, fps) : null;
+  }
+
+  return null;
+}
+
+/**
+ * The cut as this build reads it: frames, whatever version wrote the file.
+ *
+ * A cut at `2` is already frames and comes back as it stands. A cut at `1` - or one a person typed
+ * with no version at all - stated `start_seconds` and no length of its own, because a scene's length
+ * was the storyboard's to say; it is converted here, once, at the rate the project states, with each
+ * scene's `frames` read from the storyboard that file names. A scene the storyboard no longer holds
+ * converts its start and no length, which is the skip its readers already report.
+ *
+ * The conversion is the read's rather than a reader's, and it is why every caller of `readProject`
+ * sees one shape: a page, a render and a `validate` report about the same cut cannot disagree about
+ * which grid it is on.
+ */
+export function convertCut({ cut, storyboard, fps } = {}) {
+  if (cut === null || cut === undefined) return cut ?? null;
+  if (cutRate(cut) !== null) return cut;
+
+  const scenes = Array.isArray(cut.scenes) ? cut.scenes : [];
+
+  return {
+    ...cut,
+    fps,
+    scenes: scenes.map((entry) => {
+      const scene = {};
+      for (const [key, value] of Object.entries(entry ?? {})) {
+        if (key === 'start_seconds') continue;
+        scene[key] = value;
+      }
+
+      const id = typeof entry?.id === 'string' && entry.id !== '' ? entry.id : null;
+      const start = framesOf(entry?.start_seconds, fps);
+      const frames = id === null ? null : storyboardFrames(storyboard, id, fps);
+
+      if (start !== null) scene.start_frame = start;
+      if (frames !== null) scene.frames = frames;
+
+      return scene;
+    }),
+  };
 }
 
 /**

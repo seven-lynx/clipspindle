@@ -38,6 +38,12 @@
 //                            transition. A film with a fade in it is therefore that much shorter than
 //                            the cut's start times say, and `duration_seconds` reports what the film
 //                            really is rather than what the schedule promised.
+//   a length is a frame     the cut places every scene on a whole frame and states its length the same
+//                            way, so this module counts frames rather than seconds: the joins sum
+//                            integers, a fade is a whole number of them, and the length the plan
+//                            reports is one division at the end. The seconds in the plan are that same
+//                            grid read back, which is what lets a caption and its cue in the sidecar
+//                            sit on the frame the picture cuts on.
 //   nothing partial is kept like `src/backends/local.js`: a render that failed removes the output it
 //                            started, so the file a person opens is always a film that finished. An
 //                            export from an earlier run is left where it is, because comparing the
@@ -65,6 +71,7 @@ import { dirname, extname, resolve } from 'node:path';
 
 import { DRAWN_TYPES } from './assemble.js';
 import { DEFAULT_KIT, BrandError, applyBrand, listBrandKits, readBrandKit } from './brand.js';
+import { framesOf, sceneFrames, secondsOf, shownSeconds, startFrames } from './formats.js';
 import { OverlayError, fontFile, overlayFrame, planOverlays } from './overlays.js';
 import {
   PROJECT_FILE,
@@ -192,6 +199,19 @@ function durationOf(scene) {
 /** Seconds as a timeline places them, so `0.1 + 0.2` is `0.3` and not `0.30000000000000004`. */
 function round(value) {
   return Math.round(value * PRECISION) / PRECISION;
+}
+
+/**
+ * The frames a fade between two scenes lasts: `FADE_SECONDS` at the film's rate, and never more than
+ * half of either scene.
+ *
+ * Whole frames, because a fade is a join on the same grid as the scenes it joins - a transition of
+ * half a frame is one the encoder would place wherever it liked, and the total it leaves would drift
+ * off the grid by a sliver at every fade in the film.
+ */
+function fadeFrames(before, after, fps) {
+  const stated = framesOf(FADE_SECONDS, fps) ?? 0;
+  return Math.max(0, Math.min(stated, Math.floor(before / 2), Math.floor(after / 2)));
 }
 
 /** Whether a path is a file that is really there. */
@@ -474,10 +494,10 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   for (const entry of scheduled) {
     const id = statedText(entry?.id);
     const scene = id === null ? undefined : byId.get(id);
-    const start = statedSeconds(entry?.start_seconds);
-    const duration = durationOf(scene);
+    const start = startFrames(entry?.start_frame);
+    const frames = sceneFrames(entry?.frames) ?? framesOf(durationOf(scene), fitted.fps);
 
-    if (scene === undefined || id === null || start === null || duration === null) continue;
+    if (scene === undefined || id === null || start === null || frames === null) continue;
 
     const drawn = DRAWN_TYPES.includes(scene?.visual?.type);
     const named = statedText(scene?.visual?.source);
@@ -495,8 +515,10 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
 
     scenes.push({
       id,
-      start_seconds: round(start),
-      duration_seconds: duration,
+      start_frame: start,
+      frames,
+      start_seconds: shownSeconds(start, fitted.fps),
+      duration_seconds: shownSeconds(frames, fitted.fps),
       transition_in: transition === 'fade' ? 'fade' : 'cut',
       drawn,
       path: drawn ? null : named,
@@ -510,26 +532,29 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     );
   }
 
-  // The joins, and the length the film really has: a fade overlaps the two scenes it joins, so a film
-  // with fades in it is that much shorter than the schedule the cut wrote.
+  // The joins, and the length the film really has, counted in frames: a fade overlaps the two scenes
+  // it joins, so a film with fades in it is that much shorter than the schedule the cut wrote - and
+  // because every number here is a frame, no join rounds and no sum drifts off the grid.
   const joins = [];
-  let at = scenes[0].duration_seconds;
+  let at = scenes[0].frames;
 
   scenes.forEach((scene, index) => {
     if (index === 0) return;
 
     if (scene.transition_in !== 'fade') {
       joins.push({ index, kind: 'cut' });
-      at = round(at + scene.duration_seconds);
+      at += scene.frames;
       return;
     }
 
-    const overlap = round(
-      Math.min(FADE_SECONDS, scenes[index - 1].duration_seconds / 2, scene.duration_seconds / 2),
-    );
-    const offset = round(at - overlap);
-    joins.push({ index, kind: 'fade', overlap, offset });
-    at = round(offset + scene.duration_seconds);
+    const overlap = fadeFrames(scenes[index - 1].frames, scene.frames, fitted.fps);
+    joins.push({
+      index,
+      kind: 'fade',
+      overlap: secondsOf(overlap, fitted.fps),
+      offset: secondsOf(at - overlap, fitted.fps),
+    });
+    at = at - overlap + scene.frames;
   });
 
   const audio = { narration: null, music: null };
@@ -605,13 +630,18 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   // reads the length rather than added to the end of a render: `duration_seconds` below, the `-t`
   // `renderArgv` closes the output at and the record `src/export.js` writes all read that one number.
   // Its words are a layer of `titles` because that is what `filterText` draws, and its join is the
-  // `cut` the loop above makes between two scenes - no second way to append a segment.
-  const endCard = endCardSegment(brand, at);
+  // `cut` the loop above makes between two scenes - no second way to append a segment. Its length is
+  // the kit's own, in the seconds the card states, because a brand is not a cut: what is counted in
+  // frames here is the film the cut places, and the card is a segment appended after it.
+  const cutEnd = shownSeconds(at, fitted.fps);
+  const endCard = endCardSegment(brand, cutEnd);
+  let total = cutEnd;
+
   if (endCard !== null) {
     scenes.push(endCard.scene);
     titles.push(endCard.layer);
     joins.push({ index: scenes.length - 1, kind: 'cut' });
-    at = round(at + endCard.scene.duration_seconds);
+    total = cutEnd + endCard.scene.duration_seconds;
   }
 
   // A card with no type to draw it in is the one absence a renderer cannot paint over, and a kit that
@@ -638,7 +668,7 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     // film whose captions were placed by nobody's metrics is a different fact from one that was.
     measured: overlays.frame.measured,
   };
-  const duration_seconds = round(at);
+  const duration_seconds = round(total);
   const absolute = resolve(loaded.dir, path);
 
   const plan = {

@@ -22,7 +22,7 @@
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
 
-import { SCHEMA_VERSION, VISUAL_TYPES, unsupportedVersion } from './formats.js';
+import { SCHEMA_VERSION, VISUAL_TYPES, convertCut, cutRate, rateOf, unsupportedVersion } from './formats.js';
 import { YamlError, parse, toValue } from './yaml.js';
 
 /** The three files a project is made of, at the paths `docs/formats.md` gives them. */
@@ -157,16 +157,57 @@ function collectMedia(dir, storyboard, roughCut) {
 }
 
 /**
+ * The cut as this build reads it: frames, and the rate they are counted at - or `undefined` when the
+ * project has no cut at all, which is a state rather than a fault.
+ *
+ * A cut states the rate its own numbers are counted at, because two rates are two grids: a cut written
+ * while the project drew at `24` and read by a project that now draws at `30` is a film re-timed by the
+ * difference, and a reader that quietly used the project's number would be the one doing it. So a cut
+ * at this build's version is read only when the two agree, and a cut at `1` - which states no rate and
+ * no length of its own - is converted once, at the rate the project states.
+ *
+ * The refusals live here, beside `versionRefusal`, for the reason that one does: every caller reads a
+ * project through this door, so the sentence a person meets is the same one whichever verb they ran.
+ */
+function readCut(root, project, storyboard) {
+  const cut = readTree(root, ROUGH_CUT_FILE);
+  if (cut === undefined) return undefined;
+
+  const stated = cutRate(cut);
+  const drawn = rateOf(project?.output?.fps);
+
+  if (stated !== null && stated !== drawn) {
+    throw new ProjectError(
+      `${ROUGH_CUT_FILE}: fps ${stated} is not the rate ${PROJECT_FILE} states ` +
+        `(${drawn === null ? 'none' : drawn}) - a cut counts its frames at the rate the film is ` +
+        'drawn at, so assemble the cut again rather than reading one grid as the other',
+    );
+  }
+
+  if (drawn === null) {
+    throw new ProjectError(
+      `${ROUGH_CUT_FILE}: holds a cut and ${PROJECT_FILE} states no output.fps - a cut places every ` +
+        'scene on a frame, so the rate those frames are counted at is the project\'s to state',
+    );
+  }
+
+  return convertCut({ cut, storyboard, fps: drawn });
+}
+
+/**
  * Load the project in `dir`.
  *
  * Returns `{ dir, project, storyboard, roughCut, media }`: `dir` absolute, the three files as the
- * data they hold with nothing added, and `media` holding each reference as written, the path it
- * resolves to, and whether it left the project. Nothing in the returned data is rewritten, so a
- * storyboard can be read, changed and written back without carrying fields that were never in it.
+ * data they hold, and `media` holding each reference as written, the path it resolves to, and
+ * whether it left the project. Nothing in the returned data is rewritten, so a storyboard can be
+ * read, changed and written back without carrying fields that were never in it - with one exception,
+ * and it is a unit rather than a field: the cut is read as frames (`readCut`), because a file that
+ * stated seconds would re-time the film by the rate on the way in.
  *
- * Throws `ProjectError` for a directory that is not a project, for a file that will not read, and
- * for a file stating a `schema_version` this build does not read - so every caller of this
- * function, from `status` to the interface, reports one sentence rather than a stack.
+ * Throws `ProjectError` for a directory that is not a project, for a file that will not read, for a
+ * file stating a `schema_version` this build does not read, and for a cut whose rate is not the
+ * project's - so every caller of this function, from `status` to the interface, reports one sentence
+ * rather than a stack.
  */
 export function readProject(dir) {
   const root = resolve(dir);
@@ -174,7 +215,7 @@ export function readProject(dir) {
   if (project === undefined) throw new ProjectError(`${root}: no ${PROJECT_FILE}`);
 
   const storyboard = readTree(root, STORYBOARD_FILE);
-  const roughCut = readTree(root, ROUGH_CUT_FILE);
+  const roughCut = readCut(root, project, storyboard);
 
   return {
     dir: root,

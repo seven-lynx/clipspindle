@@ -127,6 +127,8 @@ test('the timeline is the cut in film order, with the lengths the storyboard sta
   );
   assert.equal(timeline.scenes[0].path, 'assets/generated/scene-01.mp4', 'the row a person knows');
   assert.equal(timeline.scenes[2].type, 'title_card');
+  assert.deepEqual(timeline.scenes.map((scene) => scene.start_frame), [0, 120, 288], 'the grid the film is on');
+  assert.equal(timeline.fps, 24, 'and the rate those frames are counted at, for a page to gesture against');
   assert.equal(timeline.duration_seconds, 16);
   assert.deepEqual(timeline.skipped, []);
   assert.deepEqual(timeline.unplaced, []);
@@ -157,11 +159,11 @@ test('a reorder is written where preview and export read it', (t) => {
   assert.deepEqual(
     readProject(dir).roughCut.scenes,
     [
-      { id: 'scene-03', start_seconds: 0, transition_in: 'fade' },
-      { id: 'scene-01', start_seconds: 4, transition_in: 'cut' },
-      { id: 'scene-02', start_seconds: 9, transition_in: 'cut' },
+      { id: 'scene-03', start_frame: 0, frames: 96, transition_in: 'fade' },
+      { id: 'scene-01', start_frame: 96, frames: 120, transition_in: 'cut' },
+      { id: 'scene-02', start_frame: 216, frames: 168, transition_in: 'cut' },
     ],
-    'the cut the CLI reads, in the order the timeline wrote it',
+    'the cut the CLI reads, in the order the timeline wrote it, and on the frame it was placed on',
   );
 
   const film = planRender({ dir });
@@ -196,6 +198,28 @@ test('a retime is where the film starts a scene, and the length stays the storyb
     'a row keeps the length the storyboard states - a longer scene is a storyboard edit',
   );
   assert.equal(written.duration_seconds, 17.25, 'milliseconds, from the last scene - not a float tail');
+});
+
+test('a start read to the millisecond and written back is the same frame', (t) => {
+  const dir = assembled(t);
+  const read = timelineOf({ dir });
+
+  // What a page does: it reads the rows, sends the seconds it drew, and the engine places them again.
+  const written = writeTimeline({
+    dir,
+    scenes: read.scenes.map(({ id, start_seconds }) => ({ id, start_seconds })),
+  });
+
+  assert.deepEqual(
+    written.scenes.map(({ id, start_frame }) => [id, start_frame]),
+    read.scenes.map(({ id, start_frame }) => [id, start_frame]),
+    'the millisecond a person reads is the frame the film is placed on',
+  );
+  assert.deepEqual(
+    written.scenes.map((scene) => scene.start_seconds),
+    [0, 5, 12],
+    'and what it reads back is the same seconds, unchanged',
+  );
 });
 
 test('the blocks the timeline does not own are printed back', (t) => {
@@ -387,7 +411,15 @@ test('an edit the cut cannot hold is refused, and the file is left alone', (t) =
         { id: 'scene-02' },
         { id: 'scene-03' },
       ],
-      reason: /scene-01 start_seconds -1 is not a time a film can begin at/,
+      reason: /scene-01 start_seconds -1 is not a frame a film can begin at/,
+    },
+    {
+      scenes: [
+        { id: 'scene-01', start_frame: 1.5 },
+        { id: 'scene-02' },
+        { id: 'scene-03' },
+      ],
+      reason: /scene-01 start_frame 1\.5 is not a frame a film can begin at/,
     },
     {
       scenes: [

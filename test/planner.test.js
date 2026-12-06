@@ -95,12 +95,12 @@ test('the storyboard it writes is read back as the data it was built from, in th
   const { dir, made } = planned(t);
   const loaded = readProject(dir);
 
-  assert.equal(loaded.storyboard.schema_version, 1);
+  assert.equal(loaded.storyboard.schema_version, 2);
   assert.equal(loaded.storyboard.title, 'Spring launch', 'the project names the video, so the storyboard does');
   assert.deepEqual(loaded.storyboard.scenes, made.scenes);
 
   const text = read(made.path);
-  assert.match(text, /^schema_version: 1$/m);
+  assert.match(text, /^schema_version: 2$/m);
   assert.match(text, /^title: "Spring launch"$/m);
   assert.match(text, /^scenes:$/m);
   assert.match(text, /^ {2}- id: scene-01$/m);

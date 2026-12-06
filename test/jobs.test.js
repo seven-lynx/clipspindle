@@ -156,7 +156,7 @@ test('a run writes one step per scene a model makes, and each step names what pr
   assert.deepEqual(run.steps.map((step) => step.id), ['scene-01', 'scene-02'], 'the closing title card is not a step');
 
   const record = readJob({ dir, job: 'generate' });
-  assert.equal(record.schema_version, 1);
+  assert.equal(record.schema_version, 2);
   assert.equal(record.job, 'generate');
   assert.equal(record.state, 'complete');
   assert.deepEqual(record.steps, run.steps, 'the file reads back as the record the run reported');

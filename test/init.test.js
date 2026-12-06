@@ -50,7 +50,7 @@ test('the command writes the project docs/formats.md describes', (t) => {
   assert.equal(existsSync(join(dir, BRIEF_FILE)), true);
 
   const project = settings(dir);
-  assert.equal(project.schema_version, 1);
+  assert.equal(project.schema_version, 2);
   assert.deepEqual(
     Object.keys(project.style),
     ['visual_direction', 'caption_theme', 'brand_assets'],

@@ -68,6 +68,7 @@ import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
 import { openSync } from 'fontkit';
 
 import { DRAWN_TYPES } from './assemble.js';
+import { framesOf, rateOf, sceneFrames, secondsOf, startFrames } from './formats.js';
 import {
   PROJECT_FILE,
   ROUGH_CUT_FILE,
@@ -156,9 +157,6 @@ export const FONT_SAMPLE = 'abcdefghijklmnopqrstuvwxyz ';
 /** Why overlay text does not fit the safe area: more lines than the band holds, or a word too wide. */
 export const OVERFLOW_REASONS = Object.freeze(['too-many-lines', 'word-too-long']);
 
-/** The decimals a time is held to: milliseconds, which is what a timeline can place. */
-const PRECISION = 1000;
-
 /**
  * A placement the project cannot have, and why.
  *
@@ -188,11 +186,6 @@ function statedSeconds(value) {
 function durationOf(scene) {
   const value = statedSeconds(scene?.duration_seconds);
   return value !== null && value > 0 ? value : null;
-}
-
-/** Seconds as a timeline places them, so `0.1 + 0.2` is `0.3` and not `0.30000000000000004`. */
-function round(value) {
-  return Math.round(value * PRECISION) / PRECISION;
 }
 
 /** A resolution as the two positive integers it states, or `null` when it states no frame. */
@@ -733,6 +726,7 @@ export function planOverlays({ dir, font = null, theme = null } = {}) {
   }
 
   const frame = overlayFrame(loaded.project, { font });
+  const rate = rateOf(loaded.roughCut?.fps) ?? rateOf(loaded.project?.output?.fps);
   const findings = [];
   const audio = audioLayer(loaded, validateProject(loaded));
   findings.push(...audio.findings);
@@ -751,12 +745,19 @@ export function planOverlays({ dir, font = null, theme = null } = {}) {
   for (const entry of scheduled) {
     const id = statedText(entry?.id);
     const scene = id === null ? undefined : scenes.get(id);
-    const start = statedSeconds(entry?.start_seconds);
-    const duration = durationOf(scene);
+    const start = startFrames(entry?.start_frame);
+    const frames = sceneFrames(entry?.frames) ?? framesOf(durationOf(scene), rate);
 
-    if (scene === undefined || start === null || duration === null) continue;
+    if (scene === undefined || start === null || frames === null) continue;
 
-    const timing = { scene: id, start_seconds: round(start), end_seconds: round(start + duration) };
+    // The frame grid read back, rather than a millisecond rounded off it: a caption is up for exactly
+    // the frames its scene is, so the cue the picture draws and the cue the sidecar states are the same
+    // two numbers - which is what stops the words arriving a frame early on one scene and late on the next.
+    const timing = {
+      scene: id,
+      start_seconds: secondsOf(start, rate),
+      end_seconds: secondsOf(start + frames, rate),
+    };
 
     if (DRAWN_TYPES.includes(scene?.visual?.type)) {
       const card = textLayer({ id, field: 'on_screen_text', text: scene?.on_screen_text, timing, frame });

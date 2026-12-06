@@ -87,7 +87,7 @@ test('every seeded scene is a planned placeholder whose words are marked for rep
   for (const [name, template] of Object.entries(TEMPLATES)) {
     const data = storyboardFor({ title: 'Spring launch', template: name });
 
-    assert.equal(data.schema_version, 1, 'the schema version every project file carries');
+    assert.equal(data.schema_version, 2, 'the schema version every project file carries');
     assert.equal(data.title, 'Spring launch', 'the storyboard is named after the project');
     assert.equal(data.scenes.length, template.scenes.length);
 

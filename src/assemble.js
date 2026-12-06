@@ -21,11 +21,17 @@
 //   two kinds of scene      `title_card` and `placeholder` are drawn at assembly time and carry no
 //                            media, so a drawn scene with no asset is not a gap. Everything else is
 //                            placed from the file it names.
-//   the author's numbers    a `start_seconds` or a `transition_in` the file already names is kept,
+//   the author's numbers    a `start_frame` or a `transition_in` the file already names is kept,
 //                            and so is every block this module does not own - `audio`, `captions`,
 //                            whatever a later step adds. Assembling again refreshes the schedule
 //                            around what a person decided rather than over it, which is what makes
 //                            re-assembling after one more scene is generated safe.
+//   a cut is a grid           a scene is placed at a whole frame, counted at the rate the project
+//                            states, and its length is a whole frame count too - the storyboard's
+//                            `duration_seconds` rounded once, here. So scene *n* starts at the sum of
+//                            the frames before it and there is no rounding at a join to accumulate
+//                            into drift: the sum of integers is an integer. A project stating no rate
+//                            is refused, because a grid nobody stated is a film nobody can place.
 //   silence is not a value  a scene with no duration cannot be scheduled, and a scene the storyboard
 //                            no longer holds leaves the cut; both are said in the report. Nothing is
 //                            filled in with a default the project did not state, except the one
@@ -42,8 +48,15 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { REVISION_KEY, SCHEMA_VERSION } from './formats.js';
-import { ROUGH_CUT_FILE, STORYBOARD_FILE, readProject, sceneLabel, validateProject } from './project.js';
+import { REVISION_KEY, SCHEMA_VERSION, framesOf, rateOf, shownSeconds, startFrames } from './formats.js';
+import {
+  PROJECT_FILE,
+  ROUGH_CUT_FILE,
+  STORYBOARD_FILE,
+  readProject,
+  sceneLabel,
+  validateProject,
+} from './project.js';
 import { stringify } from './yaml.js';
 
 /**
@@ -78,10 +91,7 @@ export const CUT_TRANSITION = 'cut';
  * reader has held, so it states none, and the write a page was about to make with the one it read is
  * refused rather than laid over a film that moved under it.
  */
-const OWNED_KEYS = Object.freeze(['schema_version', REVISION_KEY, 'storyboard', 'scenes']);
-
-/** The decimals a start time is held to: milliseconds, which is what a timeline can place. */
-const PRECISION = 1000;
+const OWNED_KEYS = Object.freeze(['schema_version', REVISION_KEY, 'fps', 'storyboard', 'scenes']);
 
 /**
  * A cut the project cannot have, and why.
@@ -114,9 +124,26 @@ function durationOf(scene) {
   return value !== null && value > 0 ? value : null;
 }
 
-/** Seconds as a timeline places them, so `0.1 + 0.2` is `0.3` and not `0.30000000000000004`. */
-function round(value) {
-  return Math.round(value * PRECISION) / PRECISION;
+/**
+ * The rate a cut places its frames at: the project's own, or a refusal naming the field to fix.
+ *
+ * A cut is drawn at the rate the film is drawn at, so there is nothing here to default and nothing to
+ * infer from a previous cut: a project that states no rate is a film nobody can place, and the
+ * sentence names the field the person can fix rather than a number this module picked.
+ */
+function rateFor(project) {
+  const stated = project?.output?.fps;
+  const rate = rateOf(stated);
+
+  if (rate === null) {
+    throw new AssembleError(
+      stated === undefined
+        ? `${PROJECT_FILE}: output.fps is missing - a cut places every scene on a frame, so the project has to state the rate they are counted at`
+        : `${PROJECT_FILE}: output.fps ${show(stated)} is not a positive number of frames per second - a cut places every scene on a frame`,
+    );
+  }
+
+  return rate;
 }
 
 /**
@@ -204,10 +231,15 @@ function carried(roughCut) {
   return blocks;
 }
 
-/** The cut as data, in the order `docs/formats.md` prints it: the schedule, then the author's blocks. */
-function cutData(placed, roughCut) {
-  const scenes = placed.map(({ id, start_seconds, transition_in }) => ({ id, start_seconds, transition_in }));
-  return { schema_version: SCHEMA_VERSION, storyboard: STORYBOARD_FILE, scenes, ...carried(roughCut) };
+/** The cut as data, in the order `docs/formats.md` prints it: the rate, the schedule, then the author's blocks. */
+function cutData(placed, roughCut, fps) {
+  const scenes = placed.map(({ id, start_frame, frames, transition_in }) => ({
+    id,
+    start_frame,
+    frames,
+    transition_in,
+  }));
+  return { schema_version: SCHEMA_VERSION, fps, storyboard: STORYBOARD_FILE, scenes, ...carried(roughCut) };
 }
 
 /** Write the cut, creating `edit/` when this is the project's first one. */
@@ -222,18 +254,20 @@ function writeCut(dir, cut) {
  * Assemble the rough cut of the project in `dir`.
  *
  * Returns `{ dir, path, relative, scenes, skipped, dropped, duration_seconds }`: every scene the cut
- * holds with the start time, duration, transition and path it was placed from, every scene left out
- * with the reason, the ids a previous cut named that the storyboard no longer holds, and how long the
- * cut runs. `path` is `null` when no scene could be placed, because then nothing was written.
+ * holds with the frames it starts at and lasts, the seconds a person reads them as, the transition and
+ * the path it was placed from; every scene left out with the reason; the ids a previous cut named that
+ * the storyboard no longer holds; and how long the cut runs. `path` is `null` when no scene could be
+ * placed, because then nothing was written.
  *
- * The cut is the scenes that have an asset, in storyboard order, each starting where the one before it
- * ended - or where the file already says, since a start time a person set is a decision, not a
- * measurement. The first scene opens with `fade` and the rest join with `cut`, unless the file names
- * a transition of its own, which has to be one of `TRANSITIONS`.
+ * The cut is the scenes that have an asset, in storyboard order, each starting at the sum of the frames
+ * before it - or at the `start_frame` the file already says, since a start a person set is a decision,
+ * not a measurement. A scene's `frames` is its storyboard length at the project's rate, rounded once
+ * here. The first scene opens with `fade` and the rest join with `cut`, unless the file names a
+ * transition of its own, which has to be one of `TRANSITIONS`.
  *
- * Throws `AssembleError` for a project with no storyboard and for a transition the renderer cannot
- * draw, `ProjectError` from `readProject` for a directory that is not a project or a file that will
- * not read, and `TypeError` for a dir that is not a path.
+ * Throws `AssembleError` for a project with no storyboard, no usable `output.fps` and for a transition
+ * the renderer cannot draw, `ProjectError` from `readProject` for a directory that is not a project or
+ * a file that will not read, and `TypeError` for a dir that is not a path.
  */
 export function assembleProject({ dir } = {}) {
   const loaded = readProject(dir);
@@ -247,6 +281,7 @@ export function assembleProject({ dir } = {}) {
   const scenes = Array.isArray(loaded.storyboard.scenes) ? loaded.storyboard.scenes : [];
   const absent = absentAssets(loaded);
   const authored = authoredScenes(loaded.roughCut);
+  const fps = rateFor(loaded.project);
 
   const placed = [];
   const skipped = [];
@@ -272,7 +307,8 @@ export function assembleProject({ dir } = {}) {
     }
 
     const decided = authored.get(id) ?? {};
-    const start = statedSeconds(decided.start_seconds) ?? clock;
+    const frames = Math.max(1, framesOf(duration, fps));
+    const start = startFrames(decided.start_frame) ?? clock;
     const transition = typeof decided.transition_in === 'string' && decided.transition_in !== ''
       ? decided.transition_in
       : placed.length === 0
@@ -288,14 +324,16 @@ export function assembleProject({ dir } = {}) {
 
     placed.push({
       id,
-      start_seconds: round(start),
-      duration_seconds: duration,
+      start_frame: start,
+      frames,
+      start_seconds: shownSeconds(start, fps),
+      duration_seconds: shownSeconds(frames, fps),
       transition_in: transition,
       path: drawn ? null : named,
       state: visual?.status ?? null,
     });
 
-    clock = round(start + duration);
+    clock = start + frames;
   });
 
   const held = new Set(scenes.map((scene, index) => sceneLabel(scene, index)));
@@ -304,11 +342,11 @@ export function assembleProject({ dir } = {}) {
 
   return {
     dir: loaded.dir,
-    path: placed.length === 0 ? null : writeCut(loaded.dir, cutData(placed, loaded.roughCut)),
+    path: placed.length === 0 ? null : writeCut(loaded.dir, cutData(placed, loaded.roughCut, fps)),
     relative: ROUGH_CUT_FILE,
     scenes: placed,
     skipped,
     dropped,
-    duration_seconds: last === undefined ? 0 : round(last.start_seconds + last.duration_seconds),
+    duration_seconds: last === undefined ? 0 : shownSeconds(last.start_frame + last.frames, fps),
   };
 }

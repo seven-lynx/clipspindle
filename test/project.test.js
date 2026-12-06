@@ -71,8 +71,12 @@ test('the three files arrive as the data they hold', (t) => {
 
   assert.deepEqual(loaded.project, toValue(parse(PROJECT)));
   assert.deepEqual(loaded.storyboard, toValue(parse(STORYBOARD)));
-  assert.deepEqual(loaded.roughCut, toValue(parse(ROUGH_CUT)));
-  assert.equal(loaded.project.schema_version, 1);
+  assert.deepEqual(
+    loaded.roughCut,
+    toValue(parse(ROUGH_CUT)),
+    'a cut already on the frame grid is the data the file holds, with nothing added',
+  );
+  assert.equal(loaded.project.schema_version, 2);
   assert.match(loaded.dir, /clipspindle-project-/);
 });
 
@@ -166,7 +170,7 @@ test('the worked examples, with their media present, have nothing to report', (t
 });
 
 test('a file stating a version this build does not read is refused, naming both numbers', (t) => {
-  const newer = (text) => text.replace(/^schema_version: \d+$/m, 'schema_version: 2');
+  const newer = (text) => text.replace(/^schema_version: \d+$/m, 'schema_version: 3');
 
   for (const [file, override] of [
     [PROJECT_FILE, { project: newer(PROJECT) }],
@@ -180,7 +184,7 @@ test('a file stating a version this build does not read is refused, naming both 
       (error) => {
         assert.ok(error instanceof ProjectError, 'a refusal is an error, not a finding');
         assert.match(error.message, new RegExp(`^${file.replace(/[/.]/g, '\\$&')}: `), 'it names the file');
-        assert.match(error.message, /schema_version 2 is newer than 1/, 'the version found, and the one supported');
+        assert.match(error.message, /schema_version 3 is newer than 2/, 'the version found, and the one supported');
         return true;
       },
       `${file} from a newer build is refused rather than rewritten`,
@@ -216,12 +220,12 @@ test('a file stating a version this build has grown past is read, not refused', 
 });
 
 test('every caller reports that refusal in the reader\'s words, not as a stack', (t) => {
-  const dir = fixture(t, { project: PROJECT.replace(/^schema_version: \d+$/m, 'schema_version: 2') });
+  const dir = fixture(t, { project: PROJECT.replace(/^schema_version: \d+$/m, 'schema_version: 3') });
 
   for (const caller of [status, validate]) {
     assert.throws(
       () => caller(dir),
-      /schema_version 2 is newer than 1/,
+      /schema_version 3 is newer than 2/,
       `${caller.name} reports the sentence the reader wrote`,
     );
   }

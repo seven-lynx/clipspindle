@@ -36,15 +36,17 @@ replaced without rewriting the scene that uses it, and a project survives being 
 them is part of the format, and a project that has never rendered, generated or logged is still a
 project - so nothing there has to exist, and nothing there is promised to a second tool.
 
-Schema version: `1`
+Schema version: `2`
 
 That number is the version of the format, and every file a writer here stamps carries it. A reader
-compares it: a file stating a version above `1` is refused by name, both numbers in the sentence,
+compares it: a file stating a version above `2` is refused by name, both numbers in the sentence,
 because a project from a newer ClipSpindle holds fields this build has never seen and rewriting it
-from this build's understanding would drop them. A version below `1` is read and filled forward, which
-is sound only while the filling is additive. A file stating no `schema_version` at all is a file a
-person typed, and it is read as version `1`: every writer stamps one, so absence means hand-written
-rather than newer.
+from this build's understanding would drop them. A version below `2` is read and filled forward, which
+is sound only while the filling is additive - with one exception, and it is a unit rather than a field:
+a cut at `1` stated its starts in seconds and left every length to the storyboard, so it is converted
+to frames on the way in, and the section on `edit/rough-cut.yaml` states that in full. A file stating
+no `schema_version` at all is a file a person typed, and it is read as version `2`: every writer stamps
+one, so absence means hand-written rather than newer.
 
 ## The brief
 
@@ -84,7 +86,7 @@ won is printed rather than assumed. The same precedence reaches one layer down: 
 passes to a run wins over the field here, whole rather than field by field.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 title: "Spring feature launch"
 template: "product-ad"
 language: "en"
@@ -158,7 +160,7 @@ A scene is a unit of work on its own: regenerating one does not touch its neighb
 can be replaced without rebuilding the project.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 revision: 2
 title: "Spring feature launch"
 scenes:
@@ -198,22 +200,26 @@ reads as it stands, and the first write the tool makes adds the number.
 ## edit/rough-cut.yaml
 
 The edit decisions, kept apart from the storyboard so that revising one does not mean revising the
-other: order and start times, transitions, where audio goes, and whether captions are burned in. A
+other: order and start frames, transitions, where audio goes, and whether captions are burned in. A
 rough cut refers to scenes by id and never restates their content.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 revision: 3
+fps: 24
 storyboard: "storyboard.yaml"
 scenes:
   - id: scene-01
-    start_seconds: 0
+    start_frame: 0
+    frames: 120
     transition_in: "fade"
   - id: scene-02
-    start_seconds: 5
+    start_frame: 120
+    frames: 168
     transition_in: "cut"
   - id: scene-03
-    start_seconds: 12
+    start_frame: 288
+    frames: 96
     transition_in: "cut"
 audio:
   narration: "assets/audio/narration.wav"
@@ -223,6 +229,35 @@ captions:
   enabled: true
   language: "en"
 ```
+
+### The unit
+
+A cut is placed on a grid, not on a clock. `fps` is the rate the film is drawn at, and every scene
+states a whole `start_frame` and a whole `frames` counted at that rate - so scene *n* starts at the sum
+of the frames before it, the sum is an integer, and no join rounds. The seconds above are read off the
+schedule: scene three starts on frame 288, which is 12 seconds at 24.
+
+`frames` is the scene's length as the film draws it, which is the storyboard's `duration_seconds` at
+this rate, rounded once when `assemble` writes it. A storyboard length that is not a whole frame
+therefore costs at most half a frame, once, rather than a sliver at every join after it. A scene that
+should last longer is a storyboard edit and an `assemble`: the cut is the film's schedule, and a
+retime here - a new `start_frame` - moves a scene rather than lengthening it.
+
+`fps` is stated here as well as in `project.yaml` because two rates are two grids. A cut read by a
+project that draws at another rate is refused rather than re-timed by the difference, with both
+numbers in the sentence, and `assemble` writes the cut again at the rate the project states.
+
+### A cut written before the grid
+
+A cut at schema version `1` stated `start_seconds` and no length of its own, because a scene's length
+was the storyboard's to say. It is read, not refused: `readProject` converts it once, in one stated
+function, at the rate `project.yaml` states - each start multiplied by that rate and rounded once, and
+each scene's `frames` taken from the storyboard the file names. Every reader sees the grid, so a page
+and a `preview` cannot disagree about which one the film is on, and the next write stamps version `2`
+and stores frames. Because a version 1 cut carries no length, its scenes take the storyboard's current
+one on every read until it is written again.
+
+### The revision
 
 `revision` is what makes two writers on one cut a message rather than a lost drag. `timeline --scenes`
 and the page's save both state the revision they read, every write of the cut stamps one more of it,
@@ -469,7 +504,7 @@ a model for one that is already on disk. The tool writes it and a person reads i
 evidence of a run, not a setting for one.
 
 ```yaml
-schema_version: 1
+schema_version: 2
 job: generate
 state: running
 steps:

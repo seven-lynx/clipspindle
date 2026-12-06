@@ -601,7 +601,7 @@ test('a scene shorter than a fade takes half of itself instead', (t) => {
   const plan = planRender({ dir: faded(dir) });
 
   assert.equal(plan.joins[0].kind, 'fade');
-  assert.equal(plan.joins[0].overlap, 0.3, 'half of the shorter scene, not the whole of it');
+  assert.equal(plan.joins[0].overlap, 7 / 24, 'half of the shorter scene, in whole frames: 7 of 14');
 });
 
 test('a project with nothing to draw is refused with the step that is owed', (t) => {
@@ -1027,7 +1027,7 @@ test('an export writes the delivery and the record of what it made', async (t) =
   assert.equal(exported.format, null, 'no format was named, so the shape is the project\'s');
 
   const record = recordOf(dir, 'vertical');
-  assert.equal(record.schema_version, 1);
+  assert.equal(record.schema_version, 2);
   assert.equal('format' in record, false, 'and the record writes no name nobody asked for');
   assert.equal(record.aspect_ratio, '9:16');
   assert.equal(record.resolution, '720x1280');

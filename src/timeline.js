@@ -4,20 +4,28 @@
 // Six decisions hold the module together:
 //
 //   the file is the film      `src/render.js` walks `scenes` in file order and starts each scene at
-//                             its own `start_seconds`, so the order of those entries *is* the order
-//                             of the film and that number *is* where the scene begins. A reorder is
-//                             the same ids in a new order and a retime is one number; both are
-//                             written as the cut states them, and no second schedule is computed.
+//                             its own `start_frame`, so the order of those entries *is* the order
+//                             of the film and that number *is* the frame the scene begins on. A
+//                             reorder is the same ids in a new order and a retime is one number; both
+//                             are written as the cut states them, and no second schedule is computed.
+//   a start is a frame        a scene begins on a whole frame counted at the `fps` the cut states, so
+//                             a reorder or a retime places an integer and the schedule is a sum of
+//                             integers: there is no rounding at a join for two writers to disagree
+//                             about. The seconds a page and a terminal read are `shownSeconds` of that
+//                             grid - a reading, never the number the film is placed on - which is why a
+//                             start read to the millisecond and written back is the same frame.
 //   a scene is assembled      which scenes a cut holds is `src/assemble.js`'s decision - an asset
 //                             that is on disk, a scene that states a length - so the timeline moves
 //                             the scenes the cut was given and refuses one it does not hold. The
 //                             scenes a cut left out are reported by id, and the reason for each is
 //                             `assemble`'s report to give rather than a second opinion formed here.
-//   length is the storyboard's `docs/formats.md` keeps a start time and a transition in the cut and
+//   length is the storyboard's `docs/formats.md` keeps a start frame and a transition in the cut and
 //                             what a scene holds, and for how long, in the storyboard. Retiming is
-//                             `start_seconds` and never a duration: a scene that should last longer
-//                             is a storyboard edit, and a scene stating no length is a row this
-//                             module reports rather than one it invents a number for.
+//                             `start_frame` and never a length: a `frames` in the file is the
+//                             storyboard's `duration_seconds` at the cut's rate, so a scene that should
+//                             last longer is a storyboard edit and an `assemble`, while a scene stating
+//                             no length at all is a row this module reports rather than one it invents
+//                             a number for.
 //   the author's blocks       every block the cut does not own - `audio`, `captions`, whatever a
 //                             later step adds - is printed back untouched, the rule `assembleProject`
 //                             keeps: the file is the person's edit data, and reordering a film is
@@ -44,8 +52,13 @@ import {
   REVISION_KEY,
   SCHEMA_VERSION,
   bumpedRevision,
+  framesOf,
+  rateOf,
   revisionOf,
   revisionValue,
+  sceneFrames,
+  shownSeconds,
+  startFrames,
 } from './formats.js';
 import { ROUGH_CUT_FILE, STORYBOARD_FILE, readProject, sceneLabel } from './project.js';
 import { DEFAULT_RENDERER } from './render.js';
@@ -54,13 +67,11 @@ import { stringify } from './yaml.js';
 /**
  * The keys this module writes. Every other block in the file is the author's and is printed back.
  *
- * The same `src/assemble.js` owns, and the revision with them: a number describing the schedule this
- * module just replaced is one it states for itself rather than carries forward.
+ * The same `src/assemble.js` owns, and the revision and the rate with them: a number describing the
+ * schedule this module just replaced is one it states for itself rather than carries forward, and a
+ * grid is the project's rather than a value a cut may bring with it.
  */
-const OWNED_KEYS = Object.freeze(['schema_version', REVISION_KEY, 'storyboard', 'scenes']);
-
-/** The decimals a start time is held to: milliseconds, the precision the cut places a scene at. */
-const PRECISION = 1000;
+const OWNED_KEYS = Object.freeze(['schema_version', REVISION_KEY, 'fps', 'storyboard', 'scenes']);
 
 /**
  * A timeline the cut cannot be made to agree with, and why.
@@ -112,9 +123,9 @@ function durationOf(scene) {
   return value !== null && value > 0 ? value : null;
 }
 
-/** Seconds as a timeline places them, so `0.1 + 0.2` is `0.3` and not `0.30000000000000004`. */
-function round(value) {
-  return Math.round(value * PRECISION) / PRECISION;
+/** The rate the cut's frames are counted at, or `null` when neither file states one. */
+function rateOfCut(loaded) {
+  return rateOf(loaded.roughCut?.fps) ?? rateOf(loaded.project?.output?.fps);
 }
 
 /** The storyboard's scenes by the id a cut names them with. */
@@ -164,12 +175,18 @@ function carried(roughCut) {
 /**
  * The timeline of the project in `dir`: the cut in film order, and what it does not hold.
  *
- * Returns `{ dir, relative, revision, scenes, skipped, unplaced, duration_seconds }`. A row is
- * `{ id, start_seconds, duration_seconds, transition_in, type, path }`: the scene's id as the cut
- * names it, where it starts, how long the storyboard says it lasts, how it joins the row before it,
- * and the visual a person recognises it by. `skipped` holds the entries this page cannot draw - a
- * scene the storyboard no longer holds, an entry with no start time - each with the reason, and
- * `unplaced` names the storyboard's scenes the cut does not hold.
+ * Returns `{ dir, relative, revision, fps, scenes, skipped, unplaced, duration_seconds }`. A row is
+ * `{ id, start_frame, frames, start_seconds, duration_seconds, transition_in, type, path }`: the
+ * scene's id as the cut names it, the frame it starts on and the frames it lasts, those two as the
+ * seconds a person reads, how it joins the row before it, and the visual a person recognises it by.
+ * `skipped` holds the entries this page cannot draw - a scene the storyboard no longer holds, an entry
+ * with no start frame - each with the reason, and `unplaced` names the storyboard's scenes the cut does
+ * not hold.
+ *
+ * `fps` is the rate the frames are counted at, which is the `fps` the cut states; a page draws a
+ * gesture against it rather than against a rate of its own. `duration_seconds` is the milliseconds the
+ * schedule reads as, not the film: a `fade` shortens one and a kit's end card lengthens it, and both
+ * are `src/render.js`'s to count.
  *
  * `revision` is the number the file states, or `null` when it states none - a cut written before the
  * key existed, or one an `assemble` rebuilt. A caller holds it and states it back to `writeTimeline`,
@@ -185,6 +202,7 @@ export function timelineOf({ dir } = {}) {
   const loaded = readProject(dir);
   const byId = scenesById(loaded.storyboard);
   const scheduled = scheduledScenes(loaded.roughCut);
+  const fps = rateOfCut(loaded);
 
   const scenes = [];
   const skipped = [];
@@ -203,15 +221,15 @@ export function timelineOf({ dir } = {}) {
       continue;
     }
 
-    const start = statedSeconds(entry.start_seconds);
-    const duration = durationOf(scene);
+    const start = startFrames(entry.start_frame);
+    const frames = sceneFrames(entry.frames) ?? framesOf(durationOf(scene), fps);
 
-    if (start === null || duration === null) {
+    if (start === null || frames === null) {
       skipped.push({
         id,
         reason:
           start === null
-            ? `${ROUGH_CUT_FILE}: ${id} states no start_seconds - a timeline places a scene at a time`
+            ? `${ROUGH_CUT_FILE}: ${id} states no start_frame - a timeline places a scene on a frame`
             : `${STORYBOARD_FILE}: ${id} states no positive duration_seconds - a row of no length ` +
               'has nothing to draw',
       });
@@ -220,8 +238,10 @@ export function timelineOf({ dir } = {}) {
 
     scenes.push({
       id,
-      start_seconds: round(start),
-      duration_seconds: duration,
+      start_frame: start,
+      frames,
+      start_seconds: shownSeconds(start, fps),
+      duration_seconds: shownSeconds(frames, fps),
       transition_in: transitionOf(entry, scenes.length),
       type: statedText(scene?.visual?.type),
       path: statedText(scene?.visual?.source),
@@ -235,10 +255,11 @@ export function timelineOf({ dir } = {}) {
     dir: loaded.dir,
     relative: ROUGH_CUT_FILE,
     revision: revisionOf(loaded.roughCut),
+    fps,
     scenes,
     skipped,
     unplaced: [...byId.keys()].filter((id) => !held.has(id)),
-    duration_seconds: last === undefined ? 0 : round(last.start_seconds + last.duration_seconds),
+    duration_seconds: last === undefined ? 0 : shownSeconds(last.start_frame + last.frames, fps),
   };
 }
 
@@ -263,11 +284,13 @@ function staleRevision(named, held, count) {
 /**
  * Move the cut's scenes: the list given becomes the film's order, and each entry its start time.
  *
- * `scenes` is `[{ id, start_seconds, transition_in }]` in the order the film plays, and it is every
- * scene the cut holds - a timeline reorders a cut rather than choosing one. A start an entry leaves
- * out keeps the number the file states. A transition one leaves out is the join its new position
- * asks for - a fade out of nothing for the first row, a cut for the rest - because the transition
- * belongs to a place in the film rather than to the scene that moved there.
+ * `scenes` is `[{ id, start_frame, transition_in }]` in the order the film plays, and it is every
+ * scene the cut holds - a timeline reorders a cut rather than choosing one. A caller may also name
+ * `start_seconds`, which is what the command line and the page send: both are converted to the same
+ * whole frame by one function, so a start typed in seconds and a start dragged onto a frame are the
+ * same edit. A start an entry leaves out keeps the frame the file states. A transition one leaves out
+ * is the join its new position asks for - a fade out of nothing for the first row, a cut for the rest -
+ * because the transition belongs to a place in the film rather than to the scene that moved there.
  *
  * Returns the timeline as the file now reads, plus `path` and `dropped`: the ids a previous cut
  * named that the storyboard no longer holds, which `assemble` reports for the same reason.
@@ -279,10 +302,10 @@ function staleRevision(named, held, count) {
  * not refused, because there is nothing to have moved on from.
  *
  * Throws `TimelineError` for a project with no cut, an id the storyboard or the cut does not hold, a
- * scene named twice, a scene of the cut left out, a start time no film can begin at, and a
- * transition the renderer cannot draw; `RevisionError` - a `TimelineError` - for a write naming a
- * revision the cut has moved past; `ProjectError` from `readProject` for a directory that is not
- * a project; and `TypeError` for a `scenes` that is not a list.
+ * scene named twice, a scene of the cut left out, a start that is not a frame, and a transition the
+ * renderer cannot draw; `RevisionError` - a `TimelineError` - for a write naming a revision the cut has
+ * moved past; `ProjectError` from `readProject` for a directory that is not a project; and `TypeError`
+ * for a `scenes` that is not a list.
  */
 export function writeTimeline({ dir, scenes, revision } = {}) {
   if (!Array.isArray(scenes) || scenes.length === 0) {
@@ -298,6 +321,7 @@ export function writeTimeline({ dir, scenes, revision } = {}) {
     );
   }
 
+  const fps = rateOfCut(loaded);
   const byId = scenesById(loaded.storyboard);
   const held = new Map();
   const dropped = [];
@@ -305,18 +329,15 @@ export function writeTimeline({ dir, scenes, revision } = {}) {
   for (const entry of current) {
     const id = statedText(entry?.id);
     const scene = id === null ? undefined : byId.get(id);
-    const duration = durationOf(scene);
+    const frames = sceneFrames(entry?.frames) ?? framesOf(durationOf(scene), fps);
 
-    if (id === null || scene === undefined || duration === null) {
+    if (id === null || scene === undefined || frames === null) {
       dropped.push(id ?? 'scenes[]');
       continue;
     }
 
     if (held.has(id)) continue;
-    held.set(id, {
-      start_seconds: statedSeconds(entry.start_seconds),
-      duration_seconds: duration,
-    });
+    held.set(id, { start_frame: startFrames(entry.start_frame), frames });
   }
 
   if (held.size === 0) {
@@ -353,15 +374,18 @@ export function writeTimeline({ dir, scenes, revision } = {}) {
       throw new TimelineError(`${ROUGH_CUT_FILE}: ${id} ${reason}`);
     }
 
+    // A caller may name the frame it already snapped to, or the seconds a page typed: both are read
+    // through one pair of functions, so a start is a whole frame however it arrived, and a start that
+    // is not one is refused rather than rounded into a different edit than the one that was asked for.
+    const inFrames = entry.start_frame !== undefined;
+    const stated = inFrames ? entry.start_frame : entry.start_seconds;
     const start =
-      entry.start_seconds === undefined
-        ? (was.start_seconds ?? clock)
-        : statedSeconds(entry.start_seconds);
+      stated === undefined ? (was.start_frame ?? clock) : inFrames ? startFrames(stated) : framesOf(stated, fps);
 
-    if (start === null || start < 0) {
+    if (start === null) {
       throw new TimelineError(
-        `${ROUGH_CUT_FILE}: ${id} start_seconds ${show(entry.start_seconds)} is not a time a film ` +
-          'can begin at',
+        `${ROUGH_CUT_FILE}: ${id} ${inFrames ? 'start_frame' : 'start_seconds'} ${show(stated)} is not ` +
+          'a frame a film can begin at',
       );
     }
 
@@ -374,8 +398,8 @@ export function writeTimeline({ dir, scenes, revision } = {}) {
       );
     }
 
-    written.push({ id, start_seconds: round(start), transition_in: transition });
-    clock = round(start + was.duration_seconds);
+    written.push({ id, start_frame: start, frames: was.frames, transition_in: transition });
+    clock = start + was.frames;
   });
 
   const missing = [...held.keys()].filter((id) => !seen.has(id));
@@ -400,6 +424,7 @@ export function writeTimeline({ dir, scenes, revision } = {}) {
     stringify({
       schema_version: SCHEMA_VERSION,
       [REVISION_KEY]: bumpedRevision(loaded.roughCut),
+      fps,
       storyboard: STORYBOARD_FILE,
       scenes: written,
       ...carried(loaded.roughCut),

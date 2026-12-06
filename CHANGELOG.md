@@ -16,7 +16,28 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-05 · A write names the revision it read — the cut was written whole from two
+- **pending** · 2026-12-06 · Place the cut on the frame grid — a scene was placed at a millisecond and
+  drawn in frames, so the `-t` a render closed at and the `.srt` written from the same numbers disagreed
+  with the film at every join, and the disagreement was a rounding per join rather than one per number.
+  The cut states `fps` beside its `scenes` and each scene states a whole `start_frame` and `frames`, so
+  `assemble` places scene *n* at the sum of the frames before it and there is no arithmetic left at a
+  join: the sum of integers is an integer. `framesOf` is the one place a length or a start becomes one,
+  which is what turns a scene of `0.1` seconds at 24 into 2 frames rather than a float tail. The cut
+  states its own rate, and `readProject` refuses one the project does not share - two rates are two
+  grids - beside the version refusal and for the same reason: one door, so `status`, `validate`,
+  `preview`, `export`, a run and the page say one sentence. `SCHEMA_VERSION` is `2`, and a cut at `1`,
+  which stated seconds and no length of its own, is converted once on the way in by `convertCut`, at the
+  rate the project states, with each length taken from the storyboard it names - so an older project
+  opens as the film it always was and is written again on the grid. A fade is a whole number of frames
+  too, and the caption cues and the plan's length come off the same grid, which is what makes a cue's
+  in-point a frame boundary. `src/formats.js`, `src/project.js`, `src/assemble.js`, `src/timeline.js`,
+  `src/render.js`, `src/overlays.js`, `docs/formats.md`, `test/assemble.test.js`,
+  `test/timeline.test.js`, `test/formats.test.js`, `test/project.test.js`, `test/planner.test.js`,
+  `test/templates.test.js`, `test/init.test.js`, `test/jobs.test.js`, `test/render.test.js`,
+  `test/status.test.js`, `test/yaml.test.js`. Proved by `test/assemble.test.js` and
+  `test/timeline.test.js`.
+
+- **cbcff8b** · 2026-12-05 · A write names the revision it read — the cut was written whole from two
   places, `timeline --scenes` and the page's save, and neither said what it had read, so a person
   with both open lost the slower drag without a message. The cut and the storyboard carry a
   `revision` now: a write states the one it read, one more of it is stamped, and a write naming a
