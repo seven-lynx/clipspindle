@@ -23,6 +23,12 @@
 //                                machine's, so a caller can tell what the project has to change from
 //                                what this computer has to install.
 //
+// The frame and the grid are asked too, because a project is not only its fields: a kit a render cannot
+// draw, and a scene length no frame sits on, both stop a film without being wrong in the file a person
+// would look at. `validate` asks the two modules that answer for them - `./brand.js` for the card and the
+// caption theme, `./formats.js` for the rounding `assemble` makes - and prints their sentences rather
+// than writing second copies of them.
+//
 // The sentences of the report live here rather than in a caller, so the command line and a future
 // GUI say the same thing about the same project - the reason every finding already carries a
 // `message` a caller prints verbatim.
@@ -33,8 +39,11 @@
 import { basename, resolve } from 'node:path';
 
 import { BACKEND_NAME as LOCAL_NAME, findCommand, isFile } from './backends/local.js';
+import { BRAND_DIRECTORY, BrandError, DEFAULT_KIT, KIT_EXTENSION, applyBrand, listBrandKits } from './brand.js';
 import { PROBE_PROGRAM, findProbe, reviewFindings } from './export.js';
-import { PROJECT_FILE, readProject, validateProject } from './project.js';
+import { cutRate, framesOf, rateOf, secondsOf, shownSeconds } from './formats.js';
+import { OverlayError } from './overlays.js';
+import { PROJECT_FILE, STORYBOARD_FILE, readProject, sceneLabel, validateProject } from './project.js';
 import { DEFAULT_RENDERER } from './render.js';
 
 /** A count a person reads: `1 problem`, `3 problems`. */
@@ -143,6 +152,106 @@ function machineFindings({ dir, project, renderer = DEFAULT_RENDERER }) {
 }
 
 /**
+ * How far a scene's length may sit off the frame grid before it is worth a line: an entire frame at any
+ * rate a project can state is milliseconds wide, so anything above this is a length no frame holds
+ * rather than a float that lands a hair off `frames / fps`.
+ */
+const GRID_TOLERANCE = 1e-9;
+
+/** The kit file a project draws in, as a report names it: the name a render reads it by. */
+const DEFAULT_KIT_FILE = `${BRAND_DIRECTORY}/${DEFAULT_KIT}${KIT_EXTENSION}`;
+
+/**
+ * What the kit a project holds would stop: the findings `applyBrand` makes against the frame the project
+ * states.
+ *
+ * A kit is named by convention rather than by path - `brands/default.yaml` is the one a render draws in -
+ * so it is read here the way `planRender` reads it, guarded by `listBrandKits`, because a project that
+ * wrote no kit has none rather than a fault.
+ *
+ * This is the register #10 asked for. A card's words are the one thing in a project that stops a render
+ * without stopping a read: `brand` and `preview` both refuse an `end_card.text` 29 characters wide in a
+ * frame whose widest line holds 20, and `validate` - the verb a person runs before planning, generating
+ * and cutting - answered `nothing to report`. The sentence stays `applyBrand`'s own rather than a second
+ * copy of it, so three commands cannot describe one card three ways.
+ *
+ * Two refusals are not findings here. A kit whose blocks are not blocks is what that refusal says, word
+ * for word, under a code of this module's - the alternative is a `validate` that throws on a project a
+ * person can open and fix. And a project that states no usable frame has already been named by
+ * `validateProject`: a second line about one field is noise, the same ruling `machineFindings` makes
+ * about a leaf somebody else has named.
+ */
+function kitFindings({ loaded }) {
+  if (listBrandKits({ dir: loaded.dir }).length === 0) return [];
+
+  try {
+    return applyBrand({ dir: loaded.dir, name: DEFAULT_KIT }).findings;
+  } catch (error) {
+    if (error instanceof OverlayError) return [];
+    if (error instanceof BrandError) {
+      return [
+        {
+          code: 'brand-kit-invalid',
+          file: DEFAULT_KIT_FILE,
+          scene: null,
+          message: error.message,
+        },
+      ];
+    }
+    throw error;
+  }
+}
+
+/**
+ * Scenes whose length no frame sits on: the rounding `assemble` makes, said before the cut is written.
+ *
+ * `assemble` puts every scene on a whole frame - `framesOf` rounds the storyboard's seconds once, at the
+ * rate the cut states - and a length between two frames used to be rounded in silence: the storyboard
+ * said 2.567 and the cut held 62 frames, 2.583, with nothing anywhere naming the difference (#9). A cut
+ * is a grid of frames, so a length off it is a fact about the project rather than a fault in it, and the
+ * finding says what was asked for and what the cut will hold rather than refusing either.
+ *
+ * The rate is the cut's when there is one - the rate `assemble` will round at - and the project's
+ * otherwise, which is the rate a first `assemble` starts from. A project that states no usable rate and a
+ * scene that states no length are `validateProject`'s findings already.
+ */
+function gridFindings({ loaded }) {
+  const rate = cutRate(loaded.roughCut) ?? rateOf(loaded.project?.output?.fps);
+  if (rate === null) return [];
+
+  const scenes = Array.isArray(loaded.storyboard?.scenes) ? loaded.storyboard.scenes : [];
+  const findings = [];
+
+  scenes.forEach((scene, index) => {
+    const seconds = scene?.duration_seconds;
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return;
+
+    const frames = framesOf(seconds, rate);
+    const drawn = secondsOf(frames, rate);
+    if (frames === null || drawn === null || Math.abs(drawn - seconds) <= GRID_TOLERANCE) return;
+
+    const id = sceneLabel(scene, index);
+    const held = shownSeconds(frames, rate);
+
+    findings.push({
+      code: 'duration-off-grid',
+      file: STORYBOARD_FILE,
+      scene: id,
+      field: 'duration_seconds',
+      seconds,
+      frames,
+      drawn: held,
+      message:
+        `${STORYBOARD_FILE}: ${id} duration_seconds is ${seconds}s, which is not a whole number of ` +
+        `frames at ${rate}fps - the cut holds ${frames} frame${frames === 1 ? '' : 's'}, ${held}s, and ` +
+        'rounds the scene by exactly that much',
+    });
+  });
+
+  return findings;
+}
+
+/**
  * Load the project in `dir` and say what stands between it and a run.
  *
  * Returns `{ dir, name, findings, ok, summary }`: the directory as `readProject` resolved it, its
@@ -150,9 +259,10 @@ function machineFindings({ dir, project, renderer = DEFAULT_RENDERER }) {
  * print a `message`, whether there were none, and the one sentence that closes the report.
  *
  * The order is the one `validateProject` fixed, extended rather than interleaved: the project's own
- * settings, each scene, every media path in the order the files name it, then what the project's
- * review setting refuses, and then what this machine does not have. Appending is what keeps one copy
- * of that order - a spliced list would be a second.
+ * settings, each scene, every media path in the order the files name it, then what the kit the project
+ * holds would stop, then the scenes whose length no frame sits on, then what the project's review setting
+ * refuses, and then what this machine does not have. Appending is what keeps one copy of that order - a
+ * spliced list would be a second.
  * A finding the machine contributed says `scope: 'machine'`; one about the project says nothing,
  * which is this module's spelling of "the project's own" - and a scene a delivery waits on is the
  * project's, which is why `reviewFindings` keeps the register `render.js` uses rather than a shape of
@@ -169,6 +279,8 @@ export function validate(dir, { renderer = DEFAULT_RENDERER } = {}) {
   const loaded = readProject(dir);
   const findings = [
     ...validateProject(loaded),
+    ...kitFindings({ loaded }),
+    ...gridFindings({ loaded }),
     ...reviewFindings({ loaded }),
     ...machineFindings({ ...loaded, renderer }),
   ];

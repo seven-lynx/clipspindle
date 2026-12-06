@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { applyBrand, writeBrandKit } from '../src/brand.js';
 import { initProject } from '../src/init.js';
 import { ProjectError } from '../src/project.js';
 import { updateScene } from '../src/storyboard.js';
@@ -499,4 +500,59 @@ test('a scene the cut does not name is not a scene the delivery waits on', (t) =
     'a delivery names the scenes the cut places',
   );
 });
+
+// A kit is not a field of the project, so nothing in `validateProject` reads it - and the card it draws
+// is the one thing that can stop a render while every field reads clean. #10: `brand` and `preview`
+// refused, and `validate` answered `nothing to report`.
+test('a kit a render cannot draw is a finding here, before a render is spent', (t) => {
+  const dir = clean(t);
+  writeBrandKit({ dir, kit: { end_card: { text: 'github.com/seven-lynx/HoundMind' } } });
+  const refusal = applyBrand({ dir }).findings[0];
+
+  const report = checked(dir);
+
+  assert.equal(report.ok, false, 'the project a person was told was ready is not');
+  assert.deepEqual(report.findings.map((finding) => finding.code), ['overlay-overflow']);
+  assert.equal(report.findings[0].message, refusal.message, 'in the sentence `brand` prints, word for word');
+  assert.match(report.findings[0].message, /reported rather than cropped/);
+  assert.equal(report.findings[0].scope, undefined, "a kit is the project's to fix, not the machine's");
+});
+
+// #9: `assemble` rounds a storyboard length onto the frame grid, and the difference used to be in no
+// report at all - the storyboard said one length and the cut drew another in silence.
+test('a scene length no frame sits on is reported with the frames the cut will hold', (t) => {
+  const dir = clean(t);
+  updateScene(dir, 'scene-01', { duration_seconds: 2.567 });
+
+  const report = checked(dir);
+
+  assert.deepEqual(report.findings.map((finding) => finding.code), ['duration-off-grid']);
+  const [finding] = report.findings;
+  assert.equal(finding.scene, 'scene-01');
+  assert.equal(finding.field, 'duration_seconds');
+  assert.equal(finding.seconds, 2.567, 'the length the storyboard asks for');
+  assert.equal(finding.frames, 62, 'the frames the cut will hold at 24');
+  assert.equal(finding.drawn, 2.583, 'and the seconds those frames are worth');
+  assert.match(finding.message, /2\.567s/, 'the sentence names the length asked for');
+  assert.match(finding.message, /62 frames, 2\.583s/, 'and what it becomes');
+});
+
+test('a length the grid holds is no finding at all', (t) => {
+  const dir = clean(t);
+  updateScene(dir, 'scene-01', { duration_seconds: 4.5 });
+
+  assert.deepEqual(checked(dir).findings, [], '4.5s is 108 frames at 24, so there is nothing to say');
+});
+
+test('a kit that is not a kit is a finding rather than a crash', (t) => {
+  const dir = clean(t);
+  put(dir, 'brands/default.yaml', 'captions:\n  stroke: "thick"\n');
+
+  const report = checked(dir);
+
+  assert.deepEqual(report.findings.map((finding) => finding.code), ['brand-kit-invalid']);
+  assert.equal(report.findings[0].file, 'brands/default.yaml');
+  assert.match(report.findings[0].message, /captions\.stroke is not a block/);
+});
+
 

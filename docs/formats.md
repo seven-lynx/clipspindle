@@ -261,6 +261,12 @@ therefore costs at most half a frame, once, rather than a sliver at every join a
 should last longer is a storyboard edit and an `assemble`: the cut is the film's schedule, and a
 retime here - a new `start_frame` - moves a scene rather than lengthening it.
 
+A length no frame sits on is `duration-off-grid`, and `validate` is where it is said: the finding names
+the scene, the seconds the storyboard asks for and the frames the cut will hold, so a storyboard that
+says one length and a cut that draws another is a line a person reads before a render rather than a
+difference they discover after one. It is a fact about the project rather than a fault in it - rounding
+is what a grid does - so a length can stay as it is, knowing what it becomes.
+
 `fps` is stated here as well as in `project.yaml` because two rates are two grids. A cut read by a
 project that draws at another rate is refused rather than re-timed by the difference, with both
 numbers in the sentence, and `assemble` writes the cut again at the rate the project states.
@@ -437,6 +443,10 @@ colours.
 
 A card that states no words adds no seconds to the film, and neither does one whose words do not fit:
 there is nothing to draw, so there is nothing to hold.
+
+`validate` applies the kit to the frame the project states, so a card that cannot be drawn is that
+verb's finding as well as `brand`'s refusal, in one sentence: the difference is that `brand` and
+`preview` stop there, and `validate` goes on and reports the rest of the project beside it.
 
 ### The caption theme
 

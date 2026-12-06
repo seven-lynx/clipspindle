@@ -16,10 +16,26 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · A card and a caption sit in two places — `planOverlays` placed a
-  scene's `on_screen_text` and its `narration` with one function, `rectOf`, which stacks lines on
-  the caption band's bottom, and both layers were measured against the same frame. A scene that
-  states both - every scene a template writes does - got a card and a caption at the same `y`, and
+- **pending** · 2026-12-06 · Validate resolves the frame — `validate` is the verb a person runs
+  before planning, generating and cutting a film, and about a kit that stops the render it said
+  `nothing to report`: `brand` and `preview` both refused an `end_card.text` 29 characters wide in
+  a frame whose widest line holds 20, and the report a person checked their project with never
+  mentioned it. It was the same verb that said nothing about a scene length landing between
+  frames, which `assemble` rounded once and left at that. Both are one hole - the frame a project
+  will be drawn in - so `src/validate.js` appends two registers to the three it kept: the kit's,
+  which `applyBrand` makes against the frame the project states, and the grid's, which `framesOf`
+  makes against the rate. A card that cannot be drawn is reported in `applyBrand`'s own sentence,
+  so three commands cannot describe one card three ways. A scene off the grid is
+  `duration-off-grid`, naming the field, the seconds asked for and the frames the cut will hold.
+  It is a fact rather than a refusal, because rounding is what a grid does. A kit whose blocks are
+  not blocks is a finding rather than a crash, and a project that states no usable frame is left
+  to the finding that already names it. `src/validate.js`, `docs/formats.md`,
+  `test/validate.test.js`. Proved by `test/validate.test.js`. Closes #10 and #9.
+
+- **a8a14e1** · 2026-12-06 · The card and the caption sit apart — `planOverlays` placed a scene's
+  `on_screen_text` and its `narration` with one function, `rectOf`, which stacks lines on the
+  caption band's bottom, and both layers were measured against the same frame. A scene that states
+  both - every scene a template writes does - got a card and a caption at the same `y`, and
   the renderer drew the caption over the card, the two interleaving into a band nobody can read.
   Nine films were cut around it, each with its `on_screen_text` emptied or its captions left off,
   because a narration and a card could not share a scene. The two are different things and now get
