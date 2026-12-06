@@ -16,7 +16,16 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · Validate names the clip it lacks — a project could name `local` and
+- **pending** · 2026-12-06 · The batch moves inside the tree — the nine projects, their kits, their
+  exports and the tools that cut them lived in a sibling folder outside this repository, which kept
+  video out of the index only by keeping it somewhere the tree could not describe, and made the
+  owner's home directory the record of where the programme stood. They now sit in `demos/`, one
+  `.gitignore` line keeps the 73 MB out of every `git add -A`, and the batch's scripts resolve the
+  command line from their own location rather than from an absolute path, so a clone anywhere cuts
+  the same films. `.gitignore`, `demos/_tools/build-film.ps1`, `test/package.test.js`. Proved by
+  `test/package.test.js`.
+
+- **dbbb72d** · 2026-12-06 · Validate names the clip it lacks — a project could name `local` and
   state no `generation.local` block at all, and be told it had nothing to report: `init` writes
   exactly that file, so every film in the batch was one run away from discovering, scene by scene,
   that no model and no program were ever named. `validate` now answers for the pair a run needs

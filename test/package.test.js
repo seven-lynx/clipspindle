@@ -31,6 +31,13 @@ test('the working tree is not the record: nothing tracked names the plan tool', 
   assert.doesNotMatch(text, /rundown/i, 'a tracked file must not name the local record');
 });
 
+// The demo programmes' projects are data - nine projects, their exports and the screenshots they were
+// cut from - and they live inside this tree so the owner's home directory is not the record of where the
+// work stands. One line is what keeps `git add -A` from carrying them, so one line is what is held.
+test('the demo projects are data, and the index cannot carry them', () => {
+  assert.match(read('.gitignore'), /^demos\/$/m);
+});
+
 // The README is the front page of a published repository, so it is held to the thing it claims: the
 // verbs it lists are the verbs the command line dispatches, the requirements are the ones the
 // package states, the doc it points at is in the tree, and its licence is the same one in all three
