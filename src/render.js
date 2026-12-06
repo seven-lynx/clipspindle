@@ -1108,6 +1108,35 @@ function limitOf(limitMs) {
 }
 
 /**
+ * What a renderer says when it has no face to draw the words with.
+ *
+ * `ffmpeg` builds its type through fontconfig, so a machine with the program and no fonts installed
+ * answers a `drawtext` with `Fontconfig error: Cannot load default config file` and a non-zero exit -
+ * another program's crash, in another program's words, for this build's own absence (#8). The patterns
+ * are the ways that absence is spelled, because the message differs by platform and by build.
+ */
+const NO_FACE = /fontconfig|no fonts? (?:were )?found|cannot load default config/i;
+
+/**
+ * The scenes whose words a render will draw, in the order the plan holds them - or nothing for a film
+ * with no type in it at all.
+ *
+ * The list is what turns a missing face into a sentence about a project rather than about a machine: a
+ * card or a caption names the scene to look at, and a film that draws neither never asks a renderer for
+ * a font, so it renders on a machine that has none.
+ */
+function drawnWords(plan) {
+  const scenes = new Set();
+
+  for (const layer of plan.titles ?? []) if (layer.placed) scenes.add(layer.scene);
+  for (const layer of plan.captions?.enabled === true ? plan.captions.cues : []) {
+    if (layer.placed) scenes.add(layer.scene);
+  }
+
+  return [...scenes];
+}
+
+/**
  * Run the program once, and settle when it exits - or stop it when it has had its hour.
  *
  * The last few lines it printed are kept, because a renderer's own words about a filter it would not
@@ -1122,7 +1151,7 @@ function limitOf(limitMs) {
  * the `close` handler either way, so the words quoted are whole lines rather than a buffer cut in
  * half by the clock.
  */
-function spawnProgram({ command, args, dir, id, limitMs }) {
+function spawnProgram({ command, args, dir, id, limitMs, words = [] }) {
   return new Promise((settle, refuse) => {
     let said = '';
     let gaveUp = false;
@@ -1187,7 +1216,13 @@ function spawnProgram({ command, args, dir, id, limitMs }) {
         return;
       }
       refuse(
-        new RenderError(`${id}: ${show(command)} exited ${code} - ${said === '' ? 'it said nothing' : said}`),
+        new RenderError(
+          words.length > 0 && NO_FACE.test(said)
+            ? `${id}: render-font-missing - ${words.join(', ')} ${words.length === 1 ? 'draws' : 'draw'} ` +
+              'words and this machine has no font to draw them in: name a face at fonts[].path in the ' +
+              `kit, or install one. The renderer said: ${said}`
+            : `${id}: ${show(command)} exited ${code} - ${said === '' ? 'it said nothing' : said}`,
+        ),
       );
     });
   });
@@ -1209,9 +1244,10 @@ function spawnProgram({ command, args, dir, id, limitMs }) {
  * `exportProject` keep the default, which is the hour `DEFAULT_RENDER_LIMIT_MS` states.
  *
  * Throws `RenderError` for everything `planRender` refuses, for a program that is not on the machine,
- * a non-zero exit, an exit that wrote nothing and a program that did not finish in time; `ProjectError`
- * from `readProject`; and `TypeError` for a renderer that is not a program, a dir that is not a path
- * and a limit that is not a number of milliseconds.
+ * a non-zero exit, an exit that wrote nothing, a renderer that could not load a face while the film had
+ * words in it, and a program that did not finish in time; `ProjectError` from `readProject`; and
+ * `TypeError` for a renderer that is not a program, a dir that is not a path and a limit that is not a
+ * number of milliseconds.
  */
 export async function renderProject({
   dir,
@@ -1235,7 +1271,14 @@ export async function renderProject({
 
   try {
     mkdirSync(dirname(plan.path), { recursive: true });
-    await spawnProgram({ command: program.command, args, dir: plan.dir, id: plan.relative, limitMs: limit });
+    await spawnProgram({
+      command: program.command,
+      args,
+      dir: plan.dir,
+      id: plan.relative,
+      limitMs: limit,
+      words: drawnWords(plan),
+    });
 
     if (!isFile(plan.path)) {
       throw new RenderError(

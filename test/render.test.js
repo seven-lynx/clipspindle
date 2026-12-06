@@ -296,6 +296,14 @@ const SILENT = `console.log('done');
 `;
 
 /**
+ * A program with no face, in the words `ffmpeg` uses on a machine that has it and no fonts: the crash
+ * #8 was reported as, and the one this build names for itself.
+ */
+const NO_FACE_SAYS = `process.stderr.write('Fontconfig error: Cannot load default config file: File not found\\n');
+process.exit(1);
+`;
+
+/**
  * A program that says one line and then never exits: an encoder waiting for something that is never
  * coming. It is the run the old code could not end, because the only thing it waited on was a `close`
  * that a wedged child never sends.
@@ -1151,6 +1159,35 @@ test('a program that fails is quoted, and the film it started is not kept', asyn
   );
   assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
   assert.equal(existsSync(join(dir, 'exports/vertical.yaml')), false, 'a record with no film is a promise');
+});
+
+// #8: a machine with the renderer and no fonts crashed inside `ffmpeg`, in another program's words, and
+// the obvious reading of `Fontconfig error` is a broken build rather than an empty machine.
+test('a renderer with no face is named as this build missing one', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, NO_FACE_SAYS) }),
+    (error) =>
+      error instanceof RenderError &&
+      /render-font-missing/.test(error.message) &&
+      /scene-03 draws words/.test(error.message) &&
+      /fonts\[\]\.path/.test(error.message),
+    'the refusal names the finding, the scene that asked for type and the field that fixes it',
+  );
+});
+
+test('a film with no words asks no machine for a face', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-03', { on_screen_text: '' });
+
+  const plan = planRender({ dir });
+  const script = filterText(plan);
+
+  assert.deepEqual(plan.titles, [], 'a scene with no card is not a layer');
+  assert.equal(plan.captions.enabled, false, 'and this cut draws no caption');
+  assert.equal(script.includes('drawtext'), false, 'so the graph carries no text filter at all');
+  assert.equal(script.includes('fontfile='), false, 'and names no face, which is what a machine without one needs');
 });
 
 test('an earlier delivery survives a run that fails', async (t) => {

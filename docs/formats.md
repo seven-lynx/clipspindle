@@ -966,6 +966,13 @@ limit is a run that failed, so it leaves the same nothing behind - the output it
 earlier export stays where it is - and because the run ends on the program's output closing rather
 than on the clock, the lines quoted in the refusal are whole ones rather than a buffer cut in half.
 
+A renderer that cannot load a face is this build's absence rather than the renderer's crash. A machine
+with `ffmpeg` and no fonts installed answers a `drawtext` with `Fontconfig error: Cannot load default
+config file` and a non-zero exit, which reads like a broken build rather than an empty one; the refusal
+is `render-font-missing` instead, naming the scenes whose words the graph draws and the field that fixes
+them, `fonts[].path` in the kit. A film with neither a card nor a caption emits no `drawtext` at all, so
+it asks no machine for a face and renders on one that has none.
+
 The film is read back before its record is written, and the two numbers that matter are held against
 the plan: the frame must be the one the record would state, and the length must be within one frame
 at the record's rate. The allowance is the frame grid's rather than a fudge - a container's duration

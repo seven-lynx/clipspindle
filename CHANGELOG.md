@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · A box keeps the line above — a caption theme may draw a `background`
+- **pending** · 2026-12-06 · A missing face is named — a card needs a face, and a machine that has
+  `ffmpeg` and no fonts found out from the renderer: `"ffmpeg" exited 3221225477 - Fontconfig error:
+  Cannot load default config file: File not found`, which reads like a broken build rather than an
+  empty machine. Every other absent program is named before a render is spent -
+  `renderer-missing`, `renderer-probe-missing` - and a missing face was the one absence that arrived
+  as another program's exit code, because this build asked a renderer for type and never asked what
+  it would draw it in. A render that fails while the graph draws words, and whose output says no
+  face could be loaded, is now `render-font-missing`: it names the scenes whose cards or captions
+  asked for type and the field that fixes it, `fonts[].path` in the kit, rather than quoting a crash
+  nobody can act on. The other half of the issue is a guarantee this build already keeps and now
+  proves: a film with no card and no caption emits no `drawtext` at all, so it asks no machine for a
+  face and renders on one that has none. `src/render.js`, `docs/formats.md`, `test/render.test.js`.
+  Proved by `test/render.test.js`. Closes #8.
+
+- **4fc4d2a** · 2026-12-06 · A box keeps the line above — a caption theme may draw a `background`
   box behind its words, and `drawtexts` drew one per line with `boxborderw`, each line one line
   height below the last. A box grows by its margin on every side, so two rows that far apart
   overlapped by twice the margin, and the row below painted over the descenders of the row above -
