@@ -53,9 +53,17 @@ import { LogError, readLog, renderLog } from '../src/logs.js';
 import { OverlayError } from '../src/overlays.js';
 import { PlanError, planProject } from '../src/planner.js';
 import { ProfileError } from '../src/profiles.js';
-import { ProjectError, readProject } from '../src/project.js';
+import {
+  ProjectError,
+  STORYBOARD_FILE,
+  approvalFor,
+  readProject,
+  sceneLabel,
+} from '../src/project.js';
 import { DEFAULT_RENDERER, RenderError } from '../src/render.js';
 import { render, status } from '../src/status.js';
+import { StoryboardError, updateScene } from '../src/storyboard.js';
+
 import { TEMPLATES } from '../src/templates/index.js';
 import { TimelineError, timelineOf, writeTimeline } from '../src/timeline.js';
 import { validate } from '../src/validate.js';
@@ -74,6 +82,8 @@ Commands:
   validate [dir]      Report what stands between a project and a run.
   status [dir]        Name the project, the setting that won in each layer, and each scene's asset.
   generate [dir]      Fill the scenes a job still owes, recording what produced each asset.
+  approve [dir] <scene>
+                      Approve a scene's asset: record the digest and the size of the file it names.
   job [dir]           Read a job's record and log: its state, its steps and what it tried.
   cancel [dir]        Ask a running job to stop at its next step.
   assemble [dir]      Build edit/rough-cut.yaml from the scenes that have an asset.
@@ -109,8 +119,8 @@ Options:
                       states. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
   --renderer <cmd>    preview, export, validate: the program that draws the frames - validate reports
                       a machine that does not have it. Default: ${DEFAULT_RENDERER}.
-  --json              plan, validate, status, generate, job, assemble, timeline, variant, brand,
-                      preview, export: print the report as data rather than as text.
+  --json              plan, validate, status, generate, approve, job, assemble, timeline, variant,
+                      brand, preview, export: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -755,6 +765,56 @@ const COMMANDS = {
       return 0;
     },
   },
+  approve: {
+    summary: "Approve a scene's asset: the file it names, recorded as the digest and the size it has.",
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'approve', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 2) {
+        throw new UsageError(
+          'approve takes a scene id, and a directory before it: the scene whose asset a person has looked at',
+        );
+      }
+
+      // One positional is the scene in the project this directory holds, two are that scene in the
+      // directory named first - the order every other verb reads its arguments in.
+      const [first, second] = positionals;
+      const scene = second ?? first;
+      if (scene === undefined) {
+        throw new UsageError('approve takes a scene id: the scene whose asset a person has looked at');
+      }
+
+      // The write records the two numbers itself, so what is left for this verb is the one case it
+      // should not make: a scene with no file to approve. Reading first keeps a refusal from leaving a
+      // `ready` line behind, and a scene the storyboard does not hold is left to `updateScene`, which
+      // names the ids the file really carries.
+      const dir = second === undefined ? process.cwd() : first;
+      const loaded = readProject(dir);
+      const held = (loaded.storyboard?.scenes ?? []).find((entry, index) => sceneLabel(entry, index) === scene);
+
+      if (held !== undefined && approvalFor(dir, held?.visual?.source) === null) {
+        throw new StoryboardError(
+          `${STORYBOARD_FILE}: ${scene} names no media - there is nothing to approve; set visual.source, ` +
+            'or import the file first',
+        );
+      }
+
+      const approved = updateScene(dir, scene, { 'visual.status': 'ready' });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(approved, null, 2)}\n`);
+        return 0;
+      }
+
+      process.stdout.write(
+        `approved: ${approved.scene} - ${approved.approval.digest}, ${approved.approval.bytes} bytes\n`,
+      );
+      return 0;
+    },
+  },
   job: {
     summary: "Read a job's record and log: its state, its steps and what it tried.",
     run(argv) {
@@ -1155,6 +1215,7 @@ const REFUSALS = [
   ProfileError,
   ProjectError,
   RenderError,
+  StoryboardError,
   TimelineError,
   VariantsError,
 ];

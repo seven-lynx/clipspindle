@@ -100,6 +100,7 @@ Every action has a command, and each one is a thin verb over the engine in `src/
 | `validate [dir]` | Report what stands between a project and a run. |
 | `status [dir]` | Name the project, the setting that won in each layer, and each scene's asset. |
 | `generate [dir]` | Fill the scenes a job still owes, recording what produced each asset. |
+| `approve <scene>` | Set a scene `ready` and record the digest and the size of the file it names, so an approval is a fact about bytes. Name the project first if it is not this directory. |
 | `job [dir]` | Read a job's record and log: its state, its steps and what it tried. |
 | `cancel [dir]` | Ask a running job to stop at its next step. |
 | `assemble [dir]` | Build `edit/rough-cut.yaml` from the scenes that have an asset. |

@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -50,6 +50,7 @@ const VERBS = [
   'validate',
   'status',
   'generate',
+  'approve',
   'job',
   'cancel',
   'assemble',
@@ -1102,4 +1103,78 @@ test('the usage text names every verb, so the table is the surface a script read
   for (const verb of VERBS) {
     assert.match(out.stdout, new RegExp(`^  ${verb} `, 'm'), `${verb} is in the table`);
   }
+});
+
+
+// `approve` is what makes a person's word a fact about bytes: it is the one write somebody can run by
+// hand that records the digest and the size of the file the scene names, and it exists because a
+// `ready` line typed into the file is read as `needs_review` - nobody can say they looked.
+
+/** The take these tests approve, so the size they assert is counted rather than added up by eye. */
+const TAKE = 'a take a person watched';
+
+test('approve records the digest and the size of the file the scene names', (t) => {
+  const dir = generated(t);
+  writeFileSync(join(dir, 'assets/generated/scene-01.mp4'), TAKE);
+
+  const out = clipspindle(['approve', 'scene-01'], dir);
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(
+    out.stdout,
+    new RegExp(`^approved: scene-01 - sha256:[0-9a-f]{64}, ${Buffer.byteLength(TAKE)} bytes$`, 'm'),
+    'the scene, the digest of the file, and how big it was',
+  );
+
+  const scene = readProject(dir).storyboard.scenes[0];
+  assert.equal(scene.visual.status, 'ready', 'the file is the one it was approved for');
+  assert.equal(scene.visual.approval.bytes, Buffer.byteLength(TAKE));
+});
+
+test('approve names the project first when it is not this directory', (t) => {
+  const dir = generated(t);
+
+  const out = clipspindle(['approve', basename(dir), 'scene-02'], dirname(dir));
+
+  assert.equal(out.status, 0, out.stderr);
+  assert.match(out.stdout, /^approved: scene-02 /m);
+});
+
+test('approve refuses a scene with nothing to approve, and writes nothing', (t) => {
+  const dir = planned(t);
+  const before = readFileSync(join(dir, 'storyboard.yaml'), 'utf8');
+
+  const out = clipspindle(['approve', 'scene-01'], dir);
+
+  assert.equal(out.status, 1, 'a refusal, not a usage error');
+  assert.match(out.stderr, /scene-01 names no media/);
+  assert.match(out.stderr, /visual\.source/, 'and the field to fix');
+  assert.equal(readFileSync(join(dir, 'storyboard.yaml'), 'utf8'), before, 'a refusal leaves the file alone');
+});
+
+test('approve answers a scene the storyboard does not hold with the ids it does', (t) => {
+  const dir = generated(t);
+
+  const out = clipspindle(['approve', 'scene-09'], dir);
+
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /no scene "scene-09"/);
+  assert.match(out.stderr, /scene-01, scene-02/, 'the reader names what the file holds');
+});
+
+test('approve --json prints the write itself, with the approval beside the fields', (t) => {
+  const dir = generated(t);
+
+  const out = clipspindle(['approve', '--json', 'scene-02'], dir);
+
+  assert.equal(out.status, 0, out.stderr);
+
+  const written = JSON.parse(out.stdout);
+  assert.equal(written.scene, 'scene-02');
+  assert.match(written.approval.digest, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(
+    written.fields.join(', '),
+    'visual.status',
+    'the approval is a consequence of the write, not a field the caller named',
+  );
 });

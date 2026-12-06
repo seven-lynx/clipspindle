@@ -205,7 +205,8 @@ reads as it stands, and the first write the tool makes adds the number.
 two numbers that make the word checkable: `visual.approval.digest` is the `sha256` of the file the
 scene names, written `sha256:<hex>`, and `visual.approval.bytes` is how many bytes that file had when
 the approval was recorded. Every write that sets a scene `ready` records them - a `generate` run, an
-import, and any caller of the edit the fields below describe - so approving takes no second step.
+import, and `approve [dir] <scene>`, which is the verb a person runs once they have watched the cut -
+so approving takes no second step.
 
 A file whose digest or size no longer matches is not the file that was approved, and the scene reads
 `stale`: the asset is there, the approval is of something else, and a re-render, a replaced take or a

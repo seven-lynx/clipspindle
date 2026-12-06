@@ -16,18 +16,33 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · An export asks the review setting it was given — `init` has written
+- **pending** · 2026-12-06 · A person can approve — an approval is recorded by the write that sets
+  a scene `ready`, and no verb a person runs reached that write: `generate` approves what a run
+  drew, and the import module that would record somebody's choice of file has no caller in the
+  command line or the page. So a `ready` line in a hand-edited storyboard read `needs_review` for
+  good, and a delivery waited on it for ever - the file was there, somebody had watched it, and
+  the tool had no way to be told. `approve [dir] <scene>` is that way: one `updateScene` call
+  that records the digest and the size of the file the scene names and prints both, so the
+  person can see what their word became. A scene with no media is refused before anything is
+  written, naming the field to fix, and a scene id the storyboard does not hold keeps the
+  reader's own sentence and its list of ids. `StoryboardError` joins the refusals the command
+  line reports as a refusal rather than a crash, and the approval stays out of the `fields` the
+  write reports, because it is what the status meant rather than a field somebody typed.
+  `bin/clipspindle.js`, `README.md`, `docs/formats.md`, `test/cli.test.js`. Proved by
+  `test/cli.test.js`.
+
+- **d7ca645** · 2026-12-06 · An export asks the review setting it was given — `init` has written
   `review.require_approval_before_final_export: true` into every project it made and nothing ever
   read it, which is worse than not having the key: a person's own `project.yaml` told them something
   about the tool that was not true. It is read now, as a finding rather than a second gate, so the
   sentence has one home: a project that states it `true` refuses a delivery naming a scene that is
   `needs_review` or `stale` - the `asset-not-approved` finding - and because the finding is the
   register `validate` already prints, a person hears it before a render is attempted rather than
-  after a film is drawn. `export` asks it before the probe and before a frame is drawn, for the rule
-  the probe itself is resolved by. A preview is not a delivery and is not refused: a person has to be
-  able to watch the cut to approve it. A scene whose file is gone is left to `asset-missing`, which
-  is the finding about the file rather than a second sentence about approval, and a project stating
-  `false` or nothing at all exports exactly what it exported before. `src/export.js`,
+  after a film is drawn. `export` asks it before the probe and before a frame is drawn, for the
+  rule the probe itself is resolved by. A preview is not a delivery and is not refused: a person
+  has to watch the cut to approve it. A scene whose file is gone is left to `asset-missing`,
+  which is the finding about the file rather than a second sentence about approval, and a project
+  stating `false` or nothing at all exports exactly what it exported before. `src/export.js`,
   `src/validate.js`, `docs/formats.md`, `test/render.test.js`, `test/validate.test.js`,
   `test/formats.test.js`. Proved by `test/render.test.js`, `test/validate.test.js`.
 
