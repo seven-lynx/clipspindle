@@ -13,13 +13,13 @@
 // than the fade joining it, and a caption wider than the safe area holds.
 
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
 import { assembleProject } from '../src/assemble.js';
-import { BRAND_DIRECTORY, writeBrandKit } from '../src/brand.js';
+import { applyBrand, BRAND_DIRECTORY, writeBrandKit } from '../src/brand.js';
 import {
   CAPTION_EXTENSION,
   DEFAULT_FORMAT,
@@ -27,15 +27,18 @@ import {
   EXPORT_FORMATS,
   ExportError,
   exportProject,
+  findProbe,
   previewProject,
   softwareVersion,
   srtText,
 } from '../src/export.js';
 import { initProject } from '../src/init.js';
+import { planOverlays } from '../src/overlays.js';
 import { planProject } from '../src/planner.js';
 import { PROJECT_FILE, ROUGH_CUT_FILE } from '../src/project.js';
 import {
   DEFAULT_RENDERER,
+  DEFAULT_RENDER_LIMIT_MS,
   DELIVERY_QUALITY,
   DRAWN_TEXT,
   END_CARD_SCENE,
@@ -48,6 +51,7 @@ import {
   fitFrame,
   planRender,
   renderArgv,
+  renderProject,
   scaleFrame,
 } from '../src/render.js';
 import { updateScene } from '../src/storyboard.js';
@@ -148,6 +152,28 @@ function fontFile(dir) {
   return relative;
 }
 
+/**
+ * The first face this machine has, of the three `test/overlays.test.js` lists first: a measured budget
+ * needs a font, and the tree ships none, so the test reads the machine's own and skips where there is
+ * none rather than shipping bytes under a licence this repository cannot grant.
+ */
+const SYSTEM_FONTS = [
+  'C:/Windows/Fonts/arial.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  '/System/Library/Fonts/Supplemental/Arial.ttf',
+];
+
+/** That face, copied into the project at the path a kit names its type by - or `null` where none is. */
+function realFont(dir) {
+  const source = SYSTEM_FONTS.find((path) => existsSync(path));
+  if (source === undefined) return null;
+
+  const relative = 'assets/graphics/brand/inter.ttf';
+  mkdirSync(join(dir, 'assets/graphics/brand'), { recursive: true });
+  copyFileSync(source, join(dir, relative));
+  return relative;
+}
+
 /** The same cut, with a kit that states the colours and the type its cards are drawn in. */
 function typed(t) {
   const dir = cut(t);
@@ -182,6 +208,13 @@ function withAudio(t) {
   return dir;
 }
 
+/** The same cut with its captions on, and a kit that states the theme they are drawn in. */
+function themed(t, captions) {
+  const dir = withAudio(t);
+  writeBrandKit({ dir, kit: { ...KIT, captions } });
+  return dir;
+}
+
 /** The cut's second scene joining with a fade, so one film has both a fade and a cut in it. */
 function faded(dir) {
   const path = join(dir, ROUGH_CUT_FILE);
@@ -203,18 +236,54 @@ function recordOf(dir, format) {
 /**
  * The renderer a machine has: a script the test writes and `node` runs, so a render is a real child
  * process without a video tool being installed anywhere the suite runs.
+ *
+ * It is a pair - the program that draws the film and the probe that reads it back - because an
+ * install is one, and an export measures what it wrote before it records it. `probeBody` is the
+ * second half, so a test that is about something else gets a probe that reports the plan's own
+ * numbers and need not mention it.
  */
 let programs = 0;
-function program(dir, body) {
+function program(dir, body, probeBody = MEASURES) {
   programs += 1;
   const path = join(dir, `renderer-${programs}.mjs`);
+  const probePath = join(dir, `probe-${programs}.mjs`);
   writeFileSync(path, body);
-  return { command: process.execPath, args: [path] };
+  writeFileSync(probePath, probeBody);
+  return {
+    command: process.execPath,
+    args: [path],
+    probe: { command: process.execPath, args: [probePath] },
+  };
 }
 
 /** A program that draws the film, and keeps the argv it was handed as the film's bytes. */
 const WRITES = `import { writeFileSync } from 'node:fs';
 writeFileSync(process.argv.at(-1), JSON.stringify(process.argv.slice(2)));
+`;
+
+/**
+ * The plan the stub renderer was handed, read out of the film it left: the frame the graph scales to
+ * and the length `-t` closes it at. Every probe below starts from these two lines.
+ */
+const PLANNED = `import { readFileSync } from 'node:fs';
+const drawn = JSON.parse(readFileSync(process.argv.at(-1), 'utf8'));
+const [, width, height] = /scale=(\\d+):(\\d+)/.exec(drawn[drawn.indexOf('-filter_complex') + 1]);
+const duration = drawn.at(-2);
+`;
+
+/**
+ * A probe that reports what the plan asked for - the frame and the length - which is what a real one
+ * says about a film that was drawn as it was told to be.
+ */
+const MEASURES = `${PLANNED}process.stdout.write(JSON.stringify({ streams: [{ width: Number(width), height: Number(height) }], format: { duration } }));
+`;
+
+/** A probe that read a film of another shape than the one that was planned and drawn. */
+const MISSHAPEN = `${PLANNED}process.stdout.write(JSON.stringify({ streams: [{ width: Number(width) - 80, height: Number(height) }], format: { duration } }));
+`;
+
+/** A probe that read a film two frames longer than the one the plan asked for. */
+const LONGER = `${PLANNED}process.stdout.write(JSON.stringify({ streams: [{ width: Number(width), height: Number(height) }], format: { duration: String(Number(duration) + 2 / 24) } }));
 `;
 
 /** A program that refuses the graph, the way a renderer does: its own line, and an exit code. */
@@ -226,14 +295,42 @@ process.exit(1);
 const SILENT = `console.log('done');
 `;
 
+/**
+ * A program with no face, in the words `ffmpeg` uses on a machine that has it and no fonts: the crash
+ * #8 was reported as, and the one this build names for itself.
+ */
+const NO_FACE_SAYS = `process.stderr.write('Fontconfig error: Cannot load default config file: File not found\\n');
+process.exit(1);
+`;
+
+/**
+ * A program that says one line and then never exits: an encoder waiting for something that is never
+ * coming. It is the run the old code could not end, because the only thing it waited on was a `close`
+ * that a wedged child never sends.
+ */
+const HANGS = `import { writeFileSync } from 'node:fs';
+writeFileSync(2, 'encoder: waiting for input\\n');
+setInterval(() => {}, 1000);
+`;
+
 /** The codes a plan reported, in the order it made them - the shape `test/overlays.test.js` uses. */
 const codes = (plan) => plan.findings.map((finding) => finding.code);
 
 test('the formats, the frame and the program are the closed lists they export', () => {
-  assert.deepEqual(Object.keys(EXPORT_FORMATS), ['vertical', 'landscape', 'square']);
-  assert.equal(EXPORT_FORMATS.vertical, '9:16', 'the shape `init` writes, and the one a phone holds');
+  assert.deepEqual(Object.keys(EXPORT_FORMATS), [
+    'landscape',
+    'vertical',
+    'square',
+    'portrait',
+    'classic',
+    'tall',
+  ]);
   assert.equal(EXPORT_FORMATS.landscape, '16:9');
+  assert.equal(EXPORT_FORMATS.vertical, '9:16', 'the shape `init` writes, and the one a phone holds');
   assert.equal(EXPORT_FORMATS.square, '1:1');
+  assert.equal(EXPORT_FORMATS.portrait, '4:5');
+  assert.equal(EXPORT_FORMATS.classic, '4:3');
+  assert.equal(EXPORT_FORMATS.tall, '3:4');
   assert.ok(Object.hasOwn(EXPORT_FORMATS, DEFAULT_FORMAT), 'the default is one of them');
   assert.ok(Object.isFrozen(EXPORT_FORMATS), 'a caller cannot add a shape an export cannot fill');
 
@@ -242,6 +339,11 @@ test('the formats, the frame and the program are the closed lists they export', 
   }
 
   assert.equal(DEFAULT_RENDERER, 'ffmpeg', 'the program every machine that renders has');
+  assert.equal(
+    DEFAULT_RENDER_LIMIT_MS,
+    60 * 60_000,
+    'an hour: past a render that is working, short of one that is not',
+  );
   assert.match(PREVIEW_FILE, /^edit\//, 'a preview lives beside the cut it was made from');
   assert.ok(PREVIEW_LONG_EDGE > 0 && PREVIEW_LONG_EDGE < 720, 'a preview is smaller than a delivery');
   assert.ok(FADE_SECONDS > 0 && FADE_SECONDS <= 1, 'a fade is short enough to sit inside a scene');
@@ -359,6 +461,139 @@ test('a kit that will not read refuses the render instead of being ignored', (t)
 
 
 
+test('a kit states where a caption sits, the size of its type and what is drawn around it', (t) => {
+  const dir = themed(t, {
+    position: 'center',
+    scale: 1.5,
+    color: 'accent',
+    stroke: { color: 'background', width: 0.12 },
+    background: { color: 'background', margin: 0.4 },
+  });
+
+  const brand = applyBrand({ dir });
+
+  assert.deepEqual(
+    brand.captions,
+    {
+      position: 'center',
+      scale: 1.5,
+      band: { top: 461, bottom: 819 },
+      line_height: 90,
+      color: KIT.colors.accent,
+      stroke: { color: KIT.colors.background, width: 11 },
+      background: { color: KIT.colors.background, margin: 36 },
+      stated: true,
+    },
+    'the band in the pixels of the picture, and the stroke and box in fractions of the line',
+  );
+  assert.deepEqual(codes(brand), [], 'a theme written as the doc states it is drawn as written');
+});
+
+test('a kit that states no caption theme is drawn in the band this build has always used', (t) => {
+  const brand = applyBrand({ dir: kitted(t) });
+
+  assert.deepEqual(
+    brand.captions,
+    {
+      position: 'bottom',
+      scale: 1,
+      band: { top: 794, bottom: 1152 },
+      line_height: 60,
+      color: KIT.colors.text,
+      stroke: { color: null, width: 0 },
+      background: { color: null, margin: 0 },
+      stated: false,
+    },
+    'the lower third, the line height the shape solved for, and nothing drawn around the words',
+  );
+});
+
+test('a caption theme a kit could not draw is reported by the field that states it', (t) => {
+  const typo = applyBrand({ dir: themed(t, { positon: 'top' }) });
+
+  assert.deepEqual(codes(typo), ['brand-caption-invalid']);
+  assert.equal(typo.findings[0].field, 'captions.positon');
+  assert.match(typo.findings[0].message, /a theme states position, scale, color, stroke, background/);
+  assert.equal(typo.captions.position, 'bottom', 'the band this build draws in, since the typo names none');
+
+  const nested = applyBrand({ dir: themed(t, { stroke: { colour: 'text' } }) });
+  assert.equal(nested.findings[0].field, 'captions.stroke.colour');
+  assert.match(nested.findings[0].message, /stroke states color, width/);
+
+  const middle = applyBrand({ dir: themed(t, { position: 'middle' }) });
+  assert.equal(middle.findings[0].field, 'captions.position');
+  assert.match(middle.findings[0].message, /a caption sits at top, center, bottom/);
+  assert.equal(middle.captions.position, 'bottom');
+
+  const huge = applyBrand({ dir: themed(t, { scale: 9 }) });
+  assert.equal(huge.findings[0].field, 'captions.scale');
+  assert.match(huge.findings[0].message, /outside the range 0\.5 to 2/);
+  assert.equal(huge.captions.scale, 1, 'the size the shape solved for, since nine times it fits nowhere');
+});
+
+test('a theme names a role the kit states, because a kit may state no accent at all', (t) => {
+  const dir = withAudio(t);
+  writeBrandKit({ dir, kit: { colors: { text: '#ffffff' }, captions: { color: 'accent' } } });
+
+  const brand = applyBrand({ dir });
+
+  assert.equal(brand.findings[0].field, 'captions.color');
+  assert.match(
+    brand.findings[0].message,
+    /is not a colour this kit states - a theme names a role the colors block states: text/,
+  );
+  assert.equal(brand.captions.color, '#ffffff', 'and the film\'s text role answers where the theme names none');
+});
+
+test('a captions block that is not a block refuses the kit rather than being guessed at', (t) => {
+  const dir = cut(t);
+  mkdirSync(join(dir, BRAND_DIRECTORY), { recursive: true });
+  writeFileSync(join(dir, BRAND_DIRECTORY, 'default.yaml'), 'captions:\n  stroke: "thick"\n');
+
+  assert.throws(() => applyBrand({ dir }), /captions.stroke is not a block/);
+});
+
+test('a caption theme moves the caption and the card with it', (t) => {
+  const dir = themed(t, { position: 'top' });
+  const theme = applyBrand({ dir }).captions;
+  const report = planOverlays({ dir, theme });
+
+  const cue = report.captions.cues[0];
+  assert.equal(cue.rect.y + cue.rect.height, theme.band.bottom, 'stacked on the band the theme moved to');
+  assert.ok(cue.rect.y + cue.rect.height < report.frame.height / 2, 'a top theme draws above the middle');
+
+  const card = report.titles[0];
+  assert.deepEqual(card.rect, { x: 43, y: 764, width: 634, height: 60 }, 'the card takes the room the band leaves');
+  assert.ok(card.rect.y >= theme.band.bottom, 'which is below a caption that moved to the top');
+});
+
+test('the caption theme is the kit\'s, so the label a project writes moves nothing', (t) => {
+  const labelled = withAudio(t);
+  setting(labelled, 'caption_theme', '"neon"');
+  const bare = withAudio(t);
+
+  assert.deepEqual(planOverlays({ dir: labelled }).captions, planOverlays({ dir: bare }).captions);
+  assert.equal(
+    planOverlays({ dir: labelled }).captions.theme.position,
+    'bottom',
+    'the theme resolved from the frame rather than the label a project keeps',
+  );
+});
+
+test('a theme\'s scale is the size a caption is wrapped at rather than painted over', (t) => {
+  const dir = themed(t, { scale: 2 });
+  const theme = applyBrand({ dir }).captions;
+
+  assert.equal(theme.line_height, 120, 'twice the line height the shape solved for');
+
+  const scaled = planOverlays({ dir, theme });
+  const unplaced = scaled.captions.cues.filter((cue) => cue.placed === false);
+  assert.ok(unplaced.length > 0, 'twice the type costs lines the band does not hold');
+  assert.equal(scaled.findings.length, unplaced.length, 'each one reported rather than cropped');
+  assert.ok(scaled.findings.every((finding) => finding.reason === 'too-many-lines'));
+  assert.deepEqual(codes(planOverlays({ dir })), [], 'the same words fit at the size the shape solved for');
+});
+
 test('a fade overlaps the scenes it joins, so the film is shorter than the schedule says', (t) => {
   const plan = planRender({ dir: faded(cut(t)) });
 
@@ -375,7 +610,7 @@ test('a scene shorter than a fade takes half of itself instead', (t) => {
   const plan = planRender({ dir: faded(dir) });
 
   assert.equal(plan.joins[0].kind, 'fade');
-  assert.equal(plan.joins[0].overlap, 0.3, 'half of the shorter scene, not the whole of it');
+  assert.equal(plan.joins[0].overlap, 7 / 24, 'half of the shorter scene, in whole frames: 7 of 14');
 });
 
 test('a project with nothing to draw is refused with the step that is owed', (t) => {
@@ -431,6 +666,26 @@ test('a caption that would be cropped is reported, not cut', (t) => {
   assert.match(overflowed[0].text, /^A line no safe area holds/, 'every word it needs is still there');
 });
 
+test('a caption is wrapped to the budget the kit\'s own type allows', (t) => {
+  const dir = cut(t);
+  const relative = realFont(dir);
+  if (relative === null) return t.skip('no font on this machine, so nothing is measured');
+
+  writeBrandKit({ dir, kit: { ...KIT, fonts: [{ family: 'Inter', path: relative }] } });
+  append(dir, 'captions:\n  enabled: true\n');
+
+  const plan = planRender({ dir });
+  const typed = planOverlays({ dir, font: join(dir, relative) });
+
+  assert.equal(plan.captions.measured, true, 'the film says its captions were budgeted in the type it draws');
+  assert.deepEqual(
+    plan.captions.cues.map((cue) => cue.lines),
+    typed.captions.cues.map((cue) => cue.lines),
+    'and the lines are the ones that face allows, not the estimate',
+  );
+  assert.equal(plan.captions.cues.length, typed.captions.cues.length, 'the same cues, wrapped differently');
+});
+
 test('the graph fits every scene, joins them, and mixes the audio under both', (t) => {
   const plan = planRender({ dir: faded(withAudio(t)) });
   const script = filterText(plan);
@@ -438,10 +693,11 @@ test('the graph fits every scene, joins them, and mixes the audio under both', (
   assert.ok(
     script.includes(
       '[0:v]scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,' +
-        'setsar=1,fps=24,trim=duration=5,setpts=PTS-STARTPTS,format=yuv420p,fade=t=in:st=0:d=0.5[s0]',
+        'setsar=1,fps=24,trim=duration=5,setpts=PTS-STARTPTS,format=yuv420p,',
     ),
     script,
   );
+  assert.ok(script.includes('fade=t=in:st=0:d=0.5[s0]'), 'the film fades up from black behind the caption');
   assert.ok(script.includes('[s0][s1]xfade=transition=fade:duration=0.5:offset=4.5[x1]'), script);
   assert.ok(script.includes('[x1][s2]concat=n=2:v=1:a=0[v]'), script);
   assert.ok(script.includes('[3:a]aresample=48000[a0]'), script);
@@ -507,8 +763,8 @@ test('a card states its words in the rectangle the overlays measured', (t) => {
   assert.equal(card.scene, 'scene-03', 'the closing card is a layer of the plan');
   assert.deepEqual(
     card.rect,
-    { x: 43, y: 1082, width: 634, height: 70 },
-    'the safe margin, the foot of the band and one line of it',
+    { x: 43, y: 585, width: 634, height: 60 },
+    'the safe margin, and one line centred in the safe area this film gives it',
   );
   assert.ok(script.includes('drawtext=text=Try it today:fontfile='), script);
   assert.ok(script.includes('inter.ttf'), 'the type the kit names its file for');
@@ -526,7 +782,7 @@ test('a project with no kit draws the card in the colour this build has always u
 
   assert.equal(plan.ok, true, 'a card is the film\'s, not the kit\'s');
   assert.ok(
-    script.includes(`drawtext=text=Try it today:fontsize=70:fontcolor=${DRAWN_TEXT}:x=43:y=1082:expansion=none`),
+    script.includes(`drawtext=text=Try it today:fontsize=60:fontcolor=${DRAWN_TEXT}:x=43:y=585:expansion=none`),
     script,
   );
   assert.equal(script.includes('fontfile='), false, 'and in the type the renderer keeps, because no kit named one');
@@ -538,8 +794,8 @@ test('a card that wraps is one drawtext per line, stacked down its rectangle', (
   const script = filterText(planRender({ dir }));
 
   assert.ok(script.includes('drawtext=text=Spring is here.'), script);
-  assert.ok(script.includes(':x=43:y=1012:expansion=none,drawtext=text=Start free today.'), script);
-  assert.ok(script.includes(':x=43:y=1082:expansion=none'), 'the second line sits one line lower than the first');
+  assert.ok(script.includes(':x=43:y=555:expansion=none,drawtext=text=Start free today.'), script);
+  assert.ok(script.includes(':x=43:y=615:expansion=none'), 'the second line sits one line lower than the first');
 });
 
 test('a card that does not fit is reported and not drawn at all', (t) => {
@@ -554,6 +810,21 @@ test('a card that does not fit is reported and not drawn at all', (t) => {
   assert.equal(filterText(plan).includes('drawtext'), false, 'so no half of it is drawn');
 });
 
+// The box a theme draws grows by its margin on every side, so the rows are spaced by the type's height
+// plus twice that margin - otherwise the row below paints over the descenders of the row above.
+test('a boxed caption draws its rows further apart than its type is tall', (t) => {
+  const dir = themed(t, { background: { color: 'background', margin: 0.25 } });
+  const plan = planRender({ dir });
+  const [cue] = plan.captions.cues;
+  const script = filterText(plan);
+
+  assert.equal(cue.line_height, 60, 'the type is drawn at the line height the shape solved for');
+  assert.equal(cue.row_height, 90, 'and the rows sit the box margin apart on each side, so 15 more a side');
+  assert.ok(script.includes('fontsize=60'), 'the graph draws the type at that size');
+  assert.ok(script.includes(`y=${cue.rect.y + 90}`), 'and puts the second row a row below the first');
+  assert.ok(script.includes(`y=${cue.rect.y + 180}`), 'and the third below that');
+});
+
 test('a preview draws the card inside the preview rather than below it', (t) => {
   const preview = planRender({ dir: typed(t), longEdge: PREVIEW_LONG_EDGE });
   const [card] = preview.titles;
@@ -565,6 +836,73 @@ test('a preview draws the card inside the preview rather than below it', (t) => 
     `the words land on the frame: ${JSON.stringify(card.rect)}`,
   );
   assert.ok(script.includes(`x=${card.rect.x}:y=${card.rect.y}:expansion=none`), script);
+});
+
+test('a caption theme draws the stroke, the box and the colour on every line it places', (t) => {
+  const dir = themed(t, {
+    position: 'top',
+    color: 'accent',
+    stroke: { color: 'background', width: 0.12 },
+    background: { color: 'background', margin: 0.4 },
+  });
+  const plan = planRender({ dir });
+  const script = filterText(plan);
+  const lines = plan.captions.cues.reduce((total, cue) => total + cue.lines.length, 0);
+  const times = (pattern) => (script.match(pattern) ?? []).length;
+
+  assert.equal(plan.captions.theme.position, 'top', 'the plan reports the theme it drew');
+  assert.ok(lines > 0, 'a cue per scene that says something, wrapped to the budget');
+  assert.equal(times(/borderw=7/g), lines, 'one stroke per line, in the width the line height gives');
+  assert.equal(times(/bordercolor=#0b1f3a/g), lines, 'in the role the theme names for it');
+  assert.equal(times(/box=1:boxcolor=#0b1f3a:boxborderw=24/g), lines, 'and a box behind each line');
+  assert.equal(times(/fontcolor=#f5a524/g), lines, 'the words in the colour the theme names');
+
+  const cue = plan.captions.cues[0];
+  assert.ok(cue.rect.y + cue.rect.height < plan.frame.height / 2, 'a top theme draws above the middle');
+  assert.ok(script.includes(`x=${cue.rect.x}:y=${cue.rect.y}:expansion=none`), 'on the row it measured');
+});
+
+test('a kit that states no caption theme draws the options this build has always drawn', (t) => {
+  const plan = planRender({ dir: withAudio(t) });
+  const script = filterText(plan);
+  const drawn = plan.captions.cues.reduce((total, cue) => total + cue.lines.length, 0);
+  const cardLines = plan.titles.reduce((total, card) => total + card.lines.length, 0);
+
+  assert.equal(plan.captions.theme.stated, false);
+  assert.equal((script.match(/drawtext=/g) ?? []).length, drawn + cardLines, 'the captions and the card are drawn');
+  assert.equal(script.includes('borderw='), false, 'with no stroke');
+  assert.equal(script.includes('box=1'), false, 'and no box');
+  assert.equal(script.includes(`fontcolor=${DRAWN_TEXT}`), true, 'in the colour this build has always used');
+});
+
+test('a cut that says no captions draws the card and none of the narration', (t) => {
+  const plan = planRender({ dir: cut(t) });
+  const script = filterText(plan);
+  const cardLines = plan.titles.reduce((total, card) => total + card.lines.length, 0);
+
+  assert.deepEqual(plan.captions.cues, [], 'nothing is placed when the edit data does not ask');
+  assert.equal((script.match(/drawtext=/g) ?? []).length, cardLines, 'the card, and nothing else');
+});
+
+test('a preview draws the caption where the delivery draws it, at its own size', (t) => {
+  const dir = themed(t, { position: 'center' });
+  const preview = planRender({ dir, longEdge: PREVIEW_LONG_EDGE });
+  const delivery = planRender({ dir });
+  const across = (plan) => {
+    const [cue] = plan.captions.cues;
+    return { bottom: (cue.rect.y + cue.rect.height) / plan.frame.height, height: cue.rect.height / plan.frame.height };
+  };
+
+  assert.equal(preview.frame.resolution, '270x480');
+  assert.ok(
+    Math.abs(across(preview).bottom - across(delivery).bottom) < 0.01,
+    'the band the theme moved to, in the frame it is drawn in',
+  );
+  assert.ok(Math.abs(across(preview).height - across(delivery).height) < 0.01);
+  assert.ok(
+    preview.captions.cues[0].rect.y + preview.captions.cues[0].rect.height <= preview.frame.height,
+    'and inside the preview rather than below it',
+  );
 });
 
 test('a kit that names fonts and no type is reported rather than drawn empty', (t) => {
@@ -678,9 +1016,9 @@ test('a word a graph would read as its own is drawn as the word it is', (t) => {
 
   const script = filterText(planRender({ dir }));
 
-  assert.ok(script.includes(String.raw`text=It\\\'s 100%\\: free\,:fontsize=70`), script);
-  assert.ok(script.includes(',drawtext=text=today:fontsize=70'), 'the second line is its own drawtext');
-  assert.ok(script.includes(':x=43:y=1082:expansion=none[s2]'), script);
+  assert.ok(script.includes(String.raw`text=It\\\'s 100%\\: free\,:fontsize=60`), script);
+  assert.ok(script.includes(',drawtext=text=today:fontsize=60'), 'the second line is its own drawtext');
+  assert.ok(script.includes(':x=43:y=615:expansion=none[s2]'), script);
 });
 
 test('a film with no audio is muxed with no audio track at all', (t) => {
@@ -710,10 +1048,11 @@ test('an export writes the delivery and the record of what it made', async (t) =
 
   assert.equal(exported.relative, 'exports/vertical.mp4');
   assert.ok(existsSync(join(dir, 'exports/vertical.mp4')));
+  assert.equal(exported.format, null, 'no format was named, so the shape is the project\'s');
 
   const record = recordOf(dir, 'vertical');
-  assert.equal(record.schema_version, 1);
-  assert.equal(record.format, 'vertical');
+  assert.equal(record.schema_version, 2);
+  assert.equal('format' in record, false, 'and the record writes no name nobody asked for');
   assert.equal(record.aspect_ratio, '9:16');
   assert.equal(record.resolution, '720x1280');
   assert.equal(record.fps, 24);
@@ -792,7 +1131,9 @@ test('a format no export can fill is refused, naming the ones that can', async (
 
   await assert.rejects(
     () => exportProject({ dir, format: 'horizontal', renderer: program(dir, WRITES) }),
-    (error) => error instanceof ExportError && /vertical, landscape, square/.test(error.message),
+    (error) =>
+      error instanceof ExportError &&
+      /landscape, vertical, square, portrait, classic, tall/.test(error.message),
   );
   assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false);
 });
@@ -818,6 +1159,35 @@ test('a program that fails is quoted, and the film it started is not kept', asyn
   );
   assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
   assert.equal(existsSync(join(dir, 'exports/vertical.yaml')), false, 'a record with no film is a promise');
+});
+
+// #8: a machine with the renderer and no fonts crashed inside `ffmpeg`, in another program's words, and
+// the obvious reading of `Fontconfig error` is a broken build rather than an empty machine.
+test('a renderer with no face is named as this build missing one', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, NO_FACE_SAYS) }),
+    (error) =>
+      error instanceof RenderError &&
+      /render-font-missing/.test(error.message) &&
+      /scene-03 draws words/.test(error.message) &&
+      /fonts\[\]\.path/.test(error.message),
+    'the refusal names the finding, the scene that asked for type and the field that fixes it',
+  );
+});
+
+test('a film with no words asks no machine for a face', (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-03', { on_screen_text: '' });
+
+  const plan = planRender({ dir });
+  const script = filterText(plan);
+
+  assert.deepEqual(plan.titles, [], 'a scene with no card is not a layer');
+  assert.equal(plan.captions.enabled, false, 'and this cut draws no caption');
+  assert.equal(script.includes('drawtext'), false, 'so the graph carries no text filter at all');
+  assert.equal(script.includes('fontfile='), false, 'and names no face, which is what a machine without one needs');
 });
 
 test('an earlier delivery survives a run that fails', async (t) => {
@@ -848,4 +1218,192 @@ test('a machine with no such program is refused by name, before a film is writte
     (error) => error instanceof RenderError && /no program "no-such-renderer-clipspindle" is on this machine/.test(error.message),
   );
   assert.equal(existsSync(join(dir, 'exports/vertical.mp4')), false);
+});
+
+test('a program that never exits is a run that ends, and the run names what it gave up on', async (t) => {
+  const dir = cut(t);
+  // Three quarters of a second: long enough that the program's first line lands before the clock
+  // does, which is what the quoting below is about, and short enough to sit in a suite.
+  const started = Date.now();
+
+  await assert.rejects(
+    () => renderProject({ dir, path: 'exports/hanging.mp4', renderer: program(dir, HANGS), limitMs: 750 }),
+    (error) => {
+      assert.ok(error instanceof RenderError, 'the person who owns the project catches one family');
+      assert.match(
+        error.message,
+        /^exports\/hanging\.mp4: .* did not finish within 750 ms - this run stopped it rather than wait; /,
+        'the limit is in the sentence, and so is the render it stopped',
+      );
+      assert.match(error.message, /encoder: waiting for input/, 'and the last line the program printed');
+      return true;
+    },
+  );
+
+  assert.ok(Date.now() - started < 30_000, 'the run ended on its own limit rather than on the program exiting');
+  assert.equal(existsSync(join(dir, 'exports/hanging.mp4')), false, 'a render that gave up leaves no film');
+});
+
+test('a run that hit its limit leaves the last film that finished where it was', async (t) => {
+  const dir = cut(t);
+  await exportProject({ dir, renderer: program(dir, WRITES) });
+  const before = readFileSync(join(dir, 'exports/vertical.mp4'), 'utf8');
+
+  await assert.rejects(
+    () => renderProject({ dir, path: 'exports/vertical.mp4', renderer: program(dir, HANGS), limitMs: 200 }),
+    RenderError,
+  );
+
+  assert.equal(readFileSync(join(dir, 'exports/vertical.mp4'), 'utf8'), before, 'an earlier delivery is not the run that gave up');
+});
+
+test('a limit that is not a number of milliseconds is the caller\'s bug, not the project\'s', async (t) => {
+  const dir = cut(t);
+  const renderer = program(dir, WRITES);
+
+  for (const limitMs of [0, -1, Number.NaN, '200', Infinity]) {
+    await assert.rejects(
+      () => renderProject({ dir, renderer, limitMs }),
+      (error) => error instanceof TypeError && /a render limit is a number of milliseconds/.test(error.message),
+      `${String(limitMs)} is not a limit`,
+    );
+  }
+});
+
+test('the probe is the one the renderer names, or the one beside it', (t) => {
+  const dir = workspace(t);
+  mkdirSync(join(dir, 'bin'));
+  for (const name of ['ffmpeg.exe', 'ffprobe.exe']) writeFileSync(join(dir, 'bin', name), 'not really a program');
+
+  assert.deepEqual(
+    findProbe({ dir, renderer: 'bin/ffmpeg.exe' }),
+    { command: join(dir, 'bin', 'ffprobe.exe'), args: [] },
+    'the probe of this install is the one beside the program that draws the film',
+  );
+  assert.deepEqual(
+    findProbe({ dir, renderer: { command: 'ffmpeg', probe: 'a-probe-of-my-own' } }),
+    { command: 'a-probe-of-my-own', args: [] },
+    'a build that lives elsewhere names its own pair',
+  );
+});
+
+test('a delivery is refused when the film it made is another shape than the one planned', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES, MISSHAPEN) }),
+    (error) =>
+      error instanceof ExportError &&
+      /the film is 640x1280 and the record would say 720x1280/.test(error.message),
+  );
+  assert.equal(
+    existsSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml')),
+    false,
+    'a record that disagrees with its film is worse than no record',
+  );
+});
+
+test('a delivery is refused when the film runs more than one frame long', async (t) => {
+  const dir = cut(t);
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES, LONGER) }),
+    (error) =>
+      error instanceof ExportError &&
+      /the film runs 16\.0833/.test(error.message) &&
+      /the record would say 16s/.test(error.message) &&
+      /more than one frame apart at 24 fps/.test(error.message),
+  );
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml')), false);
+});
+
+test('a delivery that measured as it was drawn writes the record', async (t) => {
+  const dir = cut(t);
+  const exported = await exportProject({ dir, renderer: program(dir, WRITES, MEASURES) });
+
+  assert.equal(exported.record.resolution, '720x1280', 'the frame the probe read');
+  assert.equal(exported.record.duration_seconds, 16, 'and the length it read');
+  assert.ok(existsSync(join(dir, EXPORTS_DIRECTORY, 'vertical.yaml')), 'measured, and only then recorded');
+});
+
+test('a machine with no probe is refused before a render is spent', async (t) => {
+  const dir = cut(t);
+  const renderer = { command: process.execPath, args: [join(dir, 'renderer-plain.mjs')] };
+  writeFileSync(join(dir, 'renderer-plain.mjs'), WRITES);
+
+  // A `PATH` holding nothing at all: `ffprobe` is beside no `node`, and this is the machine a person
+  // meets when they installed one half of the pair. Nothing is spawned with it - the refusal comes
+  // before the render - so emptying it for one call costs the suite nothing.
+  const known = process.env.PATH;
+  process.env.PATH = join(dir, 'empty');
+  try {
+    await assert.rejects(
+      () => exportProject({ dir, renderer }),
+      (error) => error instanceof ExportError && /no program "ffprobe" is on this machine/.test(error.message),
+    );
+  } finally {
+    if (known === undefined) delete process.env.PATH;
+    else process.env.PATH = known;
+  }
+
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false, 'nothing was rendered, so nothing was written');
+});
+
+
+// `review.require_approval_before_final_export` has been written into every project `init` made since
+// the first release, and nothing read it: a person reading their own `project.yaml` was told something
+// about the tool that was not true. These four are what reading it costs, and what it deliberately
+// does not cost.
+
+test('a delivery waits for a scene nobody has approved', async (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES) }),
+    (error) => {
+      assert.ok(error instanceof ExportError, 'a refusal the person can act on, not a crash');
+      assert.match(error.message, /scene-02 is needs_review/);
+      assert.match(error.message, /require_approval_before_final_export/, 'and the setting it is waiting on');
+      return true;
+    },
+  );
+
+  assert.equal(existsSync(join(dir, EXPORTS_DIRECTORY)), false, 'no frames were drawn to refuse it');
+});
+
+test('a take replaced under its approval waits as well', async (t) => {
+  const dir = cut(t);
+  writeFileSync(join(dir, 'assets/generated/scene-02.mp4'), 'a replaced take');
+
+  await assert.rejects(
+    () => exportProject({ dir, renderer: program(dir, WRITES) }),
+    (error) => error instanceof ExportError && /scene-02 is stale/.test(error.message),
+  );
+});
+
+test('a preview of the same film is not refused, because looking is how a person approves it', async (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  const previewed = await previewProject({ dir, renderer: program(dir, WRITES) });
+
+  assert.equal(previewed.relative, PREVIEW_FILE, 'the cut a person watches before they decide');
+});
+
+test('a project that states the setting false, or states nothing, delivers what it always did', async (t) => {
+  const dir = cut(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  const file = join(dir, PROJECT_FILE);
+  const stated = readFileSync(file, 'utf8');
+  writeFileSync(file, stated.replace(/require_approval_before_final_export: true/, 'require_approval_before_final_export: false'));
+
+  const exported = await exportProject({ dir, renderer: program(dir, WRITES) });
+  assert.equal(exported.relative, 'exports/vertical.mp4', 'a project that said no is asked no further');
+
+  // The same project with the block taken off the file: a project written before the key existed.
+  writeFileSync(file, stated.replace(/^review:\n(?: {2}.*\n)+/m, ''));
+  const older = await exportProject({ dir, renderer: program(dir, WRITES) });
+  assert.equal(older.relative, 'exports/vertical.mp4', 'absence is a fact, not a refusal');
 });

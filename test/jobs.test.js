@@ -156,7 +156,7 @@ test('a run writes one step per scene a model makes, and each step names what pr
   assert.deepEqual(run.steps.map((step) => step.id), ['scene-01', 'scene-02'], 'the closing title card is not a step');
 
   const record = readJob({ dir, job: 'generate' });
-  assert.equal(record.schema_version, 1);
+  assert.equal(record.schema_version, 2);
   assert.equal(record.job, 'generate');
   assert.equal(record.state, 'complete');
   assert.deepEqual(record.steps, run.steps, 'the file reads back as the record the run reported');
@@ -205,6 +205,27 @@ test('the seed a step records is the seed the backend was handed, so a second at
   const after = readFileSync(asset, 'utf8');
   assert.notEqual(after, first, 'a different seed is a different asset');
   assert.match(after, new RegExp(`^  seed: ${seedFor('take-2', 'scene-01')}$`, 'm'));
+});
+
+test('a run hands its cost to the caller before it fills anything', async (t) => {
+  const dir = planned(t);
+  const { backend, calls } = recorded(createMockBackend({ dir }));
+  const seen = [];
+
+  const run = await runJob({ dir, backend, onCost: (cost) => seen.push({ cost, calls: [...calls] }) });
+
+  assert.deepEqual(
+    seen,
+    [
+      {
+        cost: { duration_seconds: null, memory_mb: null, scenes: ['scene-01', 'scene-02'] },
+        calls: ['inspect', 'estimate', 'estimate'],
+      },
+    ],
+    'the total arrives before the model is loaded, before a step is filled and before a scene is touched',
+  );
+  assert.deepEqual(run.report.cost, seen[0].cost, 'and the report the caller prints carries the same numbers');
+  assert.equal(run.state, 'complete', 'the run went on to fill the queue it had priced');
 });
 
 test('an interrupted run leaves the steps it finished, and a resume runs only the rest', async (t) => {

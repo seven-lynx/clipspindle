@@ -1,1 +1,6 @@
 node_modules/
+
+# The demo programmes' projects, films, kernels and tools: nine projects, their exports and the
+# screenshots they were cut from. Data, not product - nothing tracked names a film - and this line
+# is what keeps `git add -A` from carrying 73 MB of video into a commit.
+demos/

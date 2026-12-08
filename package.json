@@ -13,5 +13,8 @@
   "engines": {
     "node": ">=22"
   },
-  "license": "AGPL-3.0-only"
+  "license": "AGPL-3.0-only",
+  "dependencies": {
+    "fontkit": "^3.0.0"
+  }
 }

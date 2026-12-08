@@ -87,6 +87,12 @@ const ids = (report) => report.scenes.map((scene) => scene.id);
 /** The start times the cut placed, in the order it placed them. */
 const starts = (report) => report.scenes.map((scene) => scene.start_seconds);
 
+/** The frame each scene was placed on, in the order the film plays them. */
+const placedAt = (report) => report.scenes.map((scene) => scene.start_frame);
+
+/** The frames each scene lasts, in the order the film plays them. */
+const lasts = (report) => report.scenes.map((scene) => scene.frames);
+
 /** The transitions the cut placed, in the order it placed them. */
 const transitions = (report) => report.scenes.map((scene) => scene.transition_in);
 
@@ -128,6 +134,8 @@ test('the cut is the scenes with an asset, in storyboard order, each starting wh
   assert.equal(report.relative, ROUGH_CUT_FILE);
   assert.deepEqual(ids(report), IDS, 'the storyboard order, and every scene that can be placed');
   assert.deepEqual(starts(report), [0, 5, 12], 'each scene starts where the one before it ended');
+  assert.deepEqual(placedAt(report), [0, 120, 288], 'on the frame grid, at the rate the project states');
+  assert.deepEqual(lasts(report), [120, 168, 96], 'and each one lasts the frames its length is');
   assert.deepEqual(report.scenes.map((scene) => scene.duration_seconds), [5, 7, 4]);
   assert.deepEqual(transitions(report), ['fade', 'cut', 'cut'], 'the first opens, the rest join');
   assert.deepEqual(report.scenes.map((scene) => scene.path), [first, second, null], 'a drawn scene has no file');
@@ -142,22 +150,28 @@ test('the file says what the report says, and reads back as a project file', (t)
   lengths(dir, [5, 7, 4]);
 
   const report = assembleProject({ dir });
-  const schedule = report.scenes.map(({ id, start_seconds, transition_in }) => ({
+  const schedule = report.scenes.map(({ id, start_frame, frames, transition_in }) => ({
     id,
-    start_seconds,
+    start_frame,
+    frames,
     transition_in,
   }));
 
   assert.deepEqual(
     readProject(dir).roughCut,
-    { schema_version: 1, storyboard: STORYBOARD_FILE, scenes: schedule },
-    'the file holds the schedule, and nothing a scene already says',
+    { schema_version: 2, fps: 24, storyboard: STORYBOARD_FILE, scenes: schedule },
+    'the file holds the schedule and the grid it is counted on, and nothing a scene already says',
   );
 
   const text = cutText(dir);
-  assert.match(text, /^schema_version: 1\n/, 'the file opens with the schema version');
+  assert.match(text, /^schema_version: 2\n/, 'the file opens with the schema version');
+  assert.match(text, /^fps: 24\n/m, 'and says the rate its frames are counted at');
   assert.match(text, /^storyboard: "?storyboard\.yaml"?\n/m, 'and names the storyboard it was built from');
-  assert.match(text, /^ {2}- id: scene-01\n {4}start_seconds: 0\n {4}transition_in: fade\n/m, 'one block a scene');
+  assert.match(
+    text,
+    /^ {2}- id: scene-01\n {4}start_frame: 0\n {4}frames: 120\n {4}transition_in: fade\n/m,
+    'one block a scene: the frame it starts on, how many it lasts, and how it joins',
+  );
 });
 
 test('a scene whose asset file is gone is reported instead of silently dropped', (t) => {
@@ -235,7 +249,7 @@ test('a scene with no length cannot be placed, and the report says why', (t) => 
   assert.match(reasonFor(report, 'scene-02') ?? '', /duration_seconds 0 is not a positive number of seconds/);
 });
 
-test('fractional lengths do not drift into numbers no timeline can place', (t) => {
+test('a length that does not land on a frame is rounded once, and the joins do not drift', (t) => {
   const dir = planned(t);
   filled(dir, 'scene-01');
   filled(dir, 'scene-02');
@@ -243,8 +257,18 @@ test('fractional lengths do not drift into numbers no timeline can place', (t) =
 
   const report = assembleProject({ dir });
 
-  assert.deepEqual(starts(report), [0, 0.1, 0.3], 'a sum of seconds is held to the millisecond');
-  assert.equal(report.duration_seconds, 0.6);
+  // At 24 fps these lengths are 2.4, 4.8 and 7.2 frames. Each is rounded once, where it becomes a
+  // frame - and the schedule after that is a sum of integers, so no join has anything left to round.
+  assert.deepEqual(lasts(report), [2, 5, 7], 'each length, rounded once, at the rate');
+  assert.deepEqual(placedAt(report), [0, 2, 7], 'and each start is the sum of the frames before it');
+  assert.deepEqual(starts(report), [0, 0.083, 0.292], 'read back as the milliseconds a person sees');
+  assert.equal(report.duration_seconds, 0.583, 'the film is its frames, not a float tail');
+
+  assert.deepEqual(
+    readProject(dir).roughCut.scenes.map((scene) => scene.start_frame),
+    [0, 2, 7],
+    'and the file holds the integer sum rather than a schedule re-rounded at each join',
+  );
 });
 
 test('the timings and transitions a person decided are kept, and the blocks around them survive', (t) => {
@@ -358,6 +382,92 @@ test('a transition the renderer cannot draw is refused, and the file is left as 
   assert.equal(cutText(dir), before, 'a refused cut changes nothing a person wrote');
 });
 
+
+test('a cut written before the frame grid reads as the film the grid places', (t) => {
+  const dir = planned(t);
+  filled(dir, 'scene-01');
+  filled(dir, 'scene-02');
+  lengths(dir, [5, 7, 4]);
+  updateScene(dir, 'scene-03', { on_screen_text: 'Try it today' });
+
+  // A version 1 cut: a start in seconds, and every length left to the storyboard it names.
+  mkdirSync(join(dir, 'edit'), { recursive: true });
+  writeFileSync(
+    join(dir, ROUGH_CUT_FILE),
+    [
+      'schema_version: 1',
+      'storyboard: "storyboard.yaml"',
+      'scenes:',
+      '  - id: scene-01',
+      '    start_seconds: 0',
+      '    transition_in: "fade"',
+      '  - id: scene-02',
+      '    start_seconds: 5',
+      '    transition_in: "cut"',
+      '  - id: scene-03',
+      '    start_seconds: 12',
+      '    transition_in: "cut"',
+      '',
+    ].join('\n'),
+  );
+
+  // The read is the conversion, and it is one function: seconds times the rate the project states,
+  // with each length taken from the storyboard - so what a caller gets back is the grid, not a file.
+  const converted = readProject(dir).roughCut;
+  assert.equal(converted.schema_version, 1, 'the file is read as the version it states');
+  assert.equal(converted.fps, 24, 'and the cut is given the rate the project draws at');
+  assert.deepEqual(
+    converted.scenes.map(({ id, start_frame, frames }) => [id, start_frame, frames]),
+    [
+      ['scene-01', 0, 120],
+      ['scene-02', 120, 168],
+      ['scene-03', 288, 96],
+    ],
+    'every start in seconds is a frame, and every length is the storyboard the file names',
+  );
+
+  const reported = assembleProject({ dir });
+
+  assert.deepEqual(
+    reported.scenes.map(({ id, start_frame, frames }) => [id, start_frame, frames]),
+    converted.scenes.map(({ id, start_frame, frames }) => [id, start_frame, frames]),
+    'the converted cut and the one written on the grid place the same film',
+  );
+  assert.equal(reported.duration_seconds, 16, 'so the two totals are one total');
+  assert.equal(
+    readProject(dir).roughCut.schema_version,
+    2,
+    'and the file is rewritten at the version this build stamps',
+  );
+});
+
+test('a cut counted at a rate the project does not draw at is refused', (t) => {
+  const dir = planned(t);
+  filled(dir, 'scene-01');
+  lengths(dir, [5, 7, 4]);
+
+  mkdirSync(join(dir, 'edit'), { recursive: true });
+  writeFileSync(
+    join(dir, ROUGH_CUT_FILE),
+    [
+      'schema_version: 2',
+      'fps: 30',
+      'storyboard: "storyboard.yaml"',
+      'scenes:',
+      '  - id: scene-01',
+      '    start_frame: 0',
+      '    frames: 150',
+      '',
+    ].join('\n'),
+  );
+
+  assert.throws(() => assembleProject({ dir }), (error) => {
+    assert.ok(error instanceof ProjectError, 'the read refuses it, so every caller says one sentence');
+    assert.match(error.message, /fps 30 is not the rate project\.yaml states \(24\)/);
+    assert.match(error.message, /assemble the cut again/, 'and names the command that fixes it');
+    return true;
+  });
+});
 
 test('a project nobody planned is refused, and a directory that is not one is left to readProject', (t) => {
   const unplanned = initProject({ name: 'spring-launch', cwd: workspace(t) }).dir;

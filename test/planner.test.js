@@ -95,12 +95,12 @@ test('the storyboard it writes is read back as the data it was built from, in th
   const { dir, made } = planned(t);
   const loaded = readProject(dir);
 
-  assert.equal(loaded.storyboard.schema_version, 1);
+  assert.equal(loaded.storyboard.schema_version, 2);
   assert.equal(loaded.storyboard.title, 'Spring launch', 'the project names the video, so the storyboard does');
   assert.deepEqual(loaded.storyboard.scenes, made.scenes);
 
   const text = read(made.path);
-  assert.match(text, /^schema_version: 1$/m);
+  assert.match(text, /^schema_version: 2$/m);
   assert.match(text, /^title: "Spring launch"$/m);
   assert.match(text, /^scenes:$/m);
   assert.match(text, /^ {2}- id: scene-01$/m);
@@ -235,7 +235,7 @@ test('a second plan refuses to replace the storyboard, because the file is the o
   assert.equal(readProject(dir).storyboard.scenes[0].narration, BEATS[0], 'only the plan that was asked for replaced it');
 });
 
-test('editing one field moves one line and leaves every other byte where the author put it', (t) => {
+test('editing one field moves the line it named and the revision, and nothing else', (t) => {
   const { dir, made } = planned(t);
   const before = read(made.path).replace('scenes:', '# the order these play in\nscenes:');
   writeFileSync(made.path, before);
@@ -247,7 +247,9 @@ test('editing one field moves one line and leaves every other byte where the aut
   const moved = nowLines.filter((line, index) => line !== wasLines[index]);
 
   assert.deepEqual(edited.fields, ['narration']);
-  assert.deepEqual(moved, ['    narration: "Say it once, clearly."'], 'one line moved, and it is the one the edit named');
+  assert.equal(moved.length, 2, 'two lines move: the field, and the writing of the file it is in');
+  assert.match(moved.join('\n'), /^revision: \d+$/m, 'one of them is the revision the edit leaves');
+  assert.ok(moved.includes('    narration: "Say it once, clearly."'), 'and the other is the field it named');
   assert.equal(nowLines.length, wasLines.length, 'no line was added or lost');
   assert.match(read(made.path), /^# the order these play in$/m, 'the comment a person wrote is still there');
   assert.equal(readProject(dir).storyboard.scenes[1].narration, 'Say it once, clearly.');
@@ -265,10 +267,13 @@ test('a field a scene does not carry yet is added at the column the others print
 
 test('a scene can be moved to another documented state, and the project still validates', (t) => {
   const { dir } = planned(t);
+  writeFileSync(join(dir, 'assets/source/hook.mp4'), 'a take');
 
-  updateScene(dir, 'scene-01', { 'visual.status': 'ready' });
+  updateScene(dir, 'scene-01', { 'visual.source': 'assets/source/hook.mp4', 'visual.status': 'ready' });
 
-  assert.equal(readProject(dir).storyboard.scenes[0].visual.status, 'ready');
+  const scene = readProject(dir).storyboard.scenes[0];
+  assert.equal(scene.visual.status, 'ready', 'the file it names is the one it was approved for');
+  assert.equal(scene.visual.approval.bytes, 6, 'and the approval says what was approved');
   assert.deepEqual(validateProject(readProject(dir)), []);
 });
 

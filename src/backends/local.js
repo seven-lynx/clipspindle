@@ -5,7 +5,7 @@
 // what differs is where the answer comes from. The mock invents a placeholder, and this backend asks
 // a program the caller points at to write a real asset, then reports what that program did.
 //
-// Four decisions hold the module together:
+// Five decisions hold the module together:
 //
 //   presence is a fact       `inspect` answers whether the model file and the program that runs it
 //                            are on this machine now, and names the one that is missing. A machine
@@ -27,6 +27,14 @@
 //                            half the length of its scene is the one a resumed job mistakes for work
 //                            already done. An asset from an earlier run is left where it is, so the
 //                            thing a regeneration is compared against survives the attempt.
+//   a program has a limit    a program that has not answered within `DEFAULT_CALL_LIMIT_MS` is stopped
+//                            rather than waited out, and the call fails as a `BackendError` naming the
+//                            scene, the limit and the lines the program did print. That is a failure
+//                            rather than a stop: `retrying` spends the profile's `attempts` on it and
+//                            the log names every try, while a person's cancel is honoured once and
+//                            never retried. The value is an option because nothing here knows what a
+//                            generator takes on the machine in front of it, and the hour is a default
+//                            no scene of this engine's asks for more than.
 //
 // The module reads no flag and no `process.argv`: the caller names the project directory, the model
 // and the program. Both are the project's now - `generation.local.model` and
@@ -59,6 +67,16 @@ export const LOCAL_TYPES = Object.freeze({ generated_video: 'mp4', generated_ima
 export const TASK_FILE = 'task.json';
 
 /**
+ * How long a call may go without an answer before this tree stops it: an hour.
+ *
+ * A generator writes a scene rather than a film, so an hour is generous by an order of magnitude -
+ * and a program that has stopped answering never finishes at all, which would leave the run, the job
+ * and `jobs/gpu.lock` waiting on a child no one is going to hear from. It is a default a caller may
+ * name another value for, since what a model needs is the machine's answer rather than this tree's.
+ */
+export const DEFAULT_CALL_LIMIT_MS = 60 * 60 * 1000;
+
+/**
  * The extensions a bare command may carry on this platform: `python` is `python.exe` here.
  *
  * Read once, from the environment, because it is a fact about the platform rather than about a run.
@@ -72,6 +90,45 @@ const EXTENSIONS =
 function show(value) {
   if (value === undefined) return 'nothing';
   return typeof value === 'string' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * What a `local` run would find missing on this machine, in the order a run touches it.
+ *
+ * Exported because `validate` reports the same two absences for a project that states no pair at all -
+ * which is the state a project is in from `init` until somebody fills it in - and a second wording of
+ * "no model file was named" there would be one fact said twice in two sentences that could drift.
+ *
+ * `model.file` resolves against `dir` the way every project path does; `runtime.command` goes as
+ * written, because whether there is such a program is what `findCommand` answers.
+ */
+export function absenceFor({ dir, model, runtime }) {
+  const file = typeof model?.file === 'string' && model.file !== '' ? resolve(dir, model.file) : null;
+  const command = typeof runtime?.command === 'string' && runtime.command !== '' ? runtime.command : null;
+
+  const said = {};
+  const unset = [];
+
+  if (file === null) {
+    said.model = 'no model file was named';
+    unset.push('model');
+  } else if (!isFile(file)) {
+    said.model = `the model ${show(file)} is not a file`;
+  }
+
+  if (command === null) {
+    said.runtime = 'no runtime command was named';
+    unset.push('runtime');
+  } else if (findCommand(command, { cwd: dir }) === null) {
+    said.runtime = `no program ${show(command)} is on this machine`;
+  }
+
+  return {
+    missing: ['model', 'runtime'].filter((leaf) => leaf in said),
+    said,
+    unset,
+    reason: [said.model, said.runtime].filter(Boolean).join(', and '),
+  };
 }
 
 /**
@@ -163,6 +220,25 @@ function stopped(id, fraction) {
   );
 }
 
+/** A limit as a person reads it: the option is milliseconds, and the sentence about it is prose. */
+function limitWords(limitMs) {
+  if (limitMs < 60_000) return `${limitMs} ms`;
+  if (limitMs % 3_600_000 === 0) {
+    const hours = limitMs / 3_600_000;
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+  const minutes = Math.round(limitMs / 60_000);
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+/** A limit a caller names is a number of milliseconds, or it is the caller's own bug. */
+function limitOf(limitMs) {
+  if (typeof limitMs !== 'number' || !Number.isFinite(limitMs) || limitMs < 1) {
+    throw new TypeError(`a call limit is a number of milliseconds, at least 1, not ${show(limitMs)}`);
+  }
+  return limitMs;
+}
+
 /**
  * The task a program is handed, as one JSON object.
  *
@@ -187,11 +263,24 @@ function taskPayload({ id, type, settings, output, path, model }) {
  * sense of throwing: a machine that has not been set up yet is what `inspect` exists to describe, so
  * a missing model or program is reported as missing and a call that needs one is refused with the
  * reason. `memory_mb` is what a profile has declared this model needs, and 0 means nothing has.
+ *
+ * `limitMs` bounds one call: a program that has not answered within it is killed and the call fails
+ * as a `BackendError`, which a profile retries the way it retries any other failure. It is the hour
+ * `DEFAULT_CALL_LIMIT_MS` states, named here so a test can prove the bound in milliseconds.
  */
-export function createLocalBackend({ dir, runtime, model, software = 'unspecified', memory_mb = 0 } = {}) {
+export function createLocalBackend({
+  dir,
+  runtime,
+  model,
+  software = 'unspecified',
+  memory_mb = 0,
+  limitMs = DEFAULT_CALL_LIMIT_MS,
+} = {}) {
   if (typeof dir !== 'string' || dir === '') {
     throw new TypeError('createLocalBackend needs dir: the project directory its asset is written into');
   }
+
+  const limit = limitOf(limitMs);
 
   const root = resolve(dir);
   const name = typeof model?.name === 'string' && model.name !== '' ? model.name : 'local-video-1';
@@ -214,50 +303,29 @@ export function createLocalBackend({ dir, runtime, model, software = 'unspecifie
    * Asked afresh by every call rather than remembered: a model downloaded while the project was open
    * is present, and an answer from an hour ago would refuse a job that can run now.
    */
-  function missing() {
-    const absent = [];
-    if (weights === null || !isFile(weights)) absent.push('model');
-    if (program === null || findCommand(program, { cwd: root }) === null) absent.push('runtime');
-    return absent;
-  }
-
-  /** Why the machine cannot run the job, as the clause a message ends with. */
-  function why(absent) {
-    const said = [];
-
-    if (absent.includes('model')) {
-      said.push(weights === null ? 'no model file was named' : `the model ${show(weights)} is not a file`);
-    }
-    if (absent.includes('runtime')) {
-      said.push(
-        program === null ? 'no runtime command was named' : `no program ${show(program)} is on this machine`,
-      );
-    }
-
-    return said.join(', and ');
-  }
+  const absence = () => absenceFor({ dir: root, model: { file: weights }, runtime: { command: program } });
 
   /** The refusal a call gets when this machine cannot run the job at all. */
   function refuseUnavailable(id, verb) {
-    const absent = missing();
-    if (absent.length === 0) return;
+    const { missing, reason } = absence();
+    if (missing.length === 0) return;
 
     const doing = id === null ? `cannot ${verb}` : `${id} cannot ${verb}`;
     throw new BackendError(
-      `${BACKEND_NAME}: ${doing} - ${why(absent)} - a local job needs its model and the program that runs it`,
+      `${BACKEND_NAME}: ${doing} - ${reason} - a local job needs its model and the program that runs it`,
     );
   }
 
   async function inspect() {
-    const absent = missing();
+    const { missing, reason } = absence();
 
     return {
       backend: BACKEND_NAME,
       model: name,
       software,
-      available: absent.length === 0,
-      missing: absent,
-      reason: absent.length === 0 ? null : why(absent),
+      available: missing.length === 0,
+      missing,
+      reason: missing.length === 0 ? null : reason,
     };
   }
 
@@ -298,17 +366,23 @@ export function createLocalBackend({ dir, runtime, model, software = 'unspecifie
   }
 
   /**
-   * Run the program once, and settle when it exits.
+   * Run the program once, and settle when it exits - or stop it when it has had its hour.
    *
    * Progress arrives as JSON lines on stdout; every other line, from either stream, is kept as the
    * program's own words, so a non-zero exit can be quoted rather than reported as a number nobody can
    * act on. The streams are read as text because a generator writes sentences, and a fraction has to
    * survive the encoding that carried it.
+   *
+   * `limitMs` is the bound this call keeps: a program that has not answered is killed rather than
+   * waited out, and the call fails naming the scene, the limit and the lines it did print. A stop a
+   * person asked for outranks it - that is why `stopping` is read first - and the answer still comes
+   * from `close`, so what the program said is read whole rather than cut in half by the clock.
    */
-  function spawnProgram(path, taskFile, { id, onProgress }) {
+  function spawnProgram(path, taskFile, { id, onProgress, limitMs }) {
     return new Promise((settle, refuse) => {
       let said = '';
       let buffer = '';
+      let gaveUp = false;
 
       /** The last handful of lines the program printed: what a refusal quotes. */
       const keep = (line) => {
@@ -354,15 +428,37 @@ export function createLocalBackend({ dir, runtime, model, software = 'unspecifie
       started.stderr.setEncoding('utf8');
       started.stderr.on('data', (chunk) => keep(chunk.trim()));
 
+      // The clock the call is held to. Cleared wherever the call settles, because a timer still
+      // pending would hold the run - and a test's process - open for the whole of a limit after the
+      // answer was already known.
+      const clock = setTimeout(() => {
+        gaveUp = true;
+        started.kill();
+      }, limitMs);
+      const stopClock = () => clearTimeout(clock);
+
       started.on('error', (error) => {
+        stopClock();
         refuse(new BackendError(`${id}: the program would not start - ${error.message}`, error));
       });
 
       started.on('close', (code) => {
+        stopClock();
         if (buffer.trim() !== '') read(buffer);
 
         if (stopping) {
           refuse(stopped(id, last.fraction));
+          return;
+        }
+
+        // A program that finished as the clock fired is an asset rather than a timeout: the race is
+        // real, and the file it wrote is the one that was asked for.
+        if (gaveUp && code !== 0) {
+          refuse(
+            new BackendError(
+              `${id}: the program did not answer within ${limitWords(limitMs)} - the run stopped it rather than hold the machine; ${said === '' ? 'it said nothing' : said}`,
+            ),
+          );
           return;
         }
 
@@ -417,7 +513,7 @@ export function createLocalBackend({ dir, runtime, model, software = 'unspecifie
 
     try {
       mkdirSync(dirname(absolute), { recursive: true });
-      await spawnProgram(findCommand(program, { cwd: root }), taskFile, { id, onProgress });
+      await spawnProgram(findCommand(program, { cwd: root }), taskFile, { id, onProgress, limitMs: limit });
 
       if (!isFile(absolute)) {
         throw new BackendError(

@@ -6,6 +6,7 @@
 // that corpus and asserts the one finding it earns.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -18,6 +19,9 @@ import {
   readProject,
   validateProject,
 } from '../src/project.js';
+import { status } from '../src/status.js';
+import { updateScene } from '../src/storyboard.js';
+import { validate } from '../src/validate.js';
 import { parse, toValue } from '../src/yaml.js';
 
 const read = (rel) =>
@@ -68,9 +72,19 @@ test('the three files arrive as the data they hold', (t) => {
   const loaded = readProject(fixture(t));
 
   assert.deepEqual(loaded.project, toValue(parse(PROJECT)));
-  assert.deepEqual(loaded.storyboard, toValue(parse(STORYBOARD)));
-  assert.deepEqual(loaded.roughCut, toValue(parse(ROUGH_CUT)));
-  assert.equal(loaded.project.schema_version, 1);
+  assert.deepEqual(
+    loaded.roughCut,
+    toValue(parse(ROUGH_CUT)),
+    'a cut already on the frame grid is the data the file holds, with nothing added',
+  );
+
+  // The one value read as the bytes agree with it rather than as written: the worked example's scene
+  // says `ready` and carries no approval, which is a scene nobody has approved yet.
+  const storyboard = toValue(parse(STORYBOARD));
+  storyboard.scenes[1].visual.status = 'needs_review';
+  assert.deepEqual(loaded.storyboard, storyboard, 'a ready line with no approval is read as needs_review');
+
+  assert.equal(loaded.project.schema_version, 2);
   assert.match(loaded.dir, /clipspindle-project-/);
 });
 
@@ -162,6 +176,75 @@ test('a file the subset refuses keeps the file name and the line', (t) => {
 test('the worked examples, with their media present, have nothing to report', (t) => {
   assert.deepEqual(validateProject(readProject(fixture(t))), []);
 });
+
+test('a file stating a version this build does not read is refused, naming both numbers', (t) => {
+  const newer = (text) => text.replace(/^schema_version: \d+$/m, 'schema_version: 3');
+
+  for (const [file, override] of [
+    [PROJECT_FILE, { project: newer(PROJECT) }],
+    ['storyboard.yaml', { storyboard: newer(STORYBOARD) }],
+    ['edit/rough-cut.yaml', { roughCut: newer(ROUGH_CUT) }],
+  ]) {
+    const dir = fixture(t, override);
+
+    assert.throws(
+      () => readProject(dir),
+      (error) => {
+        assert.ok(error instanceof ProjectError, 'a refusal is an error, not a finding');
+        assert.match(error.message, new RegExp(`^${file.replace(/[/.]/g, '\\$&')}: `), 'it names the file');
+        assert.match(error.message, /schema_version 3 is newer than 2/, 'the version found, and the one supported');
+        return true;
+      },
+      `${file} from a newer build is refused rather than rewritten`,
+    );
+  }
+});
+
+test('a file stating no version at all is a file a person typed, and it reads', (t) => {
+  const unversioned = (text) => text.replace(/^schema_version: \d+\n/m, '');
+  const loaded = readProject(
+    fixture(t, {
+      project: unversioned(PROJECT),
+      storyboard: unversioned(STORYBOARD),
+      roughCut: unversioned(ROUGH_CUT),
+    }),
+  );
+
+  assert.equal(loaded.project.schema_version, undefined, 'and nothing is added to the data it hands back');
+  assert.equal(loaded.storyboard.schema_version, undefined);
+  assert.deepEqual(validateProject(loaded), [], 'the project it describes is the same one');
+});
+
+test('a file stating a version this build has grown past is read, not refused', (t) => {
+  const older = (text) => text.replace(/^schema_version: \d+$/m, 'schema_version: 0');
+  const dir = fixture(t, {
+    project: older(PROJECT),
+    storyboard: older(STORYBOARD),
+    roughCut: older(ROUGH_CUT),
+  });
+
+  assert.equal(readProject(dir).project.schema_version, 0, 'only a newer file is the case to refuse');
+  assert.deepEqual(codes(dir), [], 'nothing has been removed since, so there is nothing to fill');
+});
+
+test('every caller reports that refusal in the reader\'s words, not as a stack', (t) => {
+  const dir = fixture(t, { project: PROJECT.replace(/^schema_version: \d+$/m, 'schema_version: 3') });
+
+  for (const caller of [status, validate]) {
+    assert.throws(
+      () => caller(dir),
+      /schema_version 3 is newer than 2/,
+      `${caller.name} reports the sentence the reader wrote`,
+    );
+  }
+
+  // `preview`, `export`, the page and a run reach the same read rather than one of their own, which
+  // is why the two above stand for all of them.
+  for (const rel of ['src/status.js', 'src/validate.js', 'src/export.js', 'gui/server.js', 'src/jobs.js']) {
+    assert.match(read(rel), /readProject\(/, `${rel} reads the project through the one door`);
+  }
+});
+
 
 test('a named file that is not there is one finding, with its path and its scene', (t) => {
   const dir = fixture(t, {
@@ -337,4 +420,105 @@ test('the report is findings, not a status: a caller gets every one of them', (t
 
   assert.equal(Array.isArray(validateProject(readProject(dir))), true);
   assert.equal(validateProject({ project: {}, storyboard: null, roughCut: null, media: [] }).length, 1);
+});
+
+
+// An approval is a fact about bytes, so these tests put a take on disk, let one write approve it, and
+// then move the bytes underneath it. The state that comes back is the one `docs/formats.md` defines
+// for the case, and the two numbers the write recorded are what it is compared against.
+
+/** The take these tests write, so a size and a digest are read as numbers rather than counted by eye. */
+const TAKE = 'the bytes of a take';
+
+/** The scene the storyboard holds, by id, as the reader hands it back. */
+const sceneOf = (dir, id) => readProject(dir).storyboard.scenes.find((scene) => scene.id === id);
+
+/** Write a take where the worked example's scene-02 points, so there is a file to approve. */
+const take = (dir, text = TAKE) => put(dir, 'assets/source/feature-demo.mp4', text);
+
+/** The digest an approval of `text` records, computed here rather than trusted from the module. */
+const digestOf = (text) => `sha256:${createHash('sha256').update(text).digest('hex')}`;
+
+test('a scene approved by hand records the digest and the size of the file it approved', (t) => {
+  const dir = fixture(t);
+  take(dir);
+
+  const approved = updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+
+  assert.deepEqual(approved.approval, { digest: digestOf(TAKE), bytes: Buffer.byteLength(TAKE) });
+
+  const held = sceneOf(dir, 'scene-02').visual;
+  assert.equal(held.status, 'ready', 'the scene is the one a person approved');
+  assert.equal(held.approval.digest, digestOf(TAKE), 'the digest of the file it names');
+  assert.equal(held.approval.bytes, Buffer.byteLength(TAKE), 'and how many bytes that file had');
+});
+
+test('a take replaced after the approval is not the file that was approved', (t) => {
+  const dir = fixture(t);
+  take(dir);
+  updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+
+  take(dir, 'a second take, and a longer one');
+
+  assert.equal(sceneOf(dir, 'scene-02').visual.status, 'stale', 'the approval names other bytes');
+});
+
+test('a replacement of exactly the same size is caught by the digest', (t) => {
+  const dir = fixture(t);
+  take(dir, 'take one');
+  updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+
+  take(dir, 'take two');
+
+  assert.equal(sceneOf(dir, 'scene-02').visual.status, 'stale', 'the size agrees and the digest does not');
+});
+
+test('an approval of a file that is gone is not an approval', (t) => {
+  const dir = fixture(t);
+  take(dir);
+  updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+
+  rmSync(join(dir, 'assets/source/feature-demo.mp4'));
+
+  assert.equal(sceneOf(dir, 'scene-02').visual.status, 'stale', 'the file the approval names is not there');
+  assert.deepEqual(codes(dir), ['asset-missing'], 'and the report says so in its own words');
+});
+
+test('a ready line carrying no approval is a scene nobody has approved', (t) => {
+  assert.equal(
+    sceneOf(fixture(t), 'scene-02').visual.status,
+    'needs_review',
+    'the worked example, which no person has approved',
+  );
+});
+
+test('a scene that was never ready is read as the file spells it, and gains no approval', (t) => {
+  const dir = fixture(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'stale' });
+
+  const held = sceneOf(dir, 'scene-02').visual;
+  assert.equal(held.status, 'stale');
+  assert.equal('approval' in held, false, 'a state that asserts nothing records nothing');
+});
+
+test('a scene moved off ready drops the approval it carried', (t) => {
+  const dir = fixture(t);
+  take(dir);
+  updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+
+  const moved = updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  assert.equal(moved.approval, null);
+  assert.equal('approval' in sceneOf(dir, 'scene-02').visual, false, 'the word no longer holds');
+});
+
+test('a scene with no file to approve records nothing, and reads as unapproved', (t) => {
+  const dir = fixture(t, {
+    storyboard: STORYBOARD.replace('assets/source/feature-demo.mp4', 'assets/source/nowhere.mp4'),
+  });
+
+  const approved = updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+
+  assert.equal(approved.approval, null, 'an approval invented for a missing file would be a claim nobody made');
+  assert.equal(sceneOf(dir, 'scene-02').visual.status, 'needs_review');
 });

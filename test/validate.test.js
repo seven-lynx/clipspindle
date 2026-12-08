@@ -11,18 +11,48 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { applyBrand, writeBrandKit } from '../src/brand.js';
 import { initProject } from '../src/init.js';
 import { ProjectError } from '../src/project.js';
+import { updateScene } from '../src/storyboard.js';
 import { validate } from '../src/validate.js';
 
 const CLI = fileURLToPath(new URL('../bin/clipspindle.js', import.meta.url));
 
 /** Run the CLI with `args` in `cwd`, keeping stdout and stderr as text. */
-const run = (args, cwd) => spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8' });
+const run = (args, cwd, options = {}) =>
+  spawnSync(process.execPath, [CLI, ...args], { cwd, encoding: 'utf8', ...options });
+
+/**
+ * The renderer every test that is not about the renderer names: a stub pair written into the project,
+ * `bin/ffmpeg.cmd` and the `ffprobe` beside it.
+ *
+ * `validate` reports a program this machine does not have, and `ffmpeg` is on no machine the suite
+ * can assume: naming a pair that really is on disk gives the report one thing to hold against a
+ * project rather than two, so a test about a missing asset says what it means wherever it runs. Both
+ * halves are written because an export measures the film it wrote with the probe of the install that
+ * drew it, and a renderer with nothing beside it is a finding of its own. They are files rather than
+ * programs: `validate` asks whether a program is there and never starts it.
+ *
+ * The path it answers is absolute, and the pair is written into the project: a `--renderer` path
+ * resolves against the directory a render starts in, which is the project rather than the caller's.
+ */
+function stubPair(dir) {
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  for (const name of ['ffmpeg.cmd', 'ffprobe.cmd']) writeFileSync(join(dir, 'bin', name), '@echo off\n');
+  return join(dir, 'bin', 'ffmpeg.cmd');
+}
+
+/** `validate` for a project whose machine is not the question. */
+const checked = (dir) => validate(dir, { renderer: stubPair(dir) });
+
+/** The command line, with the renderer named for the same reason: `--renderer` is the flag. */
+const cli = (args, cwd, options = {}) =>
+  run([...args, '--renderer', stubPair(resolve(cwd ?? process.cwd(), args[1] ?? '.'))], cwd, options);
 
 const read = (rel) =>
   readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -91,13 +121,25 @@ function fixture(
   if (roughCut !== null) put(dir, 'edit/rough-cut.yaml', roughCut);
   for (const rel of media) put(dir, rel, '');
 
+  // An approval is a fact about bytes, so the worked example's `ready` scene is approved here the way
+  // a person approves one, now that its file is on disk. These tests are about other findings; a
+  // fixture that moved the scene to another state is left alone, because there is nothing to approve,
+  // and one that wrote a file the subset refuses is the subject of its own test.
+  try {
+    if (storyboard !== null && readFileSync(join(dir, 'storyboard.yaml'), 'utf8').includes('status: ready')) {
+      updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+    }
+  } catch {
+    // A storyboard a test broke on purpose stays broken.
+  }
+
   return dir;
 }
 
 test('a project with nothing to report is one line and a zero exit', (t) => {
   const dir = clean(t);
 
-  const { status, stdout, stderr } = run(['validate', 'spring-launch'], dirname(dir));
+  const { status, stdout, stderr } = cli(['validate', 'spring-launch'], dirname(dir));
 
   assert.equal(status, 0, stderr);
   assert.equal(stdout, 'spring-launch: nothing to report\n', 'one line, and nothing beside it');
@@ -107,7 +149,7 @@ test('a project with nothing to report is one line and a zero exit', (t) => {
 test('the directory defaults to the one the command runs in', (t) => {
   const dir = clean(t);
 
-  const { status, stdout } = run(['validate'], dir);
+  const { status, stdout } = cli(['validate'], dir);
 
   assert.equal(status, 0, stdout);
   assert.equal(stdout, 'spring-launch: nothing to report\n');
@@ -120,7 +162,7 @@ test('a missing asset, a bad duration and an unsupported aspect ratio are all re
     media: [...MEDIA, MODEL].filter((rel) => rel !== 'assets/source/feature-demo.mp4'),
   });
 
-  const { status, stdout } = run(['validate', dir]);
+  const { status, stdout } = cli(['validate', dir], dir);
 
   assert.equal(status, 1, 'a project with faults is a refusal as far as a script is concerned');
 
@@ -141,7 +183,7 @@ test('the engine hands back findings and a count, and throws on none of them', (
     storyboard: STORYBOARD.replace('duration_seconds: 5', 'duration_seconds: -2'),
   });
 
-  const report = validate(dir);
+  const report = checked(dir);
 
   assert.deepEqual(report.findings.map((finding) => finding.code), ['duration-invalid']);
   assert.equal(report.ok, false);
@@ -149,7 +191,7 @@ test('the engine hands back findings and a count, and throws on none of them', (
   assert.equal(report.dir, dir, 'the report names the directory it read');
   assert.equal(report.name, dir.split(/[\\/]/).pop());
 
-  const empty = validate(clean(t));
+  const empty = checked(clean(t));
   assert.deepEqual(empty.findings, []);
   assert.equal(empty.ok, true);
   assert.equal(empty.summary, 'nothing to report');
@@ -167,7 +209,7 @@ test('a directory that is not a project is a refusal, not a report', (t) => {
     },
   );
 
-  const { status, stdout, stderr } = run(['validate', dir]);
+  const { status, stdout, stderr } = cli(['validate', dir]);
 
   assert.equal(status, 1);
   assert.equal(stdout, '', 'there was no project, so there is nothing to report on');
@@ -188,7 +230,7 @@ test('a file the YAML subset refuses is a refusal that keeps its line', (t) => {
     },
   );
 
-  const { status, stderr } = run(['validate', dir]);
+  const { status, stderr } = cli(['validate', dir]);
   assert.equal(status, 1);
   assert.match(stderr, /storyboard\.yaml/);
 });
@@ -196,7 +238,7 @@ test('a file the YAML subset refuses is a refusal that keeps its line', (t) => {
 test('a local project whose weights are gone and whose program is not installed reports both, with their paths', (t) => {
   const dir = fixture(t, { project: ABSENT, media: MEDIA });
 
-  const report = validate(dir);
+  const report = checked(dir);
 
   assert.deepEqual(
     report.findings.map((finding) => finding.code),
@@ -216,7 +258,7 @@ test('a local project whose weights are gone and whose program is not installed 
   );
   assert.equal(report.summary, '2 problems');
 
-  const { status, stdout } = run(['validate', dir]);
+  const { status, stdout } = cli(['validate', dir]);
 
   assert.equal(status, 1, 'a machine that cannot run the job is a refusal, as every finding is');
   const lines = stdout.trimEnd().split('\n');
@@ -228,10 +270,10 @@ test('a local project whose weights are gone and whose program is not installed 
 test('--json prints the report as data, so a script reads the code rather than the sentence', (t) => {
   const dir = fixture(t, { project: ABSENT, media: MEDIA });
 
-  const { status, stdout } = run(['validate', dir, '--json']);
+  const { status, stdout } = cli(['validate', dir, '--json']);
 
   assert.equal(status, 1, 'the exit code is the verdict in both spellings');
-  assert.deepEqual(JSON.parse(stdout), validate(dir), 'the object the engine handed back, unchanged');
+  assert.deepEqual(JSON.parse(stdout), checked(dir), 'the object the engine handed back, unchanged');
   assert.deepEqual(
     JSON.parse(stdout).findings.map((finding) => finding.code),
     ['generation-model-missing', 'generation-runtime-unknown'],
@@ -245,23 +287,174 @@ test('a mock project reports neither: a placeholder asks no machine for anything
     media: MEDIA,
   });
 
-  const report = validate(dir);
+  const report = checked(dir);
 
   assert.deepEqual(report.findings, [], 'no weights on disk and no such program, and a mock run needs neither');
   assert.equal(report.ok, true);
 });
 
-test('a local project that states no pair reports neither, because the selector refuses it', (t) => {
-  // `init` names `local` and states no `generation.local` block: what a project is until a person
-  // fills it in. `backendFor` is where that refusal lives, so a second sentence about the same
-  // repair here would be one too many.
+test('a local project whose scenes ask for nothing is asked for no model', (t) => {
+  // `init` names `local` and states no `generation.local` block, and the template it writes is four
+  // placeholders: a film of cards needs no weights, so the pair is nobody's question here. This is
+  // the half of the ruling that keeps the other half from being noise.
   const dir = clean(t);
 
-  const report = validate(dir);
+  const report = checked(dir);
 
-  assert.deepEqual(report.findings, [], 'a finding about a model nobody named is noise');
+  assert.deepEqual(report.findings, [], 'a finding about weights no scene asks for is noise');
   assert.equal(report.summary, 'nothing to report');
-  assert.equal(run(['validate'], dir).status, 0);
+  assert.equal(cli(['validate'], dir).status, 0);
+});
+
+test('a local project that states no pair is told what it lacks, before a run starts', (t) => {
+  // The state every film in the batch was in: `video_backend: local`, no `generation.local` block, and
+  // a scene that asks a model for a picture. `validate` said nothing to report, and the first scene of
+  // a run said it instead - after the planning, the cutting and the waiting.
+  const dir = fixture(t, {
+    project: [
+      'schema_version: 2',
+      'title: "Houndmind"',
+      'output:',
+      '  aspect_ratio: "9:16"',
+      '  resolution: "720x1280"',
+      '  fps: 24',
+      'generation:',
+      '  profile: low-memory',
+      '  video_backend: "local"',
+      '',
+    ].join('\n'),
+    storyboard: [
+      'schema_version: 2',
+      'title: "Houndmind"',
+      'scenes:',
+      '  - id: scene-01',
+      '    duration_seconds: 6',
+      '    visual:',
+      '      type: generated_video',
+      '      prompt: "a robot walks through a doorway"',
+      '      status: planned',
+      '',
+    ].join('\n'),
+    roughCut: null,
+    media: [],
+  });
+
+  const report = checked(dir);
+
+  assert.deepEqual(
+    report.findings.map((finding) => finding.code),
+    ['generation-model-missing', 'generation-runtime-unknown'],
+    'both absences, one finding each, in the order a run touches them',
+  );
+  assert.match(
+    report.findings[0].message,
+    /^local: no model file was named - /,
+    'the sentence a refused run uses, rather than a second wording of it',
+  );
+  assert.match(report.findings[1].message, /^local: no runtime command was named - /);
+  assert.equal(report.findings[0].field, 'generation.local.model.file', 'and the field a person adds');
+  assert.equal(report.findings[1].field, 'generation.local.runtime.command');
+  assert.equal(report.findings[0].path, undefined, 'there is no path to name when nobody named one');
+  assert.equal(report.summary, '2 problems');
+
+  assert.equal(cli(['validate', dir]).status, 1, 'a run on this machine would stop at its first scene');
+});
+
+test('a machine with no renderer says so, and names the flag that points at another', (t) => {
+  const dir = fixture(t);
+
+  const report = validate(dir, { renderer: 'clipspindle-no-such-renderer' });
+
+  const [finding] = report.findings;
+  assert.equal(finding.code, 'renderer-missing');
+  assert.equal(finding.scope, 'machine', "the machine's finding, not the project's");
+  assert.equal(finding.command, 'clipspindle-no-such-renderer', 'the program it looked for, as it was spelled');
+  assert.equal(
+    finding.message,
+    'no program "clipspindle-no-such-renderer" is on this machine - preview and export start it, ' +
+      'so install it, or name another with --renderer',
+    'the program, the two verbs that start it, and the flag that names another one',
+  );
+  assert.equal(report.ok, false, 'a cut this machine cannot render is a problem, not a note');
+  assert.equal(report.summary, '1 problem');
+});
+
+test('a renderer this machine has reports nothing, and the default is looked for on the PATH it was given', (t) => {
+  const dir = fixture(t);
+
+  assert.deepEqual(
+    validate(dir, { renderer: stubPair(dir) }).findings,
+    [],
+    'a program that is a file on disk, with the probe it is measured with beside it, is a machine that can deliver',
+  );
+
+  // A PATH holding nothing at all: the same walk `findCommand` makes finds no `ffmpeg`, so the
+  // project is reported against the renderer a preview would start rather than against one a test
+  // named. This is the state a person meets before planning rather than after cutting.
+  const empty = join(dir, 'empty');
+  mkdirSync(empty);
+
+  const bare = run(['validate', dir], dir, { env: { ...process.env, PATH: empty } });
+  assert.equal(bare.status, 1, 'a machine that cannot render is a refusal, as every finding is');
+  assert.equal(
+    bare.stdout,
+    'no program "ffmpeg" is on this machine - preview and export start it, so install it, or name ' +
+      `another with --renderer\n${dir.split(/[\\/]/).pop()}: 1 problem\n`,
+    'one finding and the sentence that closes it, and nothing about the project',
+  );
+
+  // The same machine, the same PATH, and a stub pair that really is a file: nothing to report - and
+  // one finding, because a machine with neither program is a machine with one repair.
+  const named = run(['validate', dir, '--renderer', stubPair(dir)], dir, {
+    env: { ...process.env, PATH: empty },
+  });
+  assert.equal(named.status, 0, named.stdout);
+  assert.match(named.stdout, /: nothing to report\n$/, 'the stub pair is the whole of what was missing');
+});
+
+test('a machine with the renderer and no probe says what an export would be missing', (t) => {
+  const dir = fixture(t);
+  mkdirSync(join(dir, 'bin'), { recursive: true });
+  writeFileSync(join(dir, 'bin', 'ffmpeg.cmd'), '@echo off\n');
+
+  // The PATH is emptied for the reason the test above empties it: `ffprobe` is on the machine the
+  // suite happens to run on often enough that the finding would otherwise be about that machine.
+  const empty = join(dir, 'empty');
+  mkdirSync(empty);
+
+  const { status, stdout } = run(['validate', dir, '--renderer', 'bin/ffmpeg.cmd'], dir, {
+    env: { ...process.env, PATH: empty },
+  });
+
+  assert.equal(status, 1, 'a delivery this machine cannot measure is a problem, not a note');
+  assert.equal(
+    stdout,
+    'no program "ffprobe" is on this machine - export reads the film it wrote back before it writes ' +
+      'the record, so install it beside "bin/ffmpeg.cmd", or name one as the renderer\'s probe\n' +
+      `${dir.split(/[\\/]/).pop()}: 1 problem\n`,
+  );
+});
+
+test('--json says which findings are the machine\'s and which are the project\'s', (t) => {
+  const dir = fixture(t, {
+    project: PROJECT.replace('aspect_ratio: "9:16"', 'aspect_ratio: "3:2"'),
+    media: [...MEDIA, MODEL],
+  });
+
+  const { status, stdout } = run(['validate', dir, '--json', '--renderer', 'clipspindle-no-such-renderer'], dir);
+  const report = JSON.parse(stdout);
+
+  assert.equal(status, 1);
+  assert.deepEqual(
+    report.findings.map((finding) => finding.code),
+    ['aspect-ratio-unsupported', 'renderer-missing'],
+    'the project first, then the machine - the order the report is appended in',
+  );
+  assert.deepEqual(
+    report.findings.map((finding) => finding.scope ?? 'project'),
+    ['project', 'machine'],
+    'so a script can tell what its owner edits from what this computer installs',
+  );
 });
 
 test('a flag validate does not take is usage, and the refusal names the verb', (t) => {
@@ -270,7 +463,7 @@ test('a flag validate does not take is usage, and the refusal names the verb', (
   const flagged = run(['validate', '--scenes', 'scene-01'], dir);
 
   assert.equal(flagged.status, 2, 'a flag it does not take is a typo, not a project that says no');
-  assert.match(flagged.stderr, /no --scenes here; validate takes --json/);
+  assert.match(flagged.stderr, /no --scenes here; validate takes --renderer, --json/);
 
   const two = run(['validate', 'a', 'b'], dir);
   assert.equal(two.status, 2);
@@ -286,5 +479,134 @@ test('the usage text names every command it explains', (t) => {
   assert.match(stdout, /^Usage: clipspindle <command>/);
   assert.match(stdout, /  init <name> /);
   assert.match(stdout, /  validate \[dir\] /);
-  assert.match(stdout, /--json\s+plan, validate, /, 'and the one flag validate takes is in the list');
+  assert.match(stdout, /--json\s+plan, validate, /, 'and the flag that makes a report data');
+  assert.match(
+    stdout,
+    /--renderer <cmd>\s+preview, export, validate/,
+    'and the renderer, which validate reads so a person hears about it before the cut',
+  );
 });
+
+
+// `review.require_approval_before_final_export` is the project's own word about what a delivery needs,
+// and the report says it before a render is attempted: one sentence per scene, in the register the
+// rest of the findings use.
+
+test('a project that asks for an approval reports the scene a delivery would wait on', (t) => {
+  const dir = fixture(t);
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  const report = checked(dir);
+  const found = report.findings.filter((finding) => finding.code === 'asset-not-approved');
+
+  assert.equal(found.length, 1, 'one line for the one scene');
+  assert.equal(found[0].scene, 'scene-02');
+  assert.equal(found[0].state, 'needs_review');
+  assert.equal(found[0].file, 'storyboard.yaml', 'the file the scene is in, as every finding names it');
+  assert.match(found[0].message, /scene-02/);
+  assert.match(found[0].message, /review.require_approval_before_final_export/, 'the setting it waits on');
+  assert.equal(report.ok, false);
+});
+
+test('a take that moved under its approval is reported the same way', (t) => {
+  const dir = fixture(t);
+  put(dir, 'assets/source/feature-demo.mp4', 'a replaced take');
+
+  const found = checked(dir).findings.filter((finding) => finding.code === 'asset-not-approved');
+
+  assert.equal(found.length, 1);
+  assert.equal(found[0].state, 'stale', 'the approval names bytes the file no longer has');
+});
+
+test('a project that states the setting false, or states nothing, is asked no further', (t) => {
+  const refused = HOSTED.replace(
+    'require_approval_before_final_export: true',
+    'require_approval_before_final_export: false',
+  );
+  const unstated = HOSTED.replace(/^review:\n(?: {2}.*\n)+/m, '');
+
+  for (const [name, project] of [
+    ['false', refused],
+    ['absent', unstated],
+  ]) {
+    const dir = fixture(t, { project });
+    updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+    const report = checked(dir);
+
+    assert.equal(
+      report.findings.some((finding) => finding.code === 'asset-not-approved'),
+      false,
+      `a project that states ${name} reports no approval`,
+    );
+    assert.equal(report.ok, true);
+  }
+});
+
+test('a scene the cut does not name is not a scene the delivery waits on', (t) => {
+  const cut = ROUGH_CUT.replace(/ {2}- id: scene-02\n(?: {4}.*\n)+/, '');
+  const dir = fixture(t, { roughCut: cut });
+  updateScene(dir, 'scene-02', { 'visual.status': 'needs_review' });
+
+  assert.equal(
+    checked(dir).findings.some((finding) => finding.code === 'asset-not-approved'),
+    false,
+    'a delivery names the scenes the cut places',
+  );
+});
+
+// A kit is not a field of the project, so nothing in `validateProject` reads it - and the card it draws
+// is the one thing that can stop a render while every field reads clean. #10: `brand` and `preview`
+// refused, and `validate` answered `nothing to report`.
+test('a kit a render cannot draw is a finding here, before a render is spent', (t) => {
+  const dir = clean(t);
+  writeBrandKit({ dir, kit: { end_card: { text: 'github.com/seven-lynx/HoundMind' } } });
+  const refusal = applyBrand({ dir }).findings[0];
+
+  const report = checked(dir);
+
+  assert.equal(report.ok, false, 'the project a person was told was ready is not');
+  assert.deepEqual(report.findings.map((finding) => finding.code), ['overlay-overflow']);
+  assert.equal(report.findings[0].message, refusal.message, 'in the sentence `brand` prints, word for word');
+  assert.match(report.findings[0].message, /reported rather than cropped/);
+  assert.equal(report.findings[0].scope, undefined, "a kit is the project's to fix, not the machine's");
+});
+
+// #9: `assemble` rounds a storyboard length onto the frame grid, and the difference used to be in no
+// report at all - the storyboard said one length and the cut drew another in silence.
+test('a scene length no frame sits on is reported with the frames the cut will hold', (t) => {
+  const dir = clean(t);
+  updateScene(dir, 'scene-01', { duration_seconds: 2.567 });
+
+  const report = checked(dir);
+
+  assert.deepEqual(report.findings.map((finding) => finding.code), ['duration-off-grid']);
+  const [finding] = report.findings;
+  assert.equal(finding.scene, 'scene-01');
+  assert.equal(finding.field, 'duration_seconds');
+  assert.equal(finding.seconds, 2.567, 'the length the storyboard asks for');
+  assert.equal(finding.frames, 62, 'the frames the cut will hold at 24');
+  assert.equal(finding.drawn, 2.583, 'and the seconds those frames are worth');
+  assert.match(finding.message, /2\.567s/, 'the sentence names the length asked for');
+  assert.match(finding.message, /62 frames, 2\.583s/, 'and what it becomes');
+});
+
+test('a length the grid holds is no finding at all', (t) => {
+  const dir = clean(t);
+  updateScene(dir, 'scene-01', { duration_seconds: 4.5 });
+
+  assert.deepEqual(checked(dir).findings, [], '4.5s is 108 frames at 24, so there is nothing to say');
+});
+
+test('a kit that is not a kit is a finding rather than a crash', (t) => {
+  const dir = clean(t);
+  put(dir, 'brands/default.yaml', 'captions:\n  stroke: "thick"\n');
+
+  const report = checked(dir);
+
+  assert.deepEqual(report.findings.map((finding) => finding.code), ['brand-kit-invalid']);
+  assert.equal(report.findings[0].file, 'brands/default.yaml');
+  assert.match(report.findings[0].message, /captions\.stroke is not a block/);
+});
+
+

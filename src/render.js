@@ -3,7 +3,7 @@
 //
 // `assemble` schedules the cut and `overlays` places what goes on top; this module is the one reader
 // that turns both into something a renderer can execute, and the one caller of the program that does
-// it. Seven decisions hold it together:
+// it. Eight decisions hold it together:
 //
 //   a plan, then a program   the plan is data - `planRender` reads the project and says what the film
 //                            is, with no program and no side effect - and `renderArgv` turns that data
@@ -38,15 +38,28 @@
 //                            transition. A film with a fade in it is therefore that much shorter than
 //                            the cut's start times say, and `duration_seconds` reports what the film
 //                            really is rather than what the schedule promised.
+//   a length is a frame     the cut places every scene on a whole frame and states its length the same
+//                            way, so this module counts frames rather than seconds: the joins sum
+//                            integers, a fade is a whole number of them, and the length the plan
+//                            reports is one division at the end. The seconds in the plan are that same
+//                            grid read back, which is what lets a caption and its cue in the sidecar
+//                            sit on the frame the picture cuts on.
 //   nothing partial is kept like `src/backends/local.js`: a render that failed removes the output it
 //                            started, so the file a person opens is always a film that finished. An
 //                            export from an earlier run is left where it is, because comparing the
 //                            next attempt against it is the point of exporting again.
+//   a program has a limit    a render that has not finished within `DEFAULT_RENDER_LIMIT_MS` is stopped
+//                            rather than waited out, and the refusal names the program, the limit and
+//                            the last lines it printed. The value is a default a caller may name
+//                            another one for, because nothing here knows what a stated-quality render
+//                            of a feature-length cut takes on the machine in front of it - and a run
+//                            that waits for a child which never exits is a window nobody can close,
+//                            which is the worse of the two mistakes.
 //
-// The preview path, the program a render calls and the argv it builds are stated in `docs/formats.md`
-// under `## Preview and render`, and the delivery record a finished export writes is stated once there
-// under `## Exports`. `test/formats.test.js` holds the section to the files below, and fails if the
-// record is printed a second time.
+// The preview path, the program a render calls, the limit it is held to and the argv it builds are
+// stated in `docs/formats.md` under `## Preview and render`, and the delivery record a finished export
+// writes is stated once there under `## Exports`. `test/formats.test.js` holds the section to the files
+// below, and fails if the record is printed a second time.
 //
 // This module reads no flag and no `process.argv`. The caller names the project directory and the
 // program; the CLI is one caller of it, and a future GUI is a second caller rather than a second
@@ -57,8 +70,9 @@ import { mkdirSync, rmSync, statSync } from 'node:fs';
 import { dirname, extname, resolve } from 'node:path';
 
 import { DRAWN_TYPES } from './assemble.js';
-import { DEFAULT_KIT, BrandError, applyBrand, listBrandKits } from './brand.js';
-import { OverlayError, overlayFrame, planOverlays } from './overlays.js';
+import { DEFAULT_KIT, BrandError, applyBrand, listBrandKits, readBrandKit } from './brand.js';
+import { framesOf, sceneFrames, secondsOf, shownSeconds, startFrames } from './formats.js';
+import { OverlayError, fontFile, overlayFrame, planOverlays } from './overlays.js';
 import {
   PROJECT_FILE,
   ROUGH_CUT_FILE,
@@ -76,6 +90,18 @@ import {
  * else, or for a wrapper script of some kind.
  */
 export const DEFAULT_RENDERER = 'ffmpeg';
+
+/**
+ * How long a render may run before this tree stops it: an hour.
+ *
+ * A render is minutes of work rather than the seconds a preview is, so a limit set near the length of
+ * a delivery would kill a slow machine that was working; a wedged encoder, on the other hand, never
+ * finishes at all, and waiting for one is the promise nobody can keep. An hour is past every film
+ * this engine plans and short of forever, and it is a default a caller may name another value for:
+ * nothing here can know what a stated-quality render of a feature-length cut takes on the machine in
+ * front of it.
+ */
+export const DEFAULT_RENDER_LIMIT_MS = 60 * 60 * 1000;
 
 /** Where a preview lands: beside the cut it was made from, because a preview is not a deliverable. */
 export const PREVIEW_FILE = 'edit/preview.mp4';
@@ -173,6 +199,19 @@ function durationOf(scene) {
 /** Seconds as a timeline places them, so `0.1 + 0.2` is `0.3` and not `0.30000000000000004`. */
 function round(value) {
   return Math.round(value * PRECISION) / PRECISION;
+}
+
+/**
+ * The frames a fade between two scenes lasts: `FADE_SECONDS` at the film's rate, and never more than
+ * half of either scene.
+ *
+ * Whole frames, because a fade is a join on the same grid as the scenes it joins - a transition of
+ * half a frame is one the encoder would place wherever it liked, and the total it leaves would drift
+ * off the grid by a sliver at every fade in the film.
+ */
+function fadeFrames(before, after, fps) {
+  const stated = framesOf(FADE_SECONDS, fps) ?? 0;
+  return Math.max(0, Math.min(stated, Math.floor(before / 2), Math.floor(after / 2)));
 }
 
 /** Whether a path is a file that is really there. */
@@ -281,10 +320,10 @@ export function scaleFrame(frame, longEdge) {
 /**
  * A rectangle `src/overlays.js` measured, as the same rectangle in the frame this film is drawn in.
  *
- * That module places a card against the project's `output.resolution` while a preview is drawn at
- * `PREVIEW_LONG_EDGE` on its long edge, so its own numbers would put a line below the preview's frame.
- * The two frames hold one shape - `scaleFrame` scales a film rather than cropping it - so the rectangle
- * is the same placement at another size, not a second opinion about where text sits.
+ * That module places a card against the picture the project's ratio is fitted inside, which is the frame
+ * an export is drawn in, while a preview is `scaleFrame`d down to `PREVIEW_LONG_EDGE` - so its own
+ * numbers would put a line below the preview's frame. The two frames hold one shape, so the rectangle is
+ * the same placement at another size, not a second opinion about where text sits.
  */
 function scaleRect(rect, from, to) {
   const across = to.width / from.width;
@@ -296,6 +335,17 @@ function scaleRect(rect, from, to) {
     width: Math.round(rect.width * across),
     height: Math.round(rect.height * down),
   };
+}
+
+/**
+ * A length `src/overlays.js` measured in pixels, in the frame this film is drawn in.
+ *
+ * The same factor `scaleRect` applies, for the numbers that are not a rectangle: how tall a line of type
+ * is and how far apart two rows sit. A preview that scaled the rectangle and not these would draw the
+ * delivery's type inside the preview's box.
+ */
+function scalePixels(value, from, to) {
+  return Math.round(value * (to.height / from.height));
 }
 
 /**
@@ -455,10 +505,10 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   for (const entry of scheduled) {
     const id = statedText(entry?.id);
     const scene = id === null ? undefined : byId.get(id);
-    const start = statedSeconds(entry?.start_seconds);
-    const duration = durationOf(scene);
+    const start = startFrames(entry?.start_frame);
+    const frames = sceneFrames(entry?.frames) ?? framesOf(durationOf(scene), fitted.fps);
 
-    if (scene === undefined || id === null || start === null || duration === null) continue;
+    if (scene === undefined || id === null || start === null || frames === null) continue;
 
     const drawn = DRAWN_TYPES.includes(scene?.visual?.type);
     const named = statedText(scene?.visual?.source);
@@ -476,8 +526,10 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
 
     scenes.push({
       id,
-      start_seconds: round(start),
-      duration_seconds: duration,
+      start_frame: start,
+      frames,
+      start_seconds: shownSeconds(start, fitted.fps),
+      duration_seconds: shownSeconds(frames, fitted.fps),
       transition_in: transition === 'fade' ? 'fade' : 'cut',
       drawn,
       path: drawn ? null : named,
@@ -491,26 +543,29 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     );
   }
 
-  // The joins, and the length the film really has: a fade overlaps the two scenes it joins, so a film
-  // with fades in it is that much shorter than the schedule the cut wrote.
+  // The joins, and the length the film really has, counted in frames: a fade overlaps the two scenes
+  // it joins, so a film with fades in it is that much shorter than the schedule the cut wrote - and
+  // because every number here is a frame, no join rounds and no sum drifts off the grid.
   const joins = [];
-  let at = scenes[0].duration_seconds;
+  let at = scenes[0].frames;
 
   scenes.forEach((scene, index) => {
     if (index === 0) return;
 
     if (scene.transition_in !== 'fade') {
       joins.push({ index, kind: 'cut' });
-      at = round(at + scene.duration_seconds);
+      at += scene.frames;
       return;
     }
 
-    const overlap = round(
-      Math.min(FADE_SECONDS, scenes[index - 1].duration_seconds / 2, scene.duration_seconds / 2),
-    );
-    const offset = round(at - overlap);
-    joins.push({ index, kind: 'fade', overlap, offset });
-    at = round(offset + scene.duration_seconds);
+    const overlap = fadeFrames(scenes[index - 1].frames, scene.frames, fitted.fps);
+    joins.push({
+      index,
+      kind: 'fade',
+      overlap: secondsOf(overlap, fitted.fps),
+      offset: secondsOf(at - overlap, fitted.fps),
+    });
+    at = at - overlap + scene.frames;
   });
 
   const audio = { narration: null, music: null };
@@ -531,38 +586,48 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     };
   }
 
-  // The overlays are read, not recomputed: `src/overlays.js` owns where a caption sits and whether it
-  // fits, and a plan that placed text a second way would be the second opinion its header refuses.
-  let overlays;
-  try {
-    overlays = planOverlays({ dir: loaded.dir });
-  } catch (error) {
-    if (error instanceof OverlayError) throw new RenderError(error.message, error);
-    throw error;
-  }
-  for (const finding of overlays.findings) addFinding(finding);
-
-  // The kit is read for the reason the overlays are: `src/brand.js` decides what a kit states and where
-  // its card sits, and a plan that placed a colour or a card a second way would be the opinion its header
-  // refuses. The read is guarded by `listBrandKits`, because a project that wrote no kit has none rather
-  // than a fault while `applyBrand` refuses a name no file carries - `DEFAULT_KIT` is the name
-  // `docs/formats.md` gives a caller who names none. The frame handed over is the one this film is drawn
-  // in rather than the project's resolution, so a preview places the card that fits the preview.
+  // The kit is read first, because the type it names is what a caption is measured in: `fontFile` is
+  // the one rule for "the first font that names a file", and that file is what `drawtext` is handed
+  // below, so the budget a caption is wrapped to and the size it is drawn at come from one file. The
+  // read is guarded by `listBrandKits`, because a project that wrote no kit has none rather than a
+  // fault while `applyBrand` refuses a name no file carries - `DEFAULT_KIT` is the name
+  // `docs/formats.md` gives a caller who names none. The frame handed over is the one this film is
+  // drawn in rather than the project's resolution, so a preview places the card that fits the preview.
   let brand = null;
+  let typeFile = null;
   if (listBrandKits({ dir: loaded.dir }).length > 0) {
     try {
+      typeFile = fontFile(readBrandKit({ dir: loaded.dir, name: DEFAULT_KIT }).kit?.fonts, loaded.dir);
       brand = applyBrand({
         dir: loaded.dir,
         name: DEFAULT_KIT,
-        frame: overlayFrame({ output: { resolution: frame.resolution } }),
+        frame: overlayFrame({ output: { resolution: frame.resolution } }, { font: typeFile }),
       });
     } catch (error) {
       if (error instanceof BrandError) throw new RenderError(error.message, error);
       throw error;
     }
-
-    for (const finding of brand.findings) addFinding(finding);
   }
+
+  // The overlays are read, not recomputed: `src/overlays.js` owns where a caption sits and whether it
+  // fits, and a plan that placed text a second way would be the second opinion its header refuses.
+  // They are wrapped to the budget the kit's own type allows, and a project that wrote no kit gets the
+  // estimate that module documents rather than a film whose captions were measured by nobody. The theme
+  // is the kit's, resolved against the frame this film is drawn in, so the stroke and the box below are
+  // the pixels this frame is drawn at - and `src/overlays.js` re-derives the band and the line height
+  // for its own frame, the way a card's rectangle is scaled rather than placed twice.
+  let overlays;
+  try {
+    overlays = planOverlays({ dir: loaded.dir, font: typeFile, theme: brand?.captions ?? null });
+  } catch (error) {
+    if (error instanceof OverlayError) throw new RenderError(error.message, error);
+    throw error;
+  }
+
+  // Overlay findings before the kit's, the order this report has always made them in, even though the
+  // kit is read first: one project's faults are one list rather than two runs' worth.
+  for (const finding of overlays.findings) addFinding(finding);
+  for (const finding of brand?.findings ?? []) addFinding(finding);
 
   // The cards ride the same report, moved into the frame this film is drawn in: the rectangle
   // `src/overlays.js` measured against the project's resolution is that module's answer, and
@@ -570,19 +635,26 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
   const titles = overlays.titles.map((layer) => ({
     ...layer,
     rect: layer.rect === null ? null : scaleRect(layer.rect, overlays.frame, frame),
+    line_height: scalePixels(layer.line_height, overlays.frame, frame),
+    row_height: scalePixels(layer.row_height, overlays.frame, frame),
   }));
 
   // The film ends where the kit says it does. The card is one more segment, pushed before anything
   // reads the length rather than added to the end of a render: `duration_seconds` below, the `-t`
   // `renderArgv` closes the output at and the record `src/export.js` writes all read that one number.
   // Its words are a layer of `titles` because that is what `filterText` draws, and its join is the
-  // `cut` the loop above makes between two scenes - no second way to append a segment.
-  const endCard = endCardSegment(brand, at);
+  // `cut` the loop above makes between two scenes - no second way to append a segment. Its length is
+  // the kit's own, in the seconds the card states, because a brand is not a cut: what is counted in
+  // frames here is the film the cut places, and the card is a segment appended after it.
+  const cutEnd = shownSeconds(at, fitted.fps);
+  const endCard = endCardSegment(brand, cutEnd);
+  let total = cutEnd;
+
   if (endCard !== null) {
     scenes.push(endCard.scene);
     titles.push(endCard.layer);
     joins.push({ index: scenes.length - 1, kind: 'cut' });
-    at = round(at + endCard.scene.duration_seconds);
+    total = cutEnd + endCard.scene.duration_seconds;
   }
 
   // A card with no type to draw it in is the one absence a renderer cannot paint over, and a kit that
@@ -593,8 +665,25 @@ export function planRender({ dir, aspect_ratio = null, longEdge = null, path = P
     addFinding(missingFont(brand.relative));
   }
 
-  const captions = { enabled: overlays.captions.enabled, cues: overlays.captions.cues };
-  const duration_seconds = round(at);
+  const captions = {
+    enabled: overlays.captions.enabled,
+    // The lines ride the report the way the cards do, moved into the frame this film is drawn in: the
+    // rectangle `src/overlays.js` measured against the project's resolution is that module's answer, and
+    // `filterText` draws it rather than measuring the words a second time.
+    cues: overlays.captions.cues.map((layer) => ({
+      ...layer,
+      rect: layer.rect === null ? null : scaleRect(layer.rect, overlays.frame, frame),
+      line_height: scalePixels(layer.line_height, overlays.frame, frame),
+      row_height: scalePixels(layer.row_height, overlays.frame, frame),
+    })),
+    // What those lines are drawn in: the theme the kit states, resolved by `src/brand.js` against this
+    // frame, or the band and line height this build has always drawn with when no kit states one.
+    theme: overlays.captions.theme,
+    // Whether those lines were wrapped to a measurement of the kit's own type or to the estimate: a
+    // film whose captions were placed by nobody's metrics is a different fact from one that was.
+    measured: overlays.frame.measured,
+  };
+  const duration_seconds = round(total);
   const absolute = resolve(loaded.dir, path);
 
   const plan = {
@@ -667,9 +756,8 @@ function escapeGraph(value) {
 /**
  * The type a card is drawn in, as the option `drawtext` takes - or `null` for a kit that names no font.
  *
- * The first font that names a file wins, made absolute the way every other input is, because the
- * renderer runs in the project directory but a caller running the same argv elsewhere would find a
- * relative path only by luck. Its separators become forward slashes on the way in: the graph reads a
+ * The file is `fontFile`'s answer, the same one a caption's budget is measured in, so what wraps a
+ * card is what draws it. Its separators become forward slashes on the way in: the graph reads a
  * backslash as an escape at both levels it parses, so a Windows path travels as `C:/dir/file.ttf` and
  * arrives as the file it names - which a renderer on this machine was asked, rather than assumed. A
  * family with no file is a type the renderer may already have, which `docs/formats.md` calls not a
@@ -677,11 +765,9 @@ function escapeGraph(value) {
  */
 function titleFont(brand) {
   const fonts = Array.isArray(brand?.fonts) ? brand.fonts : [];
-  const filed = fonts.find((font) => typeof font.path === 'string' && font.path !== '');
-  if (filed !== undefined) {
-    const path = resolve(brand.dir, filed.path).split('\\').join('/');
-    return `fontfile=${escapeGraph(path)}`;
-  }
+  const filed = brand === null ? null : fontFile(fonts, brand.dir);
+
+  if (filed !== null) return `fontfile=${escapeGraph(filed.split('\\').join('/'))}`;
 
   const named = fonts.find((font) => typeof font.family === 'string' && font.family !== '');
   return named === undefined ? null : `font=${escapeGraph(named.family)}`;
@@ -744,12 +830,38 @@ function endCardSegment(brand, start_seconds) {
  *
  * A line rather than a layer because a newline cannot travel inside a filtergraph option - the graph
  * would have to carry a raw one - and because each line then lands on the row that module reserved for
- * it: the rectangle is as many lines high as the layer holds, so one line of it is one line height,
- * at whichever size the rectangle was measured. `expansion=none` because a card is words a person
- * wrote - a `%` in one is a percent sign, not the start of a template.
+ * it. The size a line is drawn at and the distance between two rows are two numbers a layer states, and
+ * they are the same one until a theme's box asks for room the type does not need: a boxed caption draws
+ * its type at the line height and puts its rows further apart, so no box paints over the line above it.
+ * `expansion=none` because a card is words a person wrote - a `%` in one is a percent sign, not the start
+ * of a template.
+ *
+ * `theme` is the caption theme, and the three options it can add are the whole of what a theme draws:
+ * `borderw=` for the stroke, widened by `bordercolor=` when the kit names a role for it, and `box=1`
+ * with `boxcolor=` and `boxborderw=` for the background behind the words. A card is drawn in none of
+ * them - it is the film's own words rather than a caption's - so a caller that names no theme emits the
+ * option list this build has always emitted, byte for byte, which is what keeps a project that states no
+ * theme rendering as it did. A background with no colour resolved draws no box, because `drawtext` would
+ * fill it with its own default rather than with a colour nobody named.
  */
-function drawtexts(layer, { color, font }) {
-  const size = Math.round(layer.rect.height / layer.lines.length);
+function drawtexts(layer, { color, font, theme = null }) {
+  const size = layer.line_height ?? Math.round(layer.rect.height / layer.lines.length);
+  const row = layer.row_height ?? size;
+  const stroke =
+    theme === null || theme.stroke.width <= 0
+      ? []
+      : [
+          `borderw=${theme.stroke.width}`,
+          ...(theme.stroke.color === null ? [] : [`bordercolor=${escapeGraph(theme.stroke.color)}`]),
+        ];
+  const box =
+    theme === null || theme.background.color === null
+      ? []
+      : [
+          'box=1',
+          `boxcolor=${escapeGraph(theme.background.color)}`,
+          ...(theme.background.margin > 0 ? [`boxborderw=${theme.background.margin}`] : []),
+        ];
 
   return layer.lines.map((line, index) =>
     `drawtext=${[
@@ -757,8 +869,10 @@ function drawtexts(layer, { color, font }) {
       ...(font === null ? [] : [font]),
       `fontsize=${size}`,
       `fontcolor=${escapeGraph(color)}`,
+      ...stroke,
+      ...box,
       `x=${layer.rect.x}`,
-      `y=${layer.rect.y + index * size}`,
+      `y=${layer.rect.y + index * row}`,
       'expansion=none',
     ].join(':')}`,
   );
@@ -776,18 +890,29 @@ function drawtexts(layer, { color, font }) {
  * for exactly the seconds that scene is and a fade takes them up with the frame they sit on - no time
  * arithmetic, and nothing to go wrong when a fade shortens the film. The kit's end card is a scene of
  * its own for the same reason: the words are up for exactly the seconds the card is held, and the
- * segment that holds them is the one `duration_seconds` counts.
+ * segment that holds them is the one `duration_seconds` counts. A caption rides the scene it captions
+ * on the same fact - a cue's window is its scene's, so a line is up for exactly the seconds that scene
+ * is in the film, at whatever size the theme draws it.
  */
 export function filterText(plan) {
   const { frame } = plan;
   const lines = [];
   const font = titleFont(plan.brand);
   const cards = new Map();
+  const cues = new Map();
 
   // One card per scene: a drawn scene states one `on_screen_text`, and a layer that did not fit keeps
   // no rectangle to be drawn in - its `overlay-overflow` finding is the whole of what it says.
   for (const layer of plan.titles ?? []) {
     if (layer.placed && layer.rect !== null && !cards.has(layer.scene)) cards.set(layer.scene, layer);
+  }
+
+  // One caption per scene, on the same rule: a cue that did not fit is reported and not drawn. The cut's
+  // captions are drawn here rather than by a `subtitles` filter, because where a line sits and what it is
+  // drawn in are this plan's answers - the filter would place text a second way, and the sidecar
+  // `src/export.js` writes stays the text a player or an upload form reads.
+  for (const layer of plan.captions?.enabled === true ? plan.captions.cues : []) {
+    if (layer.placed && layer.rect !== null && !cues.has(layer.scene)) cues.set(layer.scene, layer);
   }
 
   plan.scenes.forEach((scene, index) => {
@@ -803,6 +928,14 @@ export function filterText(plan) {
 
     const card = cards.get(scene.id);
     if (card !== undefined) chain.push(...drawtexts(card, { color: layerColor(plan, card), font }));
+
+    const cue = cues.get(scene.id);
+    if (cue !== undefined) {
+      // The theme's colour where it names one, and then the film's text role and this build's constant -
+      // the one order `layerColor` keeps for every other layer of the film.
+      const theme = plan.captions.theme ?? null;
+      chain.push(...drawtexts(cue, { color: theme?.color ?? layerColor(plan, cue), font, theme }));
+    }
 
     if (index === 0 && scene.transition_in === 'fade') {
       chain.push(`fade=t=in:st=0:d=${round(Math.min(FADE_SECONDS, scene.duration_seconds / 2))}`);
@@ -950,16 +1083,78 @@ export function renderArgv({ plan, renderer = DEFAULT_RENDERER, quality = DELIVE
 }
 
 /**
- * Run the program once, and settle when it exits.
+ * A limit as a person reads it: the option is milliseconds, and the sentence about it is prose.
+ *
+ * The default is stated in hours because that is how long a render of a whole film is spoken about;
+ * a caller who names a shorter one in a test sees the number it named, because a sentence that
+ * rounded a 200 ms limit to "1 minute" would be a sentence about a different run.
+ */
+function limitWords(limitMs) {
+  if (limitMs < 60_000) return `${limitMs} ms`;
+  if (limitMs % 3_600_000 === 0) {
+    const hours = limitMs / 3_600_000;
+    return `${hours} hour${hours === 1 ? '' : 's'}`;
+  }
+  const minutes = Math.round(limitMs / 60_000);
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+/** A limit a caller names is a number of milliseconds, or it is the caller's own bug. */
+function limitOf(limitMs) {
+  if (typeof limitMs !== 'number' || !Number.isFinite(limitMs) || limitMs < 1) {
+    throw new TypeError(`a render limit is a number of milliseconds, at least 1, not ${show(limitMs)}`);
+  }
+  return limitMs;
+}
+
+/**
+ * What a renderer says when it has no face to draw the words with.
+ *
+ * `ffmpeg` builds its type through fontconfig, so a machine with the program and no fonts installed
+ * answers a `drawtext` with `Fontconfig error: Cannot load default config file` and a non-zero exit -
+ * another program's crash, in another program's words, for this build's own absence (#8). The patterns
+ * are the ways that absence is spelled, because the message differs by platform and by build.
+ */
+const NO_FACE = /fontconfig|no fonts? (?:were )?found|cannot load default config/i;
+
+/**
+ * The scenes whose words a render will draw, in the order the plan holds them - or nothing for a film
+ * with no type in it at all.
+ *
+ * The list is what turns a missing face into a sentence about a project rather than about a machine: a
+ * card or a caption names the scene to look at, and a film that draws neither never asks a renderer for
+ * a font, so it renders on a machine that has none.
+ */
+function drawnWords(plan) {
+  const scenes = new Set();
+
+  for (const layer of plan.titles ?? []) if (layer.placed) scenes.add(layer.scene);
+  for (const layer of plan.captions?.enabled === true ? plan.captions.cues : []) {
+    if (layer.placed) scenes.add(layer.scene);
+  }
+
+  return [...scenes];
+}
+
+/**
+ * Run the program once, and settle when it exits - or stop it when it has had its hour.
  *
  * The last few lines it printed are kept, because a renderer's own words about a filter it would not
  * parse are what a person can act on, while an exit code on its own is a number nobody can. A command
  * this machine does not have is not the platform's `<command> is not recognized` - it is the refusal
  * that names the program and the way to point at another one.
+ *
+ * `limitMs` is the promise this function keeps that the old one could not: a program that never
+ * exits is killed rather than waited for, and the run ends on its own terms with a refusal naming the
+ * program and the limit. The kill is the whole of it - no second escalation - because a program that
+ * will not die is a machine's problem rather than this tree's. What the program printed is read in
+ * the `close` handler either way, so the words quoted are whole lines rather than a buffer cut in
+ * half by the clock.
  */
-function spawnProgram({ command, args, dir, id }) {
+function spawnProgram({ command, args, dir, id, limitMs, words = [] }) {
   return new Promise((settle, refuse) => {
     let said = '';
+    let gaveUp = false;
 
     const keep = (text) => {
       said = `${said}\n${text}`.split('\n').filter((part) => part !== '').slice(-SAID_LINES).join('\n');
@@ -981,7 +1176,17 @@ function spawnProgram({ command, args, dir, id }) {
     started.stdout.on('data', listen);
     started.stderr.on('data', listen);
 
+    // The clock the program is held to. It is cleared wherever the run settles - an `error` and a
+    // `close` both - because a timer still pending would keep the run, and a test's process, alive for
+    // the whole of a limit after the answer was already known.
+    const clock = setTimeout(() => {
+      gaveUp = true;
+      started.kill();
+    }, limitMs);
+    const stopClock = () => clearTimeout(clock);
+
     started.on('error', (error) => {
+      stopClock();
       refuse(
         error.code === 'ENOENT'
           ? new RenderError(
@@ -993,12 +1198,31 @@ function spawnProgram({ command, args, dir, id }) {
     });
 
     started.on('close', (code) => {
+      stopClock();
+
+      // A program that finished as the clock fired is a render rather than a timeout: the race is
+      // real, and the file it wrote is the one that was asked for.
+      if (gaveUp && code !== 0) {
+        refuse(
+          new RenderError(
+            `${id}: ${show(command)} did not finish within ${limitWords(limitMs)} - this run stopped it rather than wait; ${said === '' ? 'it said nothing' : said}`,
+          ),
+        );
+        return;
+      }
+
       if (code === 0) {
         settle();
         return;
       }
       refuse(
-        new RenderError(`${id}: ${show(command)} exited ${code} - ${said === '' ? 'it said nothing' : said}`),
+        new RenderError(
+          words.length > 0 && NO_FACE.test(said)
+            ? `${id}: render-font-missing - ${words.join(', ')} ${words.length === 1 ? 'draws' : 'draw'} ` +
+              'words and this machine has no font to draw them in: name a face at fonts[].path in the ' +
+              `kit, or install one. The renderer said: ${said}`
+            : `${id}: ${show(command)} exited ${code} - ${said === '' ? 'it said nothing' : said}`,
+        ),
       );
     });
   });
@@ -1012,11 +1236,18 @@ function spawnProgram({ command, args, dir, id }) {
  * per line - the shape `validate` prints, because it is the same person reading.
  *
  * A render that failed removes the output it started and leaves an earlier one alone: the file in
- * `exports/` is then either the last film that finished or no film at all.
+ * `exports/` is then either the last film that finished or no film at all. A render stopped at its
+ * limit is a render that failed, so it leaves the same nothing behind.
+ *
+ * `limitMs` bounds the program: a renderer that has not finished within it is killed, and the run is
+ * refused with the program, the limit and the last lines it printed. `previewProject` and
+ * `exportProject` keep the default, which is the hour `DEFAULT_RENDER_LIMIT_MS` states.
  *
  * Throws `RenderError` for everything `planRender` refuses, for a program that is not on the machine,
- * a non-zero exit and an exit that wrote nothing; `ProjectError` from `readProject`; and `TypeError`
- * for a renderer that is not a program and a dir that is not a path.
+ * a non-zero exit, an exit that wrote nothing, a renderer that could not load a face while the film had
+ * words in it, and a program that did not finish in time; `ProjectError` from `readProject`; and
+ * `TypeError` for a renderer that is not a program, a dir that is not a path and a limit that is not a
+ * number of milliseconds.
  */
 export async function renderProject({
   dir,
@@ -1025,6 +1256,7 @@ export async function renderProject({
   path = PREVIEW_FILE,
   renderer = DEFAULT_RENDERER,
   quality = DELIVERY_QUALITY,
+  limitMs = DEFAULT_RENDER_LIMIT_MS,
 } = {}) {
   const plan = planRender({ dir, aspect_ratio, longEdge, path });
 
@@ -1033,12 +1265,20 @@ export async function renderProject({
   }
 
   const program = programOf(renderer);
+  const limit = limitOf(limitMs);
   const existed = isFile(plan.path);
   const { args } = renderArgv({ plan, renderer: program, quality });
 
   try {
     mkdirSync(dirname(plan.path), { recursive: true });
-    await spawnProgram({ command: program.command, args, dir: plan.dir, id: plan.relative });
+    await spawnProgram({
+      command: program.command,
+      args,
+      dir: plan.dir,
+      id: plan.relative,
+      limitMs: limit,
+      words: drawnWords(plan),
+    });
 
     if (!isFile(plan.path)) {
       throw new RenderError(

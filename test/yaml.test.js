@@ -36,7 +36,7 @@ test('every worked example is written back byte for byte', () => {
 test('the examples read as typed values, in the order the file lists the keys', () => {
   const [project, storyboard, roughCut] = examples().map((block) => toValue(parse(block)));
 
-  assert.equal(project.schema_version, 1);
+  assert.equal(project.schema_version, 2);
   assert.equal(project.title, 'Spring feature launch');
   assert.equal(project.target_duration_seconds, 30);
   assert.deepEqual(Object.keys(project.output), ['aspect_ratio', 'resolution', 'fps', 'subtitles']);
@@ -56,7 +56,8 @@ test('the examples read as typed values, in the order the file lists the keys', 
   );
 
   assert.equal(roughCut.storyboard, 'storyboard.yaml');
-  assert.equal(roughCut.scenes[2].start_seconds, 12);
+  assert.equal(roughCut.fps, 24, 'the rate the cut counts its frames at is a number too');
+  assert.equal(roughCut.scenes[2].start_frame, 288, 'and a start is a whole frame, not a decimal time');
   assert.equal(roughCut.audio.music_gain_db, -18, 'a negative number keeps its sign');
   assert.equal(roughCut.captions.enabled, true);
 });

@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 import { initProject } from '../src/init.js';
 import { ProjectError } from '../src/project.js';
+import { updateScene } from '../src/storyboard.js';
 import {
   ASSET_PRESENCE,
   IDENTITY_FIELDS,
@@ -80,6 +81,13 @@ function fixture(
   if (roughCut !== null) put(dir, 'edit/rough-cut.yaml', roughCut);
   for (const rel of media) put(dir, rel, '');
 
+  // An approval is a fact about bytes, so the worked example's `ready` scene is approved here the way
+  // a person approves one - once its file is on disk. A fixture that moved the scene to another state
+  // is left alone, because there is nothing to approve.
+  if (storyboard !== null && readFileSync(join(dir, 'storyboard.yaml'), 'utf8').includes('status: ready')) {
+    updateScene(dir, 'scene-02', { 'visual.status': 'ready' });
+  }
+
   return dir;
 }
 
@@ -98,7 +106,7 @@ test('the report names the project, its title, and every setting with the layer 
 
   const lines = out.stdout.trimEnd().split('\n');
   assert.equal(lines[0], 'spring-launch  "Spring launch"', 'the directory and the title it carries');
-  assert.equal(lines[1], 'schema_version 1', 'a project with no template says so by saying nothing');
+  assert.equal(lines[1], 'schema_version 2', 'a project with no template says so by saying nothing');
   assert.ok(lines.includes('settings'), 'the settings are a section of their own');
   assert.ok(lines.includes('scenes'));
   assert.equal(lines.at(-1), '0 scenes, no media named yet', 'a project with no storyboard says so');
@@ -122,7 +130,7 @@ test('the settings read in the order docs/formats.md prints them, and the projec
   assert.equal(report.name, dir.split(/[\\/]/).pop());
   assert.equal(report.title, 'Spring feature launch');
   assert.equal(report.template, 'product-ad');
-  assert.equal(report.schemaVersion, 1);
+  assert.equal(report.schemaVersion, 2);
   assert.equal(report.dir, dir, 'the report names the directory it read');
 });
 

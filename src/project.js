@@ -4,9 +4,10 @@
 // Two halves, and the difference between them is the whole point of this module:
 //
 //   readProject     the files a person wrote, as the plain data they hold, plus every media
-//                   reference resolved against the project directory. A file that cannot be read
-//                   or that the YAML subset refuses is a `ProjectError` naming the file - the
-//                   reader cannot hand a caller half a project and let it guess at the rest.
+//                   reference resolved against the project directory. A file that cannot be read,
+//                   that the YAML subset refuses, or that states a `schema_version` this build does
+//                   not read is a `ProjectError` naming the file - the reader cannot hand a caller
+//                   half a project and let it guess at the rest.
 //   validateProject what is wrong with what was read: findings returned as data, in file order,
 //                   never a throw. `validate` has to report three faults at once, and "the
 //                   duration is zero" is not an exceptional condition - it is the answer.
@@ -18,10 +19,20 @@
 // This module reads no file of its own choosing and no flag. `src/` is the engine, the CLI is one
 // caller of it, and a future GUI is a second caller rather than a second pipeline.
 
-import { readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative as relativeTo, resolve } from 'node:path';
 
-import { VISUAL_TYPES } from './formats.js';
+import {
+  APPROVAL_KEY,
+  SCHEMA_VERSION,
+  VISUAL_TYPES,
+  approvalValue,
+  convertCut,
+  cutRate,
+  rateOf,
+  unsupportedVersion,
+} from './formats.js';
 import { YamlError, parse, toValue } from './yaml.js';
 
 /** The three files a project is made of, at the paths `docs/formats.md` gives them. */
@@ -59,6 +70,10 @@ export class ProjectError extends Error {
  * Absent is the caller's decision: `project.yaml` is required and a missing one is an error, while
  * a project halfway through planning has no storyboard yet and that is a state to report, not one
  * to refuse.
+ *
+ * A file stating a `schema_version` above this build's is a `ProjectError` and not a tree, for the
+ * reason the header gives: the fields such a file carries are ones nothing here has a name for, so
+ * reading it as this version would be a rewrite that drops them.
  */
 function readTree(dir, file) {
   let text;
@@ -69,12 +84,36 @@ function readTree(dir, file) {
     throw new ProjectError(`${file}: ${error.message}`, error);
   }
 
+  let data;
   try {
-    return toValue(parse(text));
+    data = toValue(parse(text));
   } catch (error) {
     if (error instanceof YamlError) throw new ProjectError(`${file}: ${error.message}`, error);
     throw error;
   }
+
+  const refused = versionRefusal(file, data);
+  if (refused !== null) throw new ProjectError(refused);
+  return data;
+}
+
+/**
+ * The sentence a file stating a version this build does not read earns, or `null` when it reads.
+ *
+ * Both numbers are in it - the version the file states and the one this build writes - because the
+ * person reading it has to decide whether to update the tool or to open the project with the build
+ * that wrote it, and a refusal naming one number leaves them guessing at the other.
+ *
+ * Exported because `src/storyboard.js` reads `storyboard.yaml` through its own door - the tree an
+ * edit prints the file back from - and one file refused in two wordings would be two rules.
+ */
+export function versionRefusal(file, data) {
+  const stated = unsupportedVersion(data);
+  if (stated === null) return null;
+  return (
+    `${file}: schema_version ${stated} is newer than ${SCHEMA_VERSION}, the version this build ` +
+    'writes - open the project with the ClipSpindle that wrote it'
+  );
 }
 
 /**
@@ -128,12 +167,60 @@ function collectMedia(dir, storyboard, roughCut) {
 }
 
 /**
+ * The cut as this build reads it: frames, and the rate they are counted at - or `undefined` when the
+ * project has no cut at all, which is a state rather than a fault.
+ *
+ * A cut states the rate its own numbers are counted at, because two rates are two grids: a cut written
+ * while the project drew at `24` and read by a project that now draws at `30` is a film re-timed by the
+ * difference, and a reader that quietly used the project's number would be the one doing it. So a cut
+ * at this build's version is read only when the two agree, and a cut at `1` - which states no rate and
+ * no length of its own - is converted once, at the rate the project states.
+ *
+ * The refusals live here, beside `versionRefusal`, for the reason that one does: every caller reads a
+ * project through this door, so the sentence a person meets is the same one whichever verb they ran.
+ */
+function readCut(root, project, storyboard) {
+  const cut = readTree(root, ROUGH_CUT_FILE);
+  if (cut === undefined) return undefined;
+
+  const stated = cutRate(cut);
+  const drawn = rateOf(project?.output?.fps);
+
+  if (stated !== null && stated !== drawn) {
+    throw new ProjectError(
+      `${ROUGH_CUT_FILE}: fps ${stated} is not the rate ${PROJECT_FILE} states ` +
+        `(${drawn === null ? 'none' : drawn}) - a cut counts its frames at the rate the film is ` +
+        'drawn at, so assemble the cut again rather than reading one grid as the other',
+    );
+  }
+
+  if (drawn === null) {
+    throw new ProjectError(
+      `${ROUGH_CUT_FILE}: holds a cut and ${PROJECT_FILE} states no output.fps - a cut places every ` +
+        'scene on a frame, so the rate those frames are counted at is the project\'s to state',
+    );
+  }
+
+  return convertCut({ cut, storyboard, fps: drawn });
+}
+
+/**
  * Load the project in `dir`.
  *
  * Returns `{ dir, project, storyboard, roughCut, media }`: `dir` absolute, the three files as the
- * data they hold with nothing added, and `media` holding each reference as written, the path it
- * resolves to, and whether it left the project. Nothing in the returned data is rewritten, so a
- * storyboard can be read, changed and written back without carrying fields that were never in it.
+ * data they hold, and `media` holding each reference as written, the path it resolves to, and
+ * whether it left the project. Nothing in the returned data is rewritten, so a storyboard can be
+ * read, changed and written back without carrying fields that were never in it - with two
+ * exceptions, and neither is a field: the cut is read as frames (`readCut`), because a file that
+ * stated seconds would re-time the film by the rate on the way in; and a scene's status is read as
+ * the bytes agree with it (`witnessed`), because `ready` is an approval and an approval that names
+ * other bytes is not one. Both are readings of a value the file already holds rather than values
+ * this module adds.
+ *
+ * Throws `ProjectError` for a directory that is not a project, for a file that will not read, for a
+ * file stating a `schema_version` this build does not read, and for a cut whose rate is not the
+ * project's - so every caller of this function, from `status` to the interface, reports one sentence
+ * rather than a stack.
  */
 export function readProject(dir) {
   const root = resolve(dir);
@@ -141,12 +228,12 @@ export function readProject(dir) {
   if (project === undefined) throw new ProjectError(`${root}: no ${PROJECT_FILE}`);
 
   const storyboard = readTree(root, STORYBOARD_FILE);
-  const roughCut = readTree(root, ROUGH_CUT_FILE);
+  const roughCut = readCut(root, project, storyboard);
 
   return {
     dir: root,
     project,
-    storyboard: storyboard ?? null,
+    storyboard: witnessed(root, storyboard) ?? null,
     roughCut: roughCut ?? null,
     media: collectMedia(root, storyboard, roughCut),
   };
@@ -159,6 +246,123 @@ function isFile(path) {
   } catch {
     return false;
   }
+}
+
+/** The buffer an approval's digest is read in: one chunk at a time, so a long take is never held whole. */
+const DIGEST_CHUNK = 64 * 1024;
+
+/**
+ * The absolute path a project-relative reference resolves to, or `null` when it leaves the project.
+ *
+ * The three lines `mediaEntry` splits into fields, for the callers that need only the answer: a path
+ * that climbs out with `..` is not one this tool reads, so no approval ever names a file outside.
+ */
+function insideProject(dir, reference) {
+  const absolute = resolve(dir, reference);
+  const back = relativeTo(dir, absolute);
+  return back.startsWith('..') || isAbsolute(back) ? null : absolute;
+}
+
+/** The `sha256` of a file, read in chunks: `sha256:<hex>`, which is the form an approval states. */
+function digestOf(path) {
+  const hash = createHash('sha256');
+  const handle = openSync(path, 'r');
+
+  try {
+    const buffer = Buffer.allocUnsafe(DIGEST_CHUNK);
+    let read = readSync(handle, buffer, 0, DIGEST_CHUNK, null);
+    while (read > 0) {
+      hash.update(buffer.subarray(0, read));
+      read = readSync(handle, buffer, 0, DIGEST_CHUNK, null);
+    }
+  } finally {
+    closeSync(handle);
+  }
+
+  return `sha256:${hash.digest('hex')}`;
+}
+
+/**
+ * What approving the file a scene names would record now: its digest and its size, or `null` when
+ * there is no such file to approve.
+ *
+ * `null` rather than a refusal, for the rule `readProject` follows for absence: a scene that names no
+ * media, names one that is not there, or names one outside the project is a state the report already
+ * has a sentence for (`asset-missing`, `asset-outside-project`). An approval invented for it would be
+ * the record claiming a look nobody took.
+ */
+export function approvalFor(dir, reference) {
+  if (typeof reference !== 'string' || reference === '') return null;
+
+  const root = resolve(dir);
+  const absolute = insideProject(root, reference);
+  if (absolute === null) return null;
+
+  let size;
+  try {
+    const stat = statSync(absolute);
+    if (!stat.isFile()) return null;
+    size = stat.size;
+  } catch {
+    return null;
+  }
+
+  return { digest: digestOf(absolute), bytes: size };
+}
+
+/**
+ * Whether a recorded approval still names the bytes that are on disk.
+ *
+ * The size is read first and the digest only when it agrees, because a re-render or a replaced take
+ * almost always lands a different number of bytes: the common case is one `statSync` per approved
+ * scene rather than a whole file read.
+ */
+function approvalHolds(dir, reference, held) {
+  if (typeof reference !== 'string' || reference === '') return false;
+
+  const absolute = insideProject(dir, reference);
+  if (absolute === null) return false;
+
+  try {
+    const stat = statSync(absolute);
+    if (!stat.isFile() || stat.size !== held.bytes) return false;
+  } catch {
+    return false;
+  }
+
+  return digestOf(absolute) === held.digest;
+}
+
+/**
+ * The storyboard as its scenes now stand, which is what an approval is about: a `ready` line is read
+ * only when the approval it carries names the file that is there.
+ *
+ * Three answers, and every one of them a state `docs/formats.md` already defines. An approval that
+ * still holds is `ready`. One whose file moved, went, or was replaced is `stale` - the asset is there
+ * and the approval is of something else. A `ready` line carrying no approval at all is `needs_review`,
+ * because the file exists and nobody has said they looked at it. Every other state is left exactly as
+ * the file spells it: a scene that was never `ready` has nothing to check.
+ *
+ * A scene this does not touch comes back as the same object, so a caller comparing what it wrote with
+ * what it read sees the difference rather than a rebuilt storyboard.
+ */
+function witnessed(dir, storyboard) {
+  const scenes = Array.isArray(storyboard?.scenes) ? storyboard.scenes : null;
+  if (scenes === null) return storyboard;
+
+  let moved = false;
+  const settled = scenes.map((scene) => {
+    const visual = scene?.visual;
+    if (visual?.status !== 'ready') return scene;
+
+    const held = approvalValue(visual[APPROVAL_KEY]);
+    if (held !== null && approvalHolds(dir, visual.source, held)) return scene;
+
+    moved = true;
+    return { ...scene, visual: { ...visual, status: held === null ? 'needs_review' : 'stale' } };
+  });
+
+  return moved ? { ...storyboard, scenes: settled } : storyboard;
 }
 
 /** A value as a message shows it: a string quoted, anything else as itself. */

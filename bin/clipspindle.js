@@ -39,14 +39,13 @@ import {
   writeBrandKit,
 } from '../src/brand.js';
 import {
-  DEFAULT_FORMAT,
   EXPORT_FORMATS,
   EXPORTS_DIRECTORY,
   ExportError,
   exportProject,
   previewProject,
 } from '../src/export.js';
-import { GenerationError } from '../src/generate.js';
+import { BudgetError, GenerationError } from '../src/generate.js';
 import { InitError, initProject } from '../src/init.js';
 import { DEFAULT_JOB, JOB_ID, JobError, readJob, runJob } from '../src/jobs.js';
 import { requestCancel } from '../src/jobs/cancel.js';
@@ -54,9 +53,17 @@ import { LogError, readLog, renderLog } from '../src/logs.js';
 import { OverlayError } from '../src/overlays.js';
 import { PlanError, planProject } from '../src/planner.js';
 import { ProfileError } from '../src/profiles.js';
-import { ProjectError, readProject } from '../src/project.js';
+import {
+  ProjectError,
+  STORYBOARD_FILE,
+  approvalFor,
+  readProject,
+  sceneLabel,
+} from '../src/project.js';
 import { DEFAULT_RENDERER, RenderError } from '../src/render.js';
 import { render, status } from '../src/status.js';
+import { StoryboardError, updateScene } from '../src/storyboard.js';
+
 import { TEMPLATES } from '../src/templates/index.js';
 import { TimelineError, timelineOf, writeTimeline } from '../src/timeline.js';
 import { validate } from '../src/validate.js';
@@ -75,6 +82,8 @@ Commands:
   validate [dir]      Report what stands between a project and a run.
   status [dir]        Name the project, the setting that won in each layer, and each scene's asset.
   generate [dir]      Fill the scenes a job still owes, recording what produced each asset.
+  approve [dir] <scene>
+                      Approve a scene's asset: record the digest and the size of the file it names.
   job [dir]           Read a job's record and log: its state, its steps and what it tried.
   cancel [dir]        Ask a running job to stop at its next step.
   assemble [dir]      Build edit/rough-cut.yaml from the scenes that have an asset.
@@ -93,18 +102,25 @@ Options:
   --template <name>   init: start from a template rather than a blank project. Templates: ${Object.keys(TEMPLATES).join(', ')}
   --overwrite         plan: replace a storyboard that is already there.
   --job <name>        generate, job, cancel: the run to fill, read or stop. Default: ${DEFAULT_JOB}.
+  --max-seconds <n>   generate: refuse a run whose scenes would spend more than this many seconds.
+                      Absent: no budget.
   --scenes <list>     timeline: write the cut - the ids in the order the film plays them, each with
                       an optional \`@seconds\` start: "scene-02@4.5,scene-01,scene-03".
+  --revision <n>      timeline: the revision of the cut this write replaces - the number the read
+                      printed. Absent: a write of a cut that states none, which a cut already
+                      rewritten here or by the page is not.
   --name <name>       variant, brand: apply the named alternate, or the named kit to the frame, in
                       memory - its findings, what it moved or placed, and the summary that counts it.
   --record <name>     variant: record an alternate under this name, from the targets --patch names.
   --patch <file>      variant: the YAML file whose block of targets a recorded alternate takes.
   --write <name>      brand: write a kit under this name, from the blocks --file states.
   --file <file>       brand: the YAML file whose blocks a written kit takes.
-  --format <name>     export: the delivery to render. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
-  --renderer <cmd>    preview, export: the program that draws the frames. Default: ${DEFAULT_RENDERER}.
-  --json              plan, validate, status, generate, job, assemble, timeline, variant, brand,
-                      preview, export: print the report as data rather than as text.
+  --format <name>     export: the delivery to render; naming none delivers the shape project.yaml
+                      states. Formats: ${Object.keys(EXPORT_FORMATS).join(', ')}.
+  --renderer <cmd>    preview, export, validate: the program that draws the frames - validate reports
+                      a machine that does not have it. Default: ${DEFAULT_RENDERER}.
+  --json              plan, validate, status, generate, approve, job, assemble, timeline, variant,
+                      brand, preview, export: print the report as data rather than as text.
   -h, --help          Print this and stop.
 
 Exit codes: 0 done, 1 refused, 2 usage.`;
@@ -116,6 +132,10 @@ Exit codes: 0 done, 1 refused, 2 usage.`;
  * is on or off and takes none, and a flag the verb does not take is a usage error rather than a value
  * passed on - a typo that silently becomes the default is the expensive kind. The refusal names the
  * verb, because a caller that mistyped a flag needs to be told which command it does not belong to.
+ *
+ * A flag is matched in the spelling a person types - `max-seconds`, hyphen and all - because that is
+ * the spelling a refusal has to print back, and it is read under its camel-case name, because that is
+ * how a verb's own code reaches it: `flags.maxSeconds`.
  */
 function parseFlags(argv, takes, verb, booleans = []) {
   const flags = {};
@@ -133,19 +153,20 @@ function parseFlags(argv, takes, verb, booleans = []) {
       continue;
     }
 
-    const [rawKey, inline] = arg.slice(2).split('=');
-    const key = rawKey.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-    if (!allowed.includes(key)) {
+    const [raw, inline] = arg.slice(2).split('=');
+    if (!allowed.includes(raw)) {
       throw new UsageError(
         allowed.length === 0
-          ? `${verb} takes no options; --${rawKey} is not one`
-          : `no --${rawKey} here; ${verb} takes ${allowed.map((name) => `--${name}`).join(', ')}`,
+          ? `${verb} takes no options; --${raw} is not one`
+          : `no --${raw} here; ${verb} takes ${allowed.map((name) => `--${name}`).join(', ')}`,
       );
     }
 
-    if (booleans.includes(key)) {
+    const key = raw.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+
+    if (booleans.includes(raw)) {
       if (inline !== undefined) {
-        throw new UsageError(`--${rawKey} takes no value; ${verb} reads it as a flag that is on or off`);
+        throw new UsageError(`--${raw} takes no value; ${verb} reads it as a flag that is on or off`);
       }
       flags[key] = true;
       continue;
@@ -157,7 +178,7 @@ function parseFlags(argv, takes, verb, booleans = []) {
     }
 
     const value = argv[index + 1];
-    if (value === undefined || value.startsWith('--')) throw new UsageError(`--${rawKey} needs a value`);
+    if (value === undefined || value.startsWith('--')) throw new UsageError(`--${raw} needs a value`);
     flags[key] = value;
     index += 1;
   }
@@ -184,6 +205,51 @@ function line(...parts) {
 }
 
 /**
+ * What a run will cost, as the one line printed before it starts.
+ *
+ * A number the backend did not state is said in words rather than printed as `0`: the fold keeps the
+ * absence (`src/generate.js`), and a person reading "no duration stated" knows to ask for one, where
+ * "0s" would answer a question nobody asked.
+ *
+ * `max_seconds` is the budget the invocation stated, and the last clause says what became of it. A
+ * budget with no total to hold it against is said rather than dropped: a run that printed nothing
+ * about the budget would look like one that was held to it and met it.
+ */
+function costLine(cost, max_seconds = null) {
+  const count = cost.scenes.length === 1 ? 'scene' : 'scenes';
+  return line(
+    `generate: ${cost.scenes.length} ${count} to fill`,
+    cost.duration_seconds === null ? 'no duration stated' : `${seconds(cost.duration_seconds)} estimated`,
+    cost.memory_mb === null ? 'no memory stated' : `${cost.memory_mb} MB peak`,
+    budgetClause(cost, max_seconds),
+  );
+}
+
+/** What the budget did, as the last clause of that line, or `null` when the run was given none. */
+function budgetClause(cost, max_seconds) {
+  if (max_seconds === null) return null;
+
+  return cost.duration_seconds === null
+    ? 'no budget applied - no scene stated a cost'
+    : `within --max-seconds ${max_seconds}`;
+}
+
+/**
+ * The refusal a budget under the queue gets, in the words the flag is spelled in.
+ *
+ * `src/generate.js` states the fact and the two numbers; this adds the flag, which is the command
+ * line's vocabulary rather than the engine's, and the one adjustment that is a number rather than
+ * an instruction. The total rounded up is the smallest budget that would admit the queue, so a
+ * person who follows the sentence is not refused a second time by a fraction.
+ */
+function budgetRefusal(error) {
+  return (
+    `${error.message} - raise --max-seconds to ${Math.ceil(error.duration_seconds)} or more, ` +
+    'or fill fewer scenes'
+  );
+}
+
+/**
  * The job a verb was asked for: the name a flag states, or the one a run files itself under.
  *
  * Checked here rather than left to `src/jobs.js`, because a name typed at a prompt is the command
@@ -197,6 +263,25 @@ function jobName(flags) {
     throw new UsageError(`--job names the record's file - a bare word such as "generate", not ${show(job)}`);
   }
   return job;
+}
+
+/**
+ * `--max-seconds` as the budget a run is given: whole seconds, or `null` when the flag is absent.
+ *
+ * Whole seconds because a budget is a decision rather than a measurement, while the total it is held
+ * against is a sum of estimates with fractions in it: a budget of 12.5 would refuse a queue of 12.6
+ * and admit one of 12.4, which are two runs nobody could tell apart from the number they typed. A
+ * budget of `0` is stated rather than read as absent - a person who wants nothing generated on a
+ * machine that is busy means exactly that, and the refusal names the scenes it did not fill.
+ */
+function maxSeconds(flags) {
+  const stated = flags.maxSeconds;
+  if (stated === undefined) return null;
+  if (!/^\d+$/.test(stated)) {
+    throw new UsageError(`--max-seconds is a whole number of seconds, not ${show(stated)}`);
+  }
+
+  return Number(stated);
 }
 
 /**
@@ -224,6 +309,24 @@ function scenesFrom(list) {
 
     return { id: id.trim(), start_seconds: at };
   });
+}
+
+/**
+ * `--revision` as the number a write names: the revision the read printed, and not a guess at one.
+ *
+ * A value that is not a whole revision is the command line's mistake rather than the project's, so
+ * it is a `UsageError` - the split `scenesFrom` draws for a list that does not parse. Absent stays
+ * absent: a write of a cut that states no revision names none.
+ */
+function revisionFrom(stated) {
+  if (stated === undefined) return undefined;
+
+  const revision = Number(stated);
+  if (!/^\d+$/.test(stated) || revision < 1) {
+    throw new UsageError(`--revision is the number the read printed, a whole one from 1, not ${show(stated)}`);
+  }
+
+  return revision;
 }
 
 /**
@@ -302,6 +405,14 @@ function recordAlternate({ dir, name, patch }) {
 }
 
 /**
+ * The revision a cut states, as the line that prints it - and nothing when the file states none,
+ * which is a cut written before the key or one `assemble` rebuilt from the assets.
+ */
+function revisionNote(timeline) {
+  return timeline.revision === null ? '' : `, revision ${timeline.revision}`;
+}
+
+/**
  * The cut as a person reads it: the file, how long it runs, and a row per scene in film order.
  *
  * The read and the write print the same rows - a written timeline is a read one with a "written"
@@ -315,7 +426,7 @@ function timelineRows(timeline) {
   return [
     timeline.scenes.length === 0
       ? `${timeline.relative}: no scene yet - assemble the project first`
-      : `${timeline.relative}: ${timeline.scenes.length} ${count}, ${seconds(timeline.duration_seconds)}`,
+      : `${timeline.relative}: ${timeline.scenes.length} ${count}, ${seconds(timeline.duration_seconds)}${revisionNote(timeline)}`,
     ...timeline.scenes.map(
       (scene, index) =>
         `  ${line(String(index + 1), scene.id, seconds(scene.start_seconds), seconds(scene.duration_seconds), scene.transition_in, scene.type)}`,
@@ -522,7 +633,7 @@ const COMMANDS = {
   validate: {
     summary: 'Report what stands between a project and a run.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, [], 'validate', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['renderer'], 'validate', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -536,8 +647,11 @@ const COMMANDS = {
       // that closes it. A clean project prints only that sentence, which is what one line means
       // here. `--json` prints the object itself, codes and all, which is what a script reads when it
       // wants to know which finding it is rather than read a sentence about it - and the exit code
-      // is the verdict either way.
-      const report = validate(positionals[0] ?? process.cwd());
+      // is the verdict either way. `--renderer` is the same flag `preview` and `export` take, so the
+      // program this report looks for is the one the next verb will start.
+      const report = validate(positionals[0] ?? process.cwd(), {
+        renderer: flags.renderer ?? DEFAULT_RENDERER,
+      });
 
       if (flags.json) {
         process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -574,7 +688,7 @@ const COMMANDS = {
   generate: {
     summary: 'Fill the scenes a job still owes, recording what produced each asset.',
     async run(argv) {
-      const { flags, positionals } = parseFlags(argv, ['job'], 'generate', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['job', 'max-seconds'], 'generate', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -584,13 +698,48 @@ const COMMANDS = {
       }
 
       const job = jobName(flags);
+      const budget = maxSeconds(flags);
       const loaded = readProject(positionals[0] ?? process.cwd());
 
       // The backend a project asks for is one of its settings, and this is the read `runJob` makes
       // anyway: the selector turns the word `project.yaml` states into the object a run needs, so
       // this verb and the interface's `POST /api/job` hand `runJob` the same backend.
       const backend = backendFor(loaded.project, { dir: loaded.dir });
-      const run = await runJob({ dir: loaded.dir, backend, job });
+
+      let run;
+      try {
+        run = await runJob({
+          dir: loaded.dir,
+          backend,
+          job,
+          max_seconds: budget,
+          // Printed as the fold lands rather than above the summary below: the point of a cost is
+          // knowing it while the run can still be called off. `--json` prints the same numbers from the
+          // report instead, so a caller reading data does not have to parse a line of prose.
+          onCost: flags.json ? null : (cost) => process.stdout.write(`${costLine(cost, budget)}\n`),
+        });
+      } catch (error) {
+        // A queue the budget cannot cover is the invocation's mistake rather than the project's, so
+        // it is the code a flag gets and the sentence names the flag to raise. Nothing ran: the
+        // refusal comes before the lock, the record and the first scene. `--json` carries it as a
+        // finding instead of a sentence, so a script reads a code and the two numbers - and gets no
+        // usage dump after it, which is not data.
+        if (!(error instanceof BudgetError)) throw error;
+
+        const finding = {
+          code: 'generate-budget-exceeded',
+          duration_seconds: error.duration_seconds,
+          max_seconds: error.max_seconds,
+          message: budgetRefusal(error),
+        };
+
+        if (flags.json) {
+          process.stdout.write(`${JSON.stringify({ ok: false, findings: [finding] }, null, 2)}\n`);
+          return 2;
+        }
+
+        throw new UsageError(finding.message);
+      }
 
       if (flags.json) {
         process.stdout.write(`${JSON.stringify(run, null, 2)}\n`);
@@ -612,6 +761,56 @@ const COMMANDS = {
           ...(run.path === null ? [] : [`  ${run.relative}`, `  ${run.log}`]),
           '',
         ].join('\n'),
+      );
+      return 0;
+    },
+  },
+  approve: {
+    summary: "Approve a scene's asset: the file it names, recorded as the digest and the size it has.",
+    run(argv) {
+      const { flags, positionals } = parseFlags(argv, [], 'approve', ['json']);
+      if (flags.help) {
+        process.stdout.write(`${USAGE}\n`);
+        return 0;
+      }
+      if (positionals.length > 2) {
+        throw new UsageError(
+          'approve takes a scene id, and a directory before it: the scene whose asset a person has looked at',
+        );
+      }
+
+      // One positional is the scene in the project this directory holds, two are that scene in the
+      // directory named first - the order every other verb reads its arguments in.
+      const [first, second] = positionals;
+      const scene = second ?? first;
+      if (scene === undefined) {
+        throw new UsageError('approve takes a scene id: the scene whose asset a person has looked at');
+      }
+
+      // The write records the two numbers itself, so what is left for this verb is the one case it
+      // should not make: a scene with no file to approve. Reading first keeps a refusal from leaving a
+      // `ready` line behind, and a scene the storyboard does not hold is left to `updateScene`, which
+      // names the ids the file really carries.
+      const dir = second === undefined ? process.cwd() : first;
+      const loaded = readProject(dir);
+      const held = (loaded.storyboard?.scenes ?? []).find((entry, index) => sceneLabel(entry, index) === scene);
+
+      if (held !== undefined && approvalFor(dir, held?.visual?.source) === null) {
+        throw new StoryboardError(
+          `${STORYBOARD_FILE}: ${scene} names no media - there is nothing to approve; set visual.source, ` +
+            'or import the file first',
+        );
+      }
+
+      const approved = updateScene(dir, scene, { 'visual.status': 'ready' });
+
+      if (flags.json) {
+        process.stdout.write(`${JSON.stringify(approved, null, 2)}\n`);
+        return 0;
+      }
+
+      process.stdout.write(
+        `approved: ${approved.scene} - ${approved.approval.digest}, ${approved.approval.bytes} bytes\n`,
       );
       return 0;
     },
@@ -731,7 +930,7 @@ const COMMANDS = {
   timeline: {
     summary: 'Read the cut in film order, or rewrite it with --scenes.',
     run(argv) {
-      const { flags, positionals } = parseFlags(argv, ['scenes'], 'timeline', ['json']);
+      const { flags, positionals } = parseFlags(argv, ['scenes', 'revision'], 'timeline', ['json']);
       if (flags.help) {
         process.stdout.write(`${USAGE}\n`);
         return 0;
@@ -758,7 +957,11 @@ const COMMANDS = {
         return 0;
       }
 
-      const written = writeTimeline({ dir, scenes: scenesFrom(flags.scenes) });
+      const written = writeTimeline({
+        dir,
+        scenes: scenesFrom(flags.scenes),
+        revision: revisionFrom(flags.revision),
+      });
 
       if (flags.json) {
         process.stdout.write(`${JSON.stringify(written, null, 2)}\n`);
@@ -769,7 +972,7 @@ const COMMANDS = {
 
       process.stdout.write(
         [
-          `${written.relative}: written - ${written.scenes.length} ${count}, ${seconds(written.duration_seconds)}`,
+          `${written.relative}: written - ${written.scenes.length} ${count}, ${seconds(written.duration_seconds)}${revisionNote(written)}`,
           ...timelineRows(written).slice(1),
           ...(written.dropped.length === 0 ? [] : [`  ${line('dropped', written.dropped.join(', '))}`]),
           '',
@@ -967,10 +1170,11 @@ const COMMANDS = {
 
       // The format is the engine's closed list rather than one repeated here, so a name no export
       // can fill is refused with the names there are by `assertFormat` - the sentence the
-      // interface's 400 carries for the same mistake.
+      // interface's 400 carries for the same mistake. Naming none is not a default of this file's:
+      // the delivery follows the shape the project states, and `exportProject` is where that is read.
       const exported = await exportProject({
         dir: positionals[0] ?? process.cwd(),
-        format: flags.format ?? DEFAULT_FORMAT,
+        format: flags.format ?? null,
         renderer: flags.renderer ?? DEFAULT_RENDERER,
       });
 
@@ -981,8 +1185,8 @@ const COMMANDS = {
 
       process.stdout.write(
         [
-          `${exported.relative} - ${seconds(exported.record.duration_seconds)}, ${exported.format}`,
-          `  ${EXPORTS_DIRECTORY}/${exported.format}.yaml`,
+          `${exported.relative} - ${seconds(exported.record.duration_seconds)}, ${exported.aspect_ratio}`,
+          `  ${EXPORTS_DIRECTORY}/${exported.name}.yaml`,
           ...(exported.captions === null ? [] : [`  ${exported.captions}`]),
           '',
         ].join('\n'),
@@ -1011,6 +1215,7 @@ const REFUSALS = [
   ProfileError,
   ProjectError,
   RenderError,
+  StoryboardError,
   TimelineError,
   VariantsError,
 ];
