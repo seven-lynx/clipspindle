@@ -16,7 +16,21 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-08 · A line breaks where the script breaks — a caption was wrapped at the
+- **pending** · 2026-12-08 · Give the merge commit its entry — the changelog check counts every
+  commit, including one the forge makes, and that is the only kind no turn can write into: it does
+  not exist until it is made. This entry records `4487a6b` beside the two it carries and stamps the
+  last of them, so `main` passes the gate it landed under. No source or doc changes. Proved by
+  `test/changelog.test.js`.
+
+- **4487a6b** · 2026-12-08 · Merge pull request #6 from seven-lynx/feat/variation-mode — the merge
+  that put segment 30 and the eleven before it on `main`: forty commits, thirty-four landed steps,
+  green on both runners before it landed. It is a merge commit rather than a squash because a squash
+  rewrites the hashes the stamped entries claim. It closed four issues segment 30 had already
+  answered - #8, #9, #10 and #11 - and the two this turn paid, #7 and #4, whose fixes were on the
+  branch and nowhere else. Its own entry is written after it rather than in it, for the reason
+  above. Proved by `test/changelog.test.js`.
+
+- **41e63c9** · 2026-12-08 · A line breaks where the script breaks — a caption was wrapped at the
   spaces between its words, which serves every script that puts one there and refuses the ones that
   do not: Japanese, Chinese and Thai arrive as a single run, so `wrapOverlayText` handed the whole
   sentence back as one line and `planOverlays` reported `overlay-overflow` with the reason
