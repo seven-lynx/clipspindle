@@ -16,7 +16,23 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-08 · A lockfile pins the machine — `package.json` states one runtime
+- **pending** · 2026-12-08 · A line breaks where the script breaks — a caption was wrapped at the
+  spaces between its words, which serves every script that puts one there and refuses the ones that
+  do not: Japanese, Chinese and Thai arrive as a single run, so `wrapOverlayText` handed the whole
+  sentence back as one line and `planOverlays` reported `overlay-overflow` with the reason
+  `word-too-long`. A film whose words are Japanese had no caption this build could draw, and the
+  report blamed the sentence rather than the wrap. Where a line may break is now a property of the
+  script: `BREAK_SCRIPTS` lists the four a run is broken inside - Hiragana, Katakana, Han and Thai -
+  and a closer, a small kana or a mark is never left at the start of a line, nor an opener at the
+  end of one. The budget is counted in the columns a glyph costs, because `chars_per_line` is a
+  budget in Latin advance widths and a full-width glyph is two of them: counting it as one would
+  have put twenty characters on a line with room for ten. A Latin run with no space in it is still
+  whole and still `word-too-long`, and Korean still breaks at its spaces, because Hangul is written
+  with them.
+  `src/overlays.js`, `src/brand.js`, `docs/formats.md`, `test/overlays.test.js`,
+  `test/formats.test.js`. Proved by `test/overlays.test.js`. Closes #4.
+
+- **c2b0c82** · 2026-12-08 · A lockfile pins the machine — `package.json` states one runtime
   dependency and nothing pinned it, so two clones of this repository at one commit could each
   install a different tree, and the one a film was rendered on was the one nobody could name.
   `npm ci` - the install that reads a lock and refuses when it disagrees with the manifest - could

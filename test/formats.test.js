@@ -45,6 +45,7 @@ import { SHOT_LEAVES, settingsFor } from '../src/generate.js';
 import { BRIEF_FILE } from '../src/init.js';
 import { LOG_EVENTS } from '../src/logs.js';
 import {
+  BREAK_SCRIPTS,
   CAPTION_BANDS,
   CAPTION_LINE_HEIGHT,
   CAPTION_MAX_CHARS,
@@ -851,8 +852,8 @@ test('the doc states every field a caption theme may carry, and every place it m
 });
 
 // The section a reader who wants their captions somewhere else in the frame needs: what a caption is,
-// what decides its size, and the one script it cannot serve - stated rather than discovered.
-test('the doc states what a caption says, and the one script it cannot break', () => {
+// what decides its size, and which scripts a line may break inside - stated rather than discovered.
+test('the doc states what a caption says, and the scripts a line breaks inside', () => {
   const text = section('Captions').replace(/\s+/g, ' ');
 
   for (const name of ['CAPTION_LINE_HEIGHT', 'CAPTION_MIN_CHARS', 'CAPTION_MAX_CHARS']) {
@@ -864,7 +865,15 @@ test('the doc states what a caption says, and the one script it cannot break', (
   assert.ok(text.includes('overlay-overflow') && text.includes('word-too-long'), 'the two findings');
   assert.ok(text.includes('output.subtitles'), 'and where the sidecar comes from');
   assert.match(text, /never broken mid-word/, 'a line is not split');
-  assert.match(text, /Japanese, Chinese, Thai/, 'the script that puts no spaces between words is stated');
+
+  // The scripts a line may break inside are a closed list in the module, so the section is held to the
+  // list rather than to a sentence: a script added to the wrap and left out of the doc fails here.
+  for (const script of Object.keys(BREAK_SCRIPTS)) {
+    assert.ok(text.includes(script), `the section names ${script}, which a line may break inside`);
+  }
+  assert.ok(text.includes('BREAK_SCRIPTS'), 'and names the list it is read from');
+  assert.match(text, /full-width glyph.*costs two/, 'a wide glyph is stated as the two columns it costs');
+  assert.match(text, /Korean/, 'and the script that reads as an omission is said to break at its spaces');
 });
 
 // A scene a template writes states both the words to show and the words to say, so the section says

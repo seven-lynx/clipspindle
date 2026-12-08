@@ -697,9 +697,17 @@ whole on a line of its own, because a split word is not the word the narration s
 cropped: a caption that needs more lines than the band holds, or holds a word wider than one line, is
 reported `overlay-overflow` with every word still there and no rectangle to draw in.
 
-One limit is worth reading before it is discovered. Words are broken on whitespace, so a script that
-does not put spaces between the words it may break at - Japanese, Chinese, Thai - arrives as one line
-and is reported `word-too-long` rather than split at a character.
+A line breaks at the space between two words, and the budget is counted in columns rather than
+characters: a full-width glyph - a kana, an ideograph, a full-width form - costs two, and a mark
+drawn over the character it belongs to costs none, so a line with room for twenty Latin letters
+holds ten of these. Four scripts put no space where a line may break, and a run of one of them is
+broken between its characters rather than refused: `BREAK_SCRIPTS` in `src/overlays.js` lists them,
+and they are Japanese and Chinese - Hiragana, Katakana and Han - and Thai. A character that belongs
+to the one beside it is never left alone at an edge: a closer, a small kana or a mark (`、。」）` and
+`ぁぃっゃゅょ`) does not begin a line, and an opener (`「『（`) does not end one. Korean is not on the
+list, and it is the one that reads as an omission: Hangul is written with spaces between its words,
+so its lines break the way an English one does. A run of any other script that has no space in it is
+still one line, and is reported `word-too-long` rather than split.
 
 A caption is drawn into the picture and written beside it. `output.subtitles: true` writes
 `exports/<format>.srt` as well, because a player, an upload form and a translator read text rather than

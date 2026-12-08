@@ -45,6 +45,7 @@ import {
   fontFile,
   measureAdvance,
   overlayFrame,
+  overlayTextWidth,
   planOverlays,
   wrapOverlayText,
 } from '../src/overlays.js';
@@ -354,6 +355,68 @@ test('overlay text is wrapped on whole words, and no word is dropped or broken',
   assert.deepEqual(wrapOverlayText(undefined, 17), [], 'and neither is a scene that says nothing');
   assert.throws(() => wrapOverlayText('a', 0), TypeError, 'a budget of zero is a caller\'s bug');
   assert.throws(() => wrapOverlayText('a', 2.5), TypeError);
+});
+
+// A caption in a script that puts no space between its words used to arrive as one line and be refused,
+// because the wrap broke at whitespace and there was none to break at. A line now breaks between the
+// characters of a script written that way, by the columns a full-width glyph costs, and never where a
+// pair that belongs together would be split.
+test('a run in a script that puts no space between its words is broken between characters', () => {
+  // Thirty characters, no space: the sentence the issue reports, against a budget of twenty columns.
+  const japanese = 'これは日本語のキャプションです。単語の間には空白がありません。';
+  const lines = wrapOverlayText(japanese, 20);
+
+  assert.ok(lines.length > 1, 'the sentence is more than one line');
+  assert.ok(
+    lines.every((line) => overlayTextWidth(line) <= 20),
+    'every line fits the budget, in the columns a wide glyph costs',
+  );
+  assert.equal(lines.join(''), japanese, 'and no character is dropped, added or moved');
+  assert.ok(
+    lines.slice(1).every((line) => !/^[、。」）]/.test(line)),
+    'no line starts with a closer, which belongs to the character before it',
+  );
+
+  assert.equal(overlayTextWidth('漢字'), 4, 'a full-width glyph costs two columns rather than one');
+  assert.equal(overlayTextWidth('ab'), 2, 'and a Latin one costs one');
+
+  // Thai breaks between characters too, and a mark stays with the character it is drawn over.
+  const thai = 'ภาษาไทยไม่เว้นวรรคระหว่างคำ';
+  const broken = wrapOverlayText(thai, 12);
+  assert.equal(broken.join(''), thai, 'nothing is dropped');
+  assert.ok(broken.every((line) => overlayTextWidth(line) <= 12), 'and every line fits');
+  assert.ok(
+    broken.slice(1).every((line) => !/^[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/.test(line)),
+    'no line begins with a mark, which is drawn over the character before it',
+  );
+
+  // Korean is written with spaces, so its words stay whole: the list is of scripts, not of everything
+  // that is not English.
+  assert.deepEqual(
+    wrapOverlayText('안녕하세요 여러분 반갑습니다', 12),
+    ['안녕하세요', '여러분', '반갑습니다'],
+    'a Korean word is never split',
+  );
+});
+
+test('a film whose words are written that way is planned rather than refused', (t) => {
+  const dir = cut(t);
+  const wording = 'これは日本語のキャプションです。単語の間には空白がありません。';
+  updateScene(dir, 'scene-01', { narration: wording });
+  updateScene(dir, 'scene-03', { on_screen_text: wording });
+  edit(dir, 'captions:\n  enabled: true\n');
+
+  const report = planOverlays({ dir });
+
+  assert.deepEqual(codes(report), [], 'a caption the wrap can break is not a fault to report');
+  const cue = report.captions.cues[0];
+  assert.equal(cue.placed, true, 'the caption has a rectangle to be drawn in');
+  assert.ok(
+    cue.lines.every((line) => overlayTextWidth(line) <= report.frame.chars_per_line),
+    'and every line fits the frame it was measured against',
+  );
+  assert.equal(cue.lines.join(''), wording, 'with the whole sentence still there');
+  assert.equal(report.titles[0].placed, true, 'and so does the card, by the same rule');
 });
 
 test('the narration and the music are placed from the edit data, with where each file is', (t) => {

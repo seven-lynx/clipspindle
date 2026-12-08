@@ -54,6 +54,7 @@ import {
   defaultCaptionTheme,
   fontFile,
   overlayFrame,
+  overlayTextWidth,
   wrapOverlayText,
 } from './overlays.js';
 import { readProject } from './project.js';
@@ -487,7 +488,7 @@ function endCardLayer(kit, relative, frame, findings) {
   }
 
   const lines = wrapOverlayText(text, frame.chars_per_line);
-  const overlong = lines.find((line) => line.length > frame.chars_per_line) ?? null;
+  const overlong = lines.find((line) => overlayTextWidth(line) > frame.chars_per_line) ?? null;
   const reason = overlong !== null ? 'word-too-long' : lines.length > frame.max_lines ? 'too-many-lines' : null;
   const fits = reason === null;
 

@@ -180,6 +180,58 @@ export const FONT_SAMPLE = 'abcdefghijklmnopqrstuvwxyz ';
 export const OVERFLOW_REASONS = Object.freeze(['too-many-lines', 'word-too-long']);
 
 /**
+ * The scripts whose words are written without a space where a line may break, one key per script with
+ * the ranges its characters sit in: Hiragana, Katakana, Han - the ideographs and their compatibility
+ * block - and Thai.
+ *
+ * A caption is wrapped at the spaces between its words, so a run of one of these arrives with nowhere
+ * to break and is broken between characters instead. The list is published rather than buried, because
+ * a person planning a film in one of these languages should learn from `docs/formats.md` what the tool
+ * will do with their words before they write them.
+ *
+ * Korean is not here, and it is the one that surprises people: Hangul is written with spaces between
+ * its words, so its lines break the way an English one does and a run broken between characters would
+ * be a run broken mid-word.
+ */
+export const BREAK_SCRIPTS = Object.freeze({
+  Hiragana: '\u3041-\u3096',
+  Katakana: '\u30A1-\u30FA\u30FC\uFF66-\uFF9D',
+  Han: '\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF',
+  Thai: '\u0E01-\u0E3A\u0E40-\u0E4E',
+});
+
+/** One character of a script that puts no space where its words may break. */
+const BREAKS_INSIDE = new RegExp(`[${Object.values(BREAK_SCRIPTS).join('')}]`);
+
+/**
+ * The characters that take two columns of a line rather than one: the full-width scripts and the
+ * punctuation and forms written beside them. Thai is not among them - it breaks between characters and
+ * is drawn narrow - which is why the two lists are two.
+ */
+const WIDE =
+  /[\u1100-\u115F\u2E80-\u303E\u3041-\u33FF\u3400-\u4DBF\u4E00-\u9FFF\uA000-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFF60\uFFE0-\uFFE6]/;
+
+/** The characters drawn over or under the one before them rather than beside it: Thai's marks, a Latin accent. */
+const MARK = /[\u0300-\u036F\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/;
+
+/** The columns one character costs: two for a full-width glyph, none for a mark, one for the rest. */
+function glyphWidth(character) {
+  if (WIDE.test(character)) return 2;
+  return MARK.test(character) ? 0 : 1;
+}
+
+/**
+ * The characters a line may not begin with: the closers, which belong to the character before them, the
+ * small kana that attach to the one before them, and Thai's combining marks and leading vowels, which
+ * sit above, below or before the consonant they are read with.
+ */
+const STARTS_A_LINE_BADLY =
+  /[ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶゝゞ々ヽヾー、。，．・：；？！）］｝」』】〕〉》”’\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/;
+
+/** The characters a line may not end with: the openers, and Thai's leading vowels, which begin their cluster. */
+const ENDS_A_LINE_BADLY = /[「『【〔〈《（［｛“‘\u0E40-\u0E44]/;
+
+/**
  * A placement the project cannot have, and why.
  *
  * A refusal rather than a `TypeError`, for the split `src/backends/index.js` draws: a project with no
@@ -502,11 +554,73 @@ function cardFrame(frame, position) {
 }
 
 /**
- * Overlay text as the lines it is drawn on: whole words, never a word broken, never a word dropped.
+ * How wide a run of text is, in the columns `chars_per_line` counts: one per narrow glyph, two per glyph
+ * of a script that is drawn twice as wide.
  *
- * `chars_per_line` is the budget `overlayFrame` reports. A word wider than the budget is left whole
- * on a line of its own rather than split - a split word is not the word the narration says - which is
- * why the caller checks the lines it gets back instead of trusting them to fit.
+ * The budget is `usable / (line_height * advance)`, and the advance is the face's own average over
+ * `FONT_SAMPLE` - a lower-case Latin one. A full-width glyph costs about two of those, so counting it as
+ * one would put twenty characters on a line with room for ten.
+ */
+export function overlayTextWidth(text) {
+  let width = 0;
+  for (const character of String(text ?? '')) width += glyphWidth(character);
+  return width;
+}
+
+/**
+ * One run of characters, split into the pieces a line holds, for a script that puts no space where a
+ * line may break.
+ *
+ * The break is chosen by the columns it costs and then moved back rather than taken: a closer belongs to
+ * the character before it and an opener to the one after, so neither is left alone on a line. A budget
+ * too small for even one character keeps one - a line that cannot be drawn is the caller's to report,
+ * and a piece of nothing would drop the character instead of reporting it.
+ */
+function breakRun(run, chars_per_line) {
+  const characters = [...run];
+  const pieces = [];
+  let from = 0;
+
+  while (from < characters.length) {
+    let kept = 0;
+    let width = 0;
+
+    while (from + kept < characters.length) {
+      const next = width + glyphWidth(characters[from + kept]);
+      if (next > chars_per_line) break;
+      width = next;
+      kept += 1;
+    }
+
+    if (kept === 0) kept = 1;
+
+    // The pair that may not be split: a closer that cannot start the next line, or an opener left at
+    // the end of this one. Moved back, never forward - a line that keeps one character too many is a
+    // line that is reported, while one that moves forward can never end.
+    while (
+      kept > 1 &&
+      ((from + kept < characters.length && STARTS_A_LINE_BADLY.test(characters[from + kept])) ||
+        ENDS_A_LINE_BADLY.test(characters[from + kept - 1]))
+    ) {
+      kept -= 1;
+    }
+
+    pieces.push(characters.slice(from, from + kept).join(''));
+    from += kept;
+  }
+
+  return pieces;
+}
+
+/**
+ * Overlay text as the lines it is drawn on: whole words, never a word broken, never a word dropped - and
+ * for the scripts that put no space between their words, broken between characters rather than refused.
+ *
+ * `chars_per_line` is the budget `overlayFrame` reports, in the columns a line holds. A Latin word wider
+ * than the budget is left whole on a line of its own rather than split - a split word is not the word
+ * the narration says - which is why the caller checks the lines it gets back instead of trusting them to
+ * fit. A run of a script in `BREAK_SCRIPTS` has no space to be broken at, so it is broken between its
+ * characters; a run of any other script that is wider than a line is still left whole, and reported.
  *
  * Throws `TypeError` for a budget that is not a positive whole number: that is a caller's bug rather
  * than a project's, and a budget of zero would silently produce no text at all.
@@ -521,16 +635,24 @@ export function wrapOverlayText(text, chars_per_line) {
   let line = '';
 
   for (const word of text.split(/\s+/).filter((part) => part !== '')) {
-    if (line === '') {
-      line = word;
-      continue;
-    }
-    if (line.length + 1 + word.length <= chars_per_line) {
+    if (line !== '' && overlayTextWidth(`${line} ${word}`) <= chars_per_line) {
       line = `${line} ${word}`;
       continue;
     }
-    lines.push(line);
-    line = word;
+    if (line !== '') {
+      lines.push(line);
+      line = '';
+    }
+
+    // A run the line cannot hold: broken between its characters when its script allows that, and kept
+    // whole - to be reported - when it does not.
+    const pieces =
+      overlayTextWidth(word) <= chars_per_line || !BREAKS_INSIDE.test(word)
+        ? [word]
+        : breakRun(word, chars_per_line);
+
+    lines.push(...pieces.slice(0, -1));
+    line = pieces[pieces.length - 1];
   }
 
   if (line !== '') lines.push(line);
@@ -732,7 +854,7 @@ function textLayer({ id, field, text, timing, frame, place = rectOf }) {
   if (typeof text !== 'string' || text.trim() === '') return { layer: null, finding: null };
 
   const lines = wrapOverlayText(text, frame.chars_per_line);
-  const overlong = lines.find((line) => line.length > frame.chars_per_line) ?? null;
+  const overlong = lines.find((line) => overlayTextWidth(line) > frame.chars_per_line) ?? null;
   const reason = overlong !== null ? 'word-too-long' : lines.length > frame.max_lines ? 'too-many-lines' : null;
   const fits = reason === null;
 
