@@ -55,12 +55,13 @@ and run.
 ```powershell
 git clone https://github.com/seven-lynx/clipspindle.git
 cd clipspindle
-npm install
+npm ci
 node bin/clipspindle.js --help
 ```
 
-`npm install` fetches that one dependency; `npm test` runs the suite, which reads the project's own
-files and needs no browser, no media and no network.
+`npm ci` installs exactly the tree `package-lock.json` pins rather than resolving the range again;
+`npm test` runs the suite, which reads the project's own files and needs no browser, no media and
+no network.
 
 `npm link` puts `clipspindle` on the `PATH` if you would rather type that than a path into `bin/`.
 

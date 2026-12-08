@@ -63,8 +63,11 @@ jobs:
           ffmpeg -version
           ffprobe -version
 
+      # `npm ci` rather than `npm install`: it installs the tree `package-lock.json` pins and fails when
+      # the lock and `package.json` disagree, which is the one thing a job can do about a dependency
+      # that drifted. Resolving the range fresh is what the lock exists to stop.
       - name: Install the one runtime dependency
-        run: npm install
+        run: npm ci
 
       - name: Run the suite
         run: npm test

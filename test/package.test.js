@@ -201,6 +201,43 @@ test('a clone runs the gate: the workflow runs the suite on every push', () => {
   assert.doesNotMatch(text, /continue-on-error/, 'a failing step fails the job');
 });
 
+// The lock is the other half of the same claim. `package.json` states the range a project depends on,
+// and the lock states the tree that range resolved to, so a clone, a runner and the machine a change
+// was written on install one tree rather than three. `npm ci` is the install that reads it and refuses
+// when it disagrees with the manifest, so both doors in - the fence a reader copies and the job that
+// runs on every push - go through it, and this test reads them rather than trusting the install that
+// wrote the lock.
+
+/** The tree the range resolved to, as the installs read it. */
+const LOCKFILE = 'package-lock.json';
+
+test('the lock pins the tree the package states, and every install reads it', () => {
+  assert.ok(exists(LOCKFILE), `${LOCKFILE} is tracked, so a clone installs the tree it names`);
+
+  const doc = JSON.parse(read('package.json'));
+  const lock = JSON.parse(read(LOCKFILE));
+  const root = lock.packages?.[''];
+
+  assert.ok(Number.isInteger(lock.lockfileVersion), 'the lock states the format it was written in');
+  assert.ok(root, 'and the root package, which is what `npm ci` holds the manifest against');
+  assert.equal(root.name, doc.name, 'the lock names the package the manifest names');
+  assert.equal(root.version, doc.version, 'at the version the manifest states');
+  assert.deepEqual(
+    root.dependencies ?? {},
+    doc.dependencies ?? {},
+    'and the ranges it states, so the install cannot resolve a tree nobody asked for',
+  );
+
+  // A lock nothing installs from is a file rather than a pin: the job is the half that fails when a
+  // range and a lock drift apart, and the front page is the half a person copies.
+  assert.match(read('README.md'), /^npm ci$/m, 'the front page installs from the lock');
+  assert.match(
+    read(WORKFLOW).replace(/\r\n/g, '\n'),
+    /^ {8}run: npm ci$/m,
+    'and the job installs from it rather than resolving the range again',
+  );
+});
+
 // A tool that decodes media and serves a page needs a door that is not the issue tracker, because
 // an issue is public the moment it is written. The policy is a published file, so it is held the
 // way the README is - to the thing it claims - and to one more: a policy nobody links is a policy a

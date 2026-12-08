@@ -16,7 +16,19 @@ promotes the heading below to a version and a date.
 
 ### Cross-cutting
 
-- **pending** · 2026-12-06 · The batch moves inside the tree — the nine projects, their kits, their
+- **pending** · 2026-12-08 · A lockfile pins the machine — `package.json` states one runtime
+  dependency and nothing pinned it, so two clones of this repository at one commit could each
+  install a different tree, and the one a film was rendered on was the one nobody could name.
+  `npm ci` - the install that reads a lock and refuses when it disagrees with the manifest - could
+  not be used at all, so the job that runs on every push resolved the range fresh, which is the
+  weaker of the two. `package-lock.json` is now tracked, its root entry naming `clipspindle` at
+  `0.0.0` with `fontkit` at the range the manifest states; the fence a reader copies and the job
+  both install with `npm ci`; and `test/package.test.js` reads the two files against each other, so
+  a lock that drifted from the manifest, or an install that stopped reading it, fails the suite.
+  `package-lock.json`, `README.md`, `.github/workflows/ci.yml`, `test/package.test.js`. Proved by
+  `test/package.test.js`. Closes #7.
+
+- **a390d90** · 2026-12-06 · The batch moves inside the tree — the nine projects, their kits, their
   exports and the tools that cut them lived in a sibling folder outside this repository, which kept
   video out of the index only by keeping it somewhere the tree could not describe, and made the
   owner's home directory the record of where the programme stood. They now sit in `demos/`, one
